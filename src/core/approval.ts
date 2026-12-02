@@ -246,10 +246,32 @@ export class ApprovalService {
     if (typeof input.token !== 'string' || input.token.length < 20 || input.token.length > 200) {
       throw new EmailMcpError('APPROVAL_INVALID', 'Approval token is not valid');
     }
+    const presentedHash = hashToken(input.token);
+    return this.consumeByHash({
+      tokenHash: presentedHash,
+      accountId: input.accountId,
+      draftId: input.draftId,
+      contentHash: input.contentHash,
+    });
+  }
+
+  /**
+   * Consume an approval record by its SHA-256 hash. Used by the engine
+   * worker, which stores only token hashes (never raw tokens).
+   */
+  async consumeByHash(input: {
+    tokenHash: string;
+    accountId: string;
+    draftId: string;
+    contentHash: string;
+  }): Promise<ApprovalRecord> {
+    if (!TOKEN_HASH_PATTERN.test(input.tokenHash)) {
+      throw new EmailMcpError('APPROVAL_INVALID', 'Approval token is not valid');
+    }
     if (!ACCOUNT_ID_PATTERN.test(input.accountId) || !DRAFT_ID_PATTERN.test(input.draftId)) {
       throw new EmailMcpError('INVALID_ARGUMENT', 'Invalid account or draft identifier');
     }
-    const presentedHash = hashToken(input.token);
+    const presentedHash = input.tokenHash;
     return this.withLock(async () => {
       const ledger = await this.readLedger();
       const now = this.now().toISOString();
