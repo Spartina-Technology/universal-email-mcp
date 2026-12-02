@@ -1,0 +1,70 @@
+# Email Engine 高频调度（P0-05）
+#
+# Vercel Hobby 计划的原生 Cron 只支持每日 1 次（见 docs/VERCEL_MIGRATION.md §1.2），
+# 因此队列处理/收件同步/回复分类等高频任务改由 GitHub Actions hosted runner
+# 按 5 分钟节奏调用 Vercel 上经过认证的 cron 端点。
+#
+# 要求的仓库 Secrets：
+#   EMAIL_ENGINE_BASE_URL — 生产地址（如 https://email.spartina.tech）
+#   CRON_SECRET           — cron 端点 Bearer 认证令牌
+#
+# 注意：GitHub 会在仓库 60 天无活动后自动停用 schedule；届时用
+# workflow_dispatch 手动跑一次或推一个提交即可恢复。
+name: email-engine-scheduler
+
+on:
+  schedule:
+    - cron: '*/5 * * * *'
+  workflow_dispatch:
+
+concurrency:
+  group: email-engine-scheduler
+  cancel-in-progress: false
+
+permissions: {}
+
+jobs:
+  tick:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - name: Invoke engine batch endpoints
+        env:
+          BASE_URL: ${{ secrets.EMAIL_ENGINE_BASE_URL }}
+          CRON_SECRET: ${{ secrets.CRON_SECRET }}
+        run: |
+          set -u
+          declare -A TASKS=(
+            [dispatch]="POST /api/v1/cron/dispatch  邮件队列处理（有限批次）"
+            [sync]="POST /api/v1/cron/sync          收件箱增量同步"
+            [classify]="POST /api/v1/cron/classify  客户回复分类"
+            [reconcile]="POST /api/v1/cron/reconcile UNKNOWN/过期租约恢复"
+            [health]="POST /api/v1/cron/health      账号健康检查"
+            [report]="POST /api/v1/cron/report      进度报告（服务端30分钟节流）"
+          )
+          failed=0
+          summary=""
+          for task in dispatch sync classify reconcile health report; do
+            read -r method path desc <<< "${TASKS[$task]}"
+            code=$(curl -s -o /tmp/${task}.json -w '%{http_code}' \
+              --max-time 300 --retry 2 --retry-delay 5 \
+              -X POST \
+              -H "Authorization: Bearer ${CRON_SECRET}" \
+              -H "Content-Type: application/json" \
+              -d '{}' \
+              "${BASE_URL}${path}") || code="curl-error"
+            if [[ "$code" == 2* ]]; then
+              summary+="✅ ${task}: HTTP ${code} $(head -c 300 /tmp/${task}.json)"$'\n'
+            else
+              summary+="❌ ${task}: HTTP ${code} $(head -c 300 /tmp/${task}.json)"$'\n'
+              failed=1
+            fi
+          done
+          {
+            echo "## Email Engine scheduler tick ($(date -u '+%Y-%m-%dT%H:%M:%SZ'))"
+            echo '```'
+            echo "$summary"
+            echo '```'
+          } >> "$GITHUB_STEP_SUMMARY"
+          # 单个任务失败不阻断其余任务，但让本次 tick 标红以便告警观察
+          exit $failed

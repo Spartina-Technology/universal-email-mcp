@@ -1,0 +1,35 @@
+# 每日运营报告（P0-05 / P0-11）
+# 北京时间 20:00 = UTC 12:00。调用引擎的 daily report 端点生成当日汇总。
+name: email-engine-daily-report
+
+on:
+  schedule:
+    - cron: '0 12 * * *'
+  workflow_dispatch:
+    inputs:
+      force:
+        description: '强制生成（忽略服务端节流）'
+        type: boolean
+        default: false
+
+permissions: {}
+
+jobs:
+  daily-report:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - name: Request daily report
+        env:
+          BASE_URL: ${{ secrets.EMAIL_ENGINE_BASE_URL }}
+          CRON_SECRET: ${{ secrets.CRON_SECRET }}
+          FORCE: ${{ github.event.inputs.force == 'true' && '?force=1' || '' }}
+        run: |
+          code=$(curl -s -o report.json -w '%{http_code}' --max-time 120 \
+            -X POST \
+            -H "Authorization: Bearer ${CRON_SECRET}" \
+            -H "Content-Type: application/json" \
+            -d '{}' \
+            "${BASE_URL}/api/v1/cron/report${FORCE}") || code="curl-error"
+          cat report.json || true
+          [[ "$code" == 2* ]] || { echo "::error::daily report failed HTTP ${code}"; exit 1; }
