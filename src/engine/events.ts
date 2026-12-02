@@ -1,4 +1,4 @@
-import type { EngineDatabase } from './db.js';
+import type { EmailStore } from './db.js';
 import { nowIso } from './ids.js';
 
 /**
@@ -9,14 +9,14 @@ import { nowIso } from './ids.js';
 export type EventLevel = 'info' | 'warn' | 'error';
 
 export class EventService {
-  private readonly db: EngineDatabase;
+  private readonly db: EmailStore;
 
-  constructor(db: EngineDatabase) {
+  constructor(db: EmailStore) {
     this.db = db;
   }
 
-  emit(level: EventLevel, eventType: string, ref: string | null, message: string): void {
-    this.db.run(
+  async emit(level: EventLevel, eventType: string, ref: string | null, message: string): Promise<void> {
+    await this.db.run(
       'INSERT INTO events (ts, level, event_type, ref, message) VALUES (?, ?, ?, ?, ?)',
       nowIso(),
       level,
@@ -26,11 +26,11 @@ export class EventService {
     );
   }
 
-  recent(limit = 100, level?: EventLevel): Array<{ ts: string; level: string; event_type: string; ref: string | null; message: string }> {
+  async recent(limit = 100, level?: EventLevel): Promise<Array<{ ts: string; level: string; event_type: string; ref: string | null; message: string }>> {
     const rows =
       level === undefined
-        ? this.db.all('SELECT * FROM events ORDER BY event_id DESC LIMIT ?', Math.min(limit, 500))
-        : this.db.all('SELECT * FROM events WHERE level = ? ORDER BY event_id DESC LIMIT ?', level, Math.min(limit, 500));
+        ? await this.db.all('SELECT * FROM events ORDER BY event_id DESC LIMIT ?', Math.min(limit, 500))
+        : await this.db.all('SELECT * FROM events WHERE level = ? ORDER BY event_id DESC LIMIT ?', level, Math.min(limit, 500));
     return rows.map((row) => ({
       ts: String(row.ts),
       level: String(row.level),
@@ -41,8 +41,8 @@ export class EventService {
   }
 
   /** Open alerts = warn/error events not superseded by a later 'resolved' marker. */
-  openAlerts(sinceIso: string): Array<{ ts: string; level: string; event_type: string; ref: string | null; message: string }> {
-    const rows = this.db.all(
+  async openAlerts(sinceIso: string): Promise<Array<{ ts: string; level: string; event_type: string; ref: string | null; message: string }>> {
+    const rows = await this.db.all(
       `SELECT * FROM events
        WHERE level IN ('warn','error') AND ts >= ? AND event_type NOT IN ('job_sent_resolved')
        ORDER BY event_id DESC LIMIT 200`,

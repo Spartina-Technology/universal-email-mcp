@@ -1,4 +1,4 @@
-import type { EngineDatabase } from './db.js';
+import type { EmailStore } from './db.js';
 import type { EventService } from './events.js';
 import type { AccountRegistry, RegistryAccountView } from './registry.js';
 import type { GrantService } from './grants.js';
@@ -45,7 +45,7 @@ interface InboundRow {
 }
 
 export class InboxSyncService {
-  private readonly db: EngineDatabase;
+  private readonly db: EmailStore;
   private readonly registry: AccountRegistry;
   private readonly grants: GrantService;
   private readonly events: EventService;
@@ -55,7 +55,7 @@ export class InboxSyncService {
   private readonly running = new Set<string>();
 
   constructor(deps: {
-    db: EngineDatabase;
+    db: EmailStore;
     registry: AccountRegistry;
     grants: GrantService;
     events: EventService;
@@ -72,8 +72,8 @@ export class InboxSyncService {
     this.catalogUrl = deps.catalogUrl;
   }
 
-  heartbeat(): void {
-    this.db.run(
+  async heartbeat(): Promise<void> {
+    await this.db.run(
       `INSERT INTO heartbeats (role, ts, pid) VALUES ('sync', ?, ?)
        ON CONFLICT(role) DO UPDATE SET ts = excluded.ts, pid = excluded.pid`,
       nowIso(),
@@ -98,7 +98,7 @@ export class InboxSyncService {
     }
     this.running.add(account.account_id);
     try {
-      const provider = this.registry.providerFor(account.account_id);
+      const provider = await this.registry.providerFor(account.account_id);
       let cursor: string | undefined;
       for (let page = 0; page < 5; page += 1) {
         const listing = await provider.listMessages({
@@ -110,7 +110,7 @@ export class InboxSyncService {
         result.fetched += listing.items.length;
         for (const summary of listing.items) {
           const dedupeHash = `${account.account_id}:INBOX:${summary.uidValidity ?? ''}:${summary.uid}`;
-          const exists = this.db.get('SELECT message_pk FROM messages WHERE dedupe_hash = ?', dedupeHash);
+          const exists = await this.db.get('SELECT message_pk FROM messages WHERE dedupe_hash = ?', dedupeHash);
           if (exists !== undefined) {
             continue;
           }
@@ -119,7 +119,7 @@ export class InboxSyncService {
               includeHtml: false,
               maxBodyChars: this.options.maxBodyChars,
             });
-            const inbound = this.storeInbound(account, detail, dedupeHash);
+            const inbound = await this.storeInbound(account, detail, dedupeHash);
             if (inbound === null) {
               continue;
             }
@@ -129,7 +129,7 @@ export class InboxSyncService {
             }
             if (inbound.classification.category !== 'bounce' && inbound.classification.category !== 'auto_reply') {
               result.customerReplies += 1;
-              this.createPendingItem(account, inbound);
+              await this.createPendingItem(account, inbound);
             }
             const auto = await this.maybeAutoReply(account, inbound);
             if (auto === 'auto_queued') {
@@ -147,12 +147,12 @@ export class InboxSyncService {
         }
         cursor = listing.nextCursor;
       }
-      this.registry.setStatus(account.account_id, { imapStatus: result.errors.length > 0 ? 'degraded' : 'ok' });
+      await this.registry.setStatus(account.account_id, { imapStatus: result.errors.length > 0 ? 'degraded' : 'ok' });
     } catch (error) {
       const message = error instanceof Error ? error.message : String(error);
       result.errors.push(message.slice(0, 300));
-      this.registry.setStatus(account.account_id, { imapStatus: 'unreachable', lastError: message.slice(0, 300) });
-      this.events.emit('error', 'inbox_sync_failed', account.account_id, message.slice(0, 300));
+      await this.registry.setStatus(account.account_id, { imapStatus: 'unreachable', lastError: message.slice(0, 300) });
+      await this.events.emit('error', 'inbox_sync_failed', account.account_id, message.slice(0, 300));
     } finally {
       this.running.delete(account.account_id);
     }
@@ -160,7 +160,7 @@ export class InboxSyncService {
   }
 
   /** Returns null when the row already existed (race safety). */
-  private storeInbound(account: RegistryAccountView, detail: MessageDetail, dedupeHash: string): InboundRow | null {
+  private async storeInbound(account: RegistryAccountView, detail: MessageDetail, dedupeHash: string): Promise<InboundRow | null> {
     const now = nowIso();
     const fromAddr = detail.from[0]?.address ?? '';
     const text = detail.text;
@@ -170,9 +170,9 @@ export class InboxSyncService {
       fromPostmaster: /^postmaster@|mailer-daemon@/i.test(fromAddr),
     });
     const pk = generateId('msg');
-    const threadId = this.resolveThreadId(account.account_id, detail);
+    const threadId = await this.resolveThreadId(account.account_id, detail);
     try {
-      this.db.run(
+      await this.db.run(
         `INSERT INTO messages (message_pk, account_id, project_id, direction, folder, uid,
            message_id_header, in_reply_to, references_txt, subject, from_addr, to_addrs,
            date, snippet, body_text, has_attachments, attachment_meta, thread_id,
@@ -215,14 +215,14 @@ export class InboxSyncService {
     };
   }
 
-  private resolveThreadId(accountId: string, detail: MessageDetail): string {
+  private async resolveThreadId(accountId: string, detail: MessageDetail): Promise<string> {
     const candidates = [
       detail.inReplyTo,
       ...(detail.references ?? []),
     ].filter((value): value is string => typeof value === 'string' && value.length > 0);
     for (const candidate of candidates) {
       const normalized = candidate.toLowerCase();
-      const existing = this.db.get(
+      const existing = await this.db.get(
         'SELECT thread_id FROM messages WHERE account_id = ? AND (message_id_header = ? OR provider_message_id = ?) LIMIT 1',
         accountId,
         normalized,
@@ -235,7 +235,7 @@ export class InboxSyncService {
     return (detail.messageIdHeader ?? generateId('thread')).toLowerCase();
   }
 
-  private createPendingItem(account: RegistryAccountView, inbound: InboundRow): void {
+  private async createPendingItem(account: RegistryAccountView, inbound: InboundRow): Promise<void> {
     const actionable: Record<string, string> = {
       product_inquiry: '客户询价：需销售跟进',
       quote_request: '客户索要报价：需人工确认价格后回复',
@@ -251,9 +251,10 @@ export class InboxSyncService {
     if (summary === undefined) {
       return;
     }
-    this.db.run(
-      `INSERT OR IGNORE INTO pending_items (item_id, account_id, project_id, message_pk, kind, summary, status, created_at)
-       VALUES (?, ?, ?, ?, 'customer_reply', ?, 'open', ?)`,
+    await this.db.run(
+      `INSERT INTO pending_items (item_id, account_id, project_id, message_pk, kind, summary, status, created_at)
+       VALUES (?, ?, ?, ?, 'customer_reply', ?, 'open', ?)
+       ON CONFLICT DO NOTHING`,
       generateId('pnd'),
       account.account_id,
       account.project_id,
@@ -262,12 +263,12 @@ export class InboxSyncService {
       nowIso(),
     );
     if (inbound.classification.category === 'opt_out') {
-      this.addSuppression(inbound.fromAddr);
+      await this.addSuppression(inbound.fromAddr);
     }
   }
 
-  addSuppression(address: string): void {
-    this.db.run(
+  async addSuppression(address: string): Promise<void> {
+    await this.db.run(
       `INSERT INTO engine_meta (key, value) VALUES (?, ?)
        ON CONFLICT(key) DO NOTHING`,
       `suppression:${address.toLowerCase()}`,
@@ -275,8 +276,8 @@ export class InboxSyncService {
     );
   }
 
-  isSuppressed(address: string): boolean {
-    return this.db.get('SELECT key FROM engine_meta WHERE key = ?', `suppression:${address.toLowerCase()}`) !== undefined;
+  async isSuppressed(address: string): Promise<boolean> {
+    return await this.db.get('SELECT key FROM engine_meta WHERE key = ?', `suppression:${address.toLowerCase()}`) !== undefined;
   }
 
   /**
@@ -288,14 +289,14 @@ export class InboxSyncService {
     if (inbound.classification.category === 'bounce' || inbound.classification.category === 'auto_reply') {
       return 'none';
     }
-    if (inbound.classification.requiresHuman || this.isSuppressed(inbound.fromAddr)) {
+    if (inbound.classification.requiresHuman || await this.isSuppressed(inbound.fromAddr)) {
       return 'none'; // risk topics stay human-only (pending item already created)
     }
     const lowRisk = ['catalog_request', 'product_inquiry', 'partnership', 'other'];
     if (!lowRisk.includes(inbound.classification.category)) {
       return 'none';
     }
-    const check = this.grants.checkAuthorization({
+    const check = await this.grants.checkAuthorization({
       accountId: account.account_id,
       recipients: [inbound.fromAddr],
       mailType: 'auto_reply',
@@ -310,7 +311,7 @@ export class InboxSyncService {
     }
     const jobId = generateId('job');
     const now = nowIso();
-    this.db.run(
+    await this.db.run(
       `INSERT INTO jobs (job_id, project_id, account_id, job_type, status, payload,
          idempotency_key, grant_id, created_by, created_at, updated_at)
        VALUES (?, ?, ?, 'reply', 'QUEUED', ?, ?, ?, 'engine-autoreply', ?, ?)`,

@@ -91,12 +91,12 @@ let core: EngineCore;
 let reports: ReportService;
 let sync: InboxSyncService;
 
-beforeAll(() => {
+beforeAll(async () => {
   const logger = silentLogger();
   db = new EngineDatabase(join(dataDir, 'engine.db'), logger);
   registry = new AccountRegistry(db, logger);
   registry.setProviderOptions({ env: {}, mockSeeds: { inbox: seed } });
-  registry.seedFromResolved([makeConfig('sales', 'inbox'), makeConfig('sales2', 'inbox')]);
+  await registry.seedFromResolved([makeConfig('sales', 'inbox'), makeConfig('sales2', 'inbox')]);
   grants = new GrantService(db);
   jobs = new JobQueue(db, grants);
   events = new EventService(db);
@@ -119,7 +119,7 @@ beforeAll(() => {
   core = new EngineCore({
     db, registry, grants, jobs, events, sync, reports, drafts, approvals, policy, logger,
   });
-  grants.create({
+  await grants.create({
     projectId: 'default', accountId: 'sales2', name: 'partner followups', mailTypes: ['followup'],
     recipientExact: [], recipientDomains: ['@partner.example'],
     dailyCap: 10, autoSend: true,
@@ -134,48 +134,48 @@ afterAll(() => {
 });
 
 describe('account registry', () => {
-  it('seeds accounts from config and isolates projects', () => {
-    const accounts = registry.list();
+  it('seeds accounts from config and isolates projects', async () => {
+    const accounts = await registry.list();
     expect(accounts.length).toBe(2);
     expect(accounts.every((account) => account.provider === 'mock')).toBe(true);
   });
 
-  it('updates runtime status and rolls daily counters', () => {
-    registry.recordSendSuccess('sales');
-    expect(registry.get('sales').sent_today).toBe(1);
-    expect(registry.get('sales').smtp_status).toBe('ok');
-    registry.rollDailyCountersIfNeeded();
-    expect(registry.get('sales').sent_today).toBeGreaterThanOrEqual(0);
+  it('updates runtime status and rolls daily counters', async () => {
+    await registry.recordSendSuccess('sales');
+    expect((await registry.get('sales')).sent_today).toBe(1);
+    expect((await registry.get('sales')).smtp_status).toBe('ok');
+    await registry.rollDailyCountersIfNeeded();
+    expect((await registry.get('sales')).sent_today).toBeGreaterThanOrEqual(0);
   });
 
-  it('remaining quota respects daily limit', () => {
-    expect(registry.remainingQuota('sales2')).toBe(10);
+  it('remaining quota respects daily limit', async () => {
+    expect(await registry.remainingQuota('sales2')).toBe(10);
   });
 });
 
 describe('grant authorization', () => {
-  it('rejects grants without recipient scope', () => {
-    expect(() => grants.create({
+  it('rejects grants without recipient scope', async () => {
+    await expect(grants.create({
       projectId: 'p1', accountId: 'sales', name: 'bad', mailTypes: ['catalog'],
       dailyCap: 5, autoSend: true,
       validFrom: new Date().toISOString(),
       validUntil: new Date(Date.now() + 86_400_000).toISOString(),
-    })).toThrow(/recipient/);
+    })).rejects.toThrow(/recipient/);
   });
 
-  it('authorizes only inside scope and enforces daily cap + revocation', () => {
-    const grant = grants.create({
+  it('authorizes only inside scope and enforces daily cap + revocation', async () => {
+    const grant = await grants.create({
       projectId: 'p1', accountId: 'sales', name: 'catalog replies', mailTypes: ['auto_reply'],
       recipientExact: ['stephen@example.co.nz'], recipientDomains: ['@example.com.ar'],
       dailyCap: 1, autoSend: true,
       validFrom: new Date(Date.now() - 1000).toISOString(),
       validUntil: new Date(Date.now() + 86_400_000).toISOString(),
     });
-    expect(grants.checkAuthorization({ accountId: 'sales', recipients: ['stephen@example.co.nz'], mailType: 'auto_reply', requireAutoSend: true }).ok).toBe(true);
-    expect(grants.checkAuthorization({ accountId: 'sales', recipients: ['other@example.org'], mailType: 'auto_reply', requireAutoSend: true }).ok).toBe(false);
-    expect(grants.checkAuthorization({ accountId: 'sales', recipients: ['stephen@example.co.nz'], mailType: 'pricing', requireAutoSend: true }).ok).toBe(false);
-    grants.setStatus(grant.grant_id, 'revoked', 'test revoke');
-    expect(grants.checkAuthorization({ accountId: 'sales', recipients: ['stephen@example.co.nz'], mailType: 'auto_reply', requireAutoSend: true }).ok).toBe(false);
+    expect((await grants.checkAuthorization({ accountId: 'sales', recipients: ['stephen@example.co.nz'], mailType: 'auto_reply', requireAutoSend: true })).ok).toBe(true);
+    expect((await grants.checkAuthorization({ accountId: 'sales', recipients: ['other@example.org'], mailType: 'auto_reply', requireAutoSend: true })).ok).toBe(false);
+    expect((await grants.checkAuthorization({ accountId: 'sales', recipients: ['stephen@example.co.nz'], mailType: 'pricing', requireAutoSend: true })).ok).toBe(false);
+    await grants.setStatus(grant.grant_id, 'revoked', 'test revoke');
+    expect((await grants.checkAuthorization({ accountId: 'sales', recipients: ['stephen@example.co.nz'], mailType: 'auto_reply', requireAutoSend: true })).ok).toBe(false);
   });
 });
 
@@ -193,15 +193,15 @@ async function drain(maxTicks = 10): Promise<number> {
 }
 
 describe('job queue and worker', () => {
-  it('creates idempotent jobs', () => {
-    const first = core.jobCreate({
+  it('creates idempotent jobs', async () => {
+    const first = await core.jobCreate({
       account_id: 'sales2', mail_type: 'followup',
       subject: 'Catalog follow-up', to: ['buyer@partner.example'],
       text: 'Hello, here is our catalog link: https://example.tech/catalog',
       idempotency_key: 'followup:partner:2026-12-02',
     });
     expect(first.status).toBe('QUEUED');
-    const second = core.jobCreate({
+    const second = await core.jobCreate({
       account_id: 'sales2', mail_type: 'followup',
       subject: 'Catalog follow-up', to: ['buyer@partner.example'],
       text: 'Hello, here is our catalog link: https://example.tech/catalog',
@@ -210,39 +210,39 @@ describe('job queue and worker', () => {
     expect(second.job_id).toBe(first.job_id);
   });
 
-  it('rejects jobs without any authorization', () => {
-    expect(() => core.jobCreate({
+  it('rejects jobs without any authorization', async () => {
+    await expect(core.jobCreate({
       account_id: 'sales2', mail_type: 'followup',
       subject: 'no grant', to: ['nobody@nowhere.example'], text: 'x',
       idempotency_key: 'no-grant-1',
-    })).toThrow(/JOB_NOT_AUTHORIZED/);
+    })).rejects.toThrow(/JOB_NOT_AUTHORIZED/);
   });
 
   it('sends a granted job exactly once and records the receipt', async () => {
-    grants.create({
+    await grants.create({
       projectId: 'default', accountId: 'sales2', name: 'partner followups', mailTypes: ['followup'],
       recipientExact: [], recipientDomains: ['@partner.example'],
       dailyCap: 5, autoSend: true,
       validFrom: new Date(Date.now() - 1000).toISOString(),
       validUntil: new Date(Date.now() + 86_400_000).toISOString(),
     });
-    const job = core.jobCreate({
+    const job = await core.jobCreate({
       account_id: 'sales2', mail_type: 'followup',
       subject: 'Follow-up with catalog', to: ['partner-a@partner.example'],
       text: 'Our catalog: https://example.tech/catalog',
       idempotency_key: 'send-once-1',
     });
     await drain();
-    const sent = core.jobStatus(job.job_id);
+    const sent = await core.jobStatus(job.job_id);
     expect(sent.status).toBe('SENT');
     expect(sent.provider_message_id).toMatch(/^<mock-/);
     expect(sent.sent_at).not.toBeNull();
     // queue fully drained: no more due work
     expect(await worker.tick()).toBe(0);
     // outbound message recorded exactly once
-    const outbound = db.all('SELECT * FROM messages WHERE dedupe_hash = ?', `outbound:${job.job_id}`);
+    const outbound = await db.all('SELECT * FROM messages WHERE dedupe_hash = ?', `outbound:${job.job_id}`);
     expect(outbound.length).toBe(1);
-    expect(registry.get('sales2').sent_today).toBeGreaterThanOrEqual(1);
+    expect((await registry.get('sales2')).sent_today).toBeGreaterThanOrEqual(1);
   });
 
   it('defers retryable failures with exponential backoff and never duplicates', async () => {
@@ -251,71 +251,71 @@ describe('job queue and worker', () => {
       mockSeeds: { inbox: seed },
       mockSendFailures: { failconn: 'connection' as never },
     });
-    registry.upsert({ accountId: 'failconn', provider: 'mock', email: 'failconn@example.tech', mockFixture: 'inbox', projectId: 'p-fail' });
-    grants.create({
+    await registry.upsert({ accountId: 'failconn', provider: 'mock', email: 'failconn@example.tech', mockFixture: 'inbox', projectId: 'p-fail' });
+    await grants.create({
       projectId: 'p-fail', accountId: 'failconn', name: 'retry test', mailTypes: ['followup'],
       recipientDomains: ['@partner.example'], dailyCap: 3, autoSend: true,
       validFrom: new Date(Date.now() - 1000).toISOString(),
       validUntil: new Date(Date.now() + 86_400_000).toISOString(),
     });
-    const job = core.jobCreate({
+    const job = await core.jobCreate({
       account_id: 'failconn', mail_type: 'followup',
       subject: 'retry me', to: ['x@partner.example'], text: 'hi',
       idempotency_key: 'retry-1',
     });
     await drain();
-    const deferred = core.jobStatus(job.job_id);
+    const deferred = await core.jobStatus(job.job_id);
     expect(deferred.status).toBe('DEFERRED');
     expect(deferred.attempts).toBe(1);
     expect(deferred.next_attempt_at !== null).toBe(true);
     // immediate tick must NOT retry (backoff in the future)
     expect(await worker.tick()).toBe(0);
-    const still = core.jobStatus(job.job_id);
+    const still = await core.jobStatus(job.job_id);
     expect(still.status).toBe('DEFERRED');
     expect(still.attempts).toBe(1);
   });
 
   it('marks stale SENDING jobs UNKNOWN — never auto-resends uncertain deliveries', async () => {
-    grants.create({
+    await grants.create({
       projectId: 'default', accountId: 'sales2', name: 'interrupt test', mailTypes: ['followup'],
       recipientDomains: ['@partner.example'], dailyCap: 5, autoSend: true,
       validFrom: new Date(Date.now() - 1000).toISOString(),
       validUntil: new Date(Date.now() + 86_400_000).toISOString(),
     });
-    const job = core.jobCreate({
+    const job = await core.jobCreate({
       account_id: 'sales2', mail_type: 'followup',
       subject: 'interrupted mid-send', to: ['interrupted@partner.example'], text: 'x',
       idempotency_key: 'interrupt-1',
     });
     // Simulate a crash mid-send: job frozen in SENDING with a stale heartbeat.
-    db.run(`UPDATE jobs SET status = 'SENDING', heartbeat_at = ?, attempts = 1 WHERE job_id = ?`,
+    await db.run(`UPDATE jobs SET status = 'SENDING', heartbeat_at = ?, attempts = 1 WHERE job_id = ?`,
       new Date(Date.now() - 600_000).toISOString(), job.job_id);
-    const recovered = jobs.recoverStaleSending(120_000);
+    const recovered = await jobs.recoverStaleSending(120_000);
     expect(recovered).toBe(1);
-    const unknown = core.jobStatus(job.job_id);
+    const unknown = await core.jobStatus(job.job_id);
     expect(unknown.status).toBe('UNKNOWN');
     // The worker must NOT resend it.
     await drain();
-    expect(core.jobStatus(job.job_id).status).toBe('UNKNOWN');
-    expect(core.jobs.list({ status: 'UNKNOWN' }).some((entry) => entry.job_id === job.job_id)).toBe(true);
+    expect((await core.jobStatus(job.job_id)).status).toBe('UNKNOWN');
+    expect((await core.jobs.list({ status: 'UNKNOWN' })).some((entry) => entry.job_id === job.job_id)).toBe(true);
   });
 
   it('cancels queued jobs and refuses to cancel sent ones', async () => {
-    grants.create({
+    await grants.create({
       projectId: 'default', accountId: 'sales2', name: 'cancel test', mailTypes: ['followup'],
       recipientDomains: ['@partner.example'], dailyCap: 5, autoSend: true,
       validFrom: new Date(Date.now() - 1000).toISOString(),
       validUntil: new Date(Date.now() + 86_400_000).toISOString(),
     });
-    const job = core.jobCreate({
+    const job = await core.jobCreate({
       account_id: 'sales2', mail_type: 'followup',
       subject: 'cancel me', to: ['c@partner.example'], text: 'x',
       idempotency_key: 'cancel-1',
     });
-    const cancelled = core.jobCancel(job.job_id, 'test');
+    const cancelled = await core.jobCancel(job.job_id, 'test');
     expect(cancelled.status).toBe('CANCELLED');
     await drain();
-    expect(core.jobStatus(job.job_id).status).toBe('CANCELLED');
+    expect((await core.jobStatus(job.job_id)).status).toBe('CANCELLED');
   });
 });
 
@@ -353,7 +353,7 @@ describe('reply classification', () => {
 
 describe('inbox sync', () => {
   it('syncs mock inbox, dedupes, classifies and creates pending items', async () => {
-    const account = registry.get('sales');
+    const account = await registry.get('sales');
     const first = await sync.syncAccount(account);
     expect(first.errors).toEqual([]);
     expect(first.fetched).toBeGreaterThanOrEqual(3);
@@ -363,32 +363,32 @@ describe('inbox sync', () => {
     // second pass stores nothing new (dedupe)
     const second = await sync.syncAccount(account);
     expect(second.stored).toBe(0);
-    const pending = core.pendingItems('open');
+    const pending = await core.pendingItems('open');
     expect(pending.some((item) => String(item.summary).includes('目录'))).toBe(true);
     expect(pending.some((item) => String(item.summary).includes('报价'))).toBe(true);
     // suppression list for opt-out works via direct API
-    sync.addSuppression('unsubscribe-me@example.org');
-    expect(sync.isSuppressed('Unsubscribe-Me@Example.ORG')).toBe(true);
+    await sync.addSuppression('unsubscribe-me@example.org');
+    expect(await sync.isSuppressed('Unsubscribe-Me@Example.ORG')).toBe(true);
   });
 });
 
 describe('reports and health', () => {
-  it('snapshot reflects real state', () => {
-    const stats = computeSnapshot({ db, registry, events, startedAt: Date.now() - 5000 });
+  it('snapshot reflects real state', async () => {
+    const stats = await computeSnapshot({ db, registry, events, startedAt: Date.now() - 5000 });
     expect(stats.sentTotal).toBeGreaterThanOrEqual(1);
     expect(stats.accounts.length).toBeGreaterThanOrEqual(3);
     expect(stats.uptimeSeconds).toBeGreaterThanOrEqual(4);
   });
 
-  it('writes progress report file with real numbers', () => {
-    const filename = reports.generateProgressReport();
+  it('writes progress report file with real numbers', async () => {
+    const filename = await reports.generateProgressReport();
     const content = readFileSync(join(dataDir, 'reports', filename), 'utf8');
     expect(content).toContain('今日已发送');
     expect(content).toContain('账号状态');
   });
 
-  it('systemHealth exposes worker/policy state', () => {
-    const health = core.systemHealth();
+  it('systemHealth exposes worker/policy state', async () => {
+    const health = await core.systemHealth();
     expect(health.policy.global_send_enabled).toBe(true);
     expect(typeof health.pendingJobs).toBe('number');
   });

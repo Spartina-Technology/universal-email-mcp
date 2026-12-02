@@ -1,4 +1,4 @@
-import type { EngineDatabase } from './db.js';
+import type { EmailStore } from './db.js';
 import { nowIso } from './ids.js';
 import type { Logger } from '../core/logger.js';
 import { getPreset } from '../config/presets.js';
@@ -58,12 +58,12 @@ const VALID_PROVIDERS = new Set<ProviderKind>(['imap-smtp', 'mock', 'gmail', 'gr
 const ACCOUNT_ID_RE = /^[a-z0-9][a-z0-9_-]{0,63}$/;
 
 export class AccountRegistry {
-  private readonly db: EngineDatabase;
+  private readonly db: EmailStore;
   private readonly logger: Logger;
   private readonly providers = new Map<string, EmailProvider>();
   private providerOptions: ProviderFactoryOptions = {};
 
-  constructor(db: EngineDatabase, logger: Logger) {
+  constructor(db: EmailStore, logger: Logger) {
     this.db = db;
     this.logger = logger;
   }
@@ -73,16 +73,16 @@ export class AccountRegistry {
   }
 
   /** Seed registry rows from the accounts.json config (keep runtime state). */
-  seedFromResolved(configs: ResolvedAccountConfig[]): void {
+  async seedFromResolved(configs: ResolvedAccountConfig[]): Promise<void> {
     for (const config of configs) {
-      const existing = this.db.get(
+      const existing = await this.db.get(
         'SELECT account_id FROM accounts WHERE account_id = ?',
         config.id,
       );
       if (existing !== undefined) {
         continue;
       }
-      this.upsert({
+      await this.upsert({
         accountId: config.id,
         provider: config.provider,
         preset: config.preset,
@@ -119,7 +119,7 @@ export class AccountRegistry {
     }
   }
 
-  upsert(input: RegistryAccountInput): RegistryAccountView {
+  async upsert(input: RegistryAccountInput): Promise<RegistryAccountView> {
     if (!ACCOUNT_ID_RE.test(input.accountId)) {
       throw new Error(`Invalid account id "${input.accountId}"`);
     }
@@ -130,12 +130,12 @@ export class AccountRegistry {
       throw new Error('email is required');
     }
     const now = nowIso();
-    const existing = this.db.get(
+    const existing = await this.db.get(
       'SELECT account_id, sent_today, sent_today_date FROM accounts WHERE account_id = ?',
       input.accountId,
     );
     if (existing !== undefined) {
-      this.db.run(
+      await this.db.run(
         `UPDATE accounts SET project_id = ?, provider = ?, preset = ?, email = ?, username = ?,
            credential_ref = ?, imap_endpoint = ?, smtp_endpoint = ?, mock_fixture = ?,
            daily_limit = ?, updated_at = ?
@@ -154,7 +154,7 @@ export class AccountRegistry {
         input.accountId,
       );
     } else {
-      this.db.run(
+      await this.db.run(
         `INSERT INTO accounts (account_id, project_id, provider, preset, email, username,
            credential_ref, imap_endpoint, smtp_endpoint, mock_fixture, account_status,
            smtp_status, imap_status, daily_limit, sent_today, sent_today_date,
@@ -177,27 +177,27 @@ export class AccountRegistry {
       );
     }
     this.providers.delete(input.accountId);
-    return this.get(input.accountId);
+    return await this.get(input.accountId);
   }
 
-  get(accountId: string): RegistryAccountView {
-    const row = this.db.get('SELECT * FROM accounts WHERE account_id = ?', accountId);
+  async get(accountId: string): Promise<RegistryAccountView> {
+    const row = await this.db.get('SELECT * FROM accounts WHERE account_id = ?', accountId);
     if (row === undefined) {
       throw new Error(`ACCOUNT_NOT_FOUND:${accountId}`);
     }
     return this.toView(row);
   }
 
-  list(projectId?: string): RegistryAccountView[] {
+  async list(projectId?: string): Promise<RegistryAccountView[]> {
     const rows =
       projectId === undefined
-        ? this.db.all('SELECT * FROM accounts ORDER BY account_id')
-        : this.db.all('SELECT * FROM accounts WHERE project_id = ? ORDER BY account_id', projectId);
+        ? await this.db.all('SELECT * FROM accounts ORDER BY account_id')
+        : await this.db.all('SELECT * FROM accounts WHERE project_id = ? ORDER BY account_id', projectId);
     return rows.map((row) => this.toView(row));
   }
 
-  listByProject(projectId: string): RegistryAccountView[] {
-    return this.list(projectId);
+  async listByProject(projectId: string): Promise<RegistryAccountView[]> {
+    return await this.list(projectId);
   }
 
   private toView(row: Record<string, unknown>): RegistryAccountView {
@@ -220,25 +220,25 @@ export class AccountRegistry {
     };
   }
 
-  setStatus(accountId: string, patch: { status?: string; smtpStatus?: string; imapStatus?: string; lastError?: string | null }): void {
+  async setStatus(accountId: string, patch: { status?: string; smtpStatus?: string; imapStatus?: string; lastError?: string | null }): Promise<void> {
     const now = nowIso();
     if (patch.status !== undefined) {
-      this.db.run('UPDATE accounts SET account_status = ?, updated_at = ? WHERE account_id = ?', patch.status, now, accountId);
+      await this.db.run('UPDATE accounts SET account_status = ?, updated_at = ? WHERE account_id = ?', patch.status, now, accountId);
     }
     if (patch.smtpStatus !== undefined) {
-      this.db.run('UPDATE accounts SET smtp_status = ?, updated_at = ? WHERE account_id = ?', patch.smtpStatus, now, accountId);
+      await this.db.run('UPDATE accounts SET smtp_status = ?, updated_at = ? WHERE account_id = ?', patch.smtpStatus, now, accountId);
     }
     if (patch.imapStatus !== undefined) {
-      this.db.run('UPDATE accounts SET imap_status = ?, updated_at = ? WHERE account_id = ?', patch.imapStatus, now, accountId);
+      await this.db.run('UPDATE accounts SET imap_status = ?, updated_at = ? WHERE account_id = ?', patch.imapStatus, now, accountId);
     }
     if (patch.lastError !== undefined) {
-      this.db.run('UPDATE accounts SET last_error = ?, updated_at = ? WHERE account_id = ?', patch.lastError, now, accountId);
+      await this.db.run('UPDATE accounts SET last_error = ?, updated_at = ? WHERE account_id = ?', patch.lastError, now, accountId);
     }
   }
 
-  recordSendSuccess(accountId: string): void {
+  async recordSendSuccess(accountId: string): Promise<void> {
     const now = nowIso();
-    this.db.run(
+    await this.db.run(
       `UPDATE accounts SET sent_today = sent_today + 1, sent_today_date = ?,
          last_success_at = ?, smtp_status = 'ok', last_error = NULL, updated_at = ?
        WHERE account_id = ?`,
@@ -249,10 +249,10 @@ export class AccountRegistry {
     );
   }
 
-  recordSendFailure(accountId: string, errorCode: string, message: string): void {
+  async recordSendFailure(accountId: string, errorCode: string, message: string): Promise<void> {
     const now = nowIso();
     const smtpStatus = errorCode === 'AUTH_FAILED' ? 'auth_failed' : errorCode === 'CONNECTION_FAILED' || errorCode === 'TIMEOUT' ? 'unreachable' : 'error';
-    this.db.run(
+    await this.db.run(
       `UPDATE accounts SET smtp_status = ?, last_error = ?, updated_at = ? WHERE account_id = ?`,
       smtpStatus,
       `${errorCode}: ${message.slice(0, 300)}`,
@@ -262,17 +262,17 @@ export class AccountRegistry {
   }
 
   /** Roll the sent_today counter when the calendar day changes. */
-  rollDailyCountersIfNeeded(): void {
+  async rollDailyCountersIfNeeded(): Promise<void> {
     const today = nowIso().slice(0, 10);
-    this.db.run(
+    await this.db.run(
       `UPDATE accounts SET sent_today = 0, sent_today_date = ? WHERE sent_today_date IS NULL OR sent_today_date < ?`,
       today,
       today,
     );
   }
 
-  remainingQuota(accountId: string): number {
-    const row = this.db.get('SELECT daily_limit, sent_today FROM accounts WHERE account_id = ?', accountId);
+  async remainingQuota(accountId: string): Promise<number> {
+    const row = await this.db.get('SELECT daily_limit, sent_today FROM accounts WHERE account_id = ?', accountId);
     if (row === undefined) {
       return 0;
     }
@@ -280,16 +280,16 @@ export class AccountRegistry {
   }
 
   /** Build (and cache) a live provider for a registry account. */
-  providerFor(accountId: string): EmailProvider {
-    const config = this.resolvedConfigFor(accountId);
+  async providerFor(accountId: string): Promise<EmailProvider> {
+    const config = await this.resolvedConfigFor(accountId);
     const provider = createProvider(config, this.providerOptions);
     this.providers.set(accountId, provider);
     return provider;
   }
 
   /** Resolved config for a registry account (password stays in memory only). */
-  resolvedConfigFor(accountId: string): ResolvedAccountConfig {
-    const row = this.db.get('SELECT * FROM accounts WHERE account_id = ?', accountId);
+  async resolvedConfigFor(accountId: string): Promise<ResolvedAccountConfig> {
+    const row = await this.db.get('SELECT * FROM accounts WHERE account_id = ?', accountId);
     if (row === undefined) {
       throw new Error(`ACCOUNT_NOT_FOUND:${accountId}`);
     }

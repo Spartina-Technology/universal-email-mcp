@@ -1,4 +1,4 @@
-import type { EngineDatabase } from './db.js';
+import type { EmailStore } from './db.js';
 import type { AccountRegistry, RegistryAccountView } from './registry.js';
 import type { GrantService } from './grants.js';
 import type { JobQueue, JobView, JobPayload } from './jobs.js';
@@ -20,7 +20,7 @@ import type { MailAddress, ProviderKind } from '../core/types.js';
  */
 
 export interface EngineCoreDeps {
-  db: EngineDatabase;
+  db: EmailStore;
   registry: AccountRegistry;
   grants: GrantService;
   jobs: JobQueue;
@@ -52,7 +52,7 @@ export interface CreateJobRequest {
 }
 
 export class EngineCore {
-  readonly db: EngineDatabase;
+  readonly db: EmailStore;
   readonly registry: AccountRegistry;
   readonly grants: GrantService;
   readonly jobs: JobQueue;
@@ -80,35 +80,36 @@ export class EngineCore {
 
   // ------------------------------------------------------------------ accounts
 
-  accountsList(projectId?: string): Array<Record<string, unknown>> {
-    return this.registry.list(projectId).map((account) => ({
+  async accountsList(projectId?: string): Promise<Array<Record<string, unknown>>> {
+    const accounts = await this.registry.list(projectId);
+    return accounts.map((account) => ({
       ...account,
       send_policy: this.policy.status(),
     }));
   }
 
   async accountHealth(accountId: string): Promise<Record<string, unknown>> {
-    const account = this.registry.get(accountId);
+    const account = await this.registry.get(accountId);
     const health: Record<string, unknown> = { ...account };
     if (account.provider === 'imap-smtp' && account.account_status === 'active') {
       try {
-        const provider = this.registry.providerFor(accountId);
+        const provider = await this.registry.providerFor(accountId);
         const folders = await provider.listFolders();
         health.imap_status = 'ok';
         health.folders_seen = folders.length;
-        this.registry.setStatus(accountId, { imapStatus: 'ok' });
+        await this.registry.setStatus(accountId, { imapStatus: 'ok' });
       } catch (error) {
         const message = error instanceof Error ? error.message : String(error);
         health.imap_status = 'unreachable';
         health.imap_error = message.slice(0, 200);
-        this.registry.setStatus(accountId, { imapStatus: 'unreachable', lastError: message.slice(0, 200) });
+        await this.registry.setStatus(accountId, { imapStatus: 'unreachable', lastError: message.slice(0, 200) });
       }
     }
-    health.quota_remaining = this.registry.remainingQuota(accountId);
+    health.quota_remaining = await this.registry.remainingQuota(accountId);
     return health;
   }
 
-  accountUpsert(input: {
+  async accountUpsert(input: {
     account_id: string;
     project_id?: string;
     provider: ProviderKind;
@@ -121,8 +122,8 @@ export class EngineCore {
     mock_fixture?: string | null;
     daily_limit?: number;
     status?: 'active' | 'disabled';
-  }): RegistryAccountView {
-    const view = this.registry.upsert({
+  }): Promise<RegistryAccountView> {
+    const view = await this.registry.upsert({
       accountId: input.account_id,
       projectId: input.project_id,
       provider: input.provider,
@@ -136,22 +137,22 @@ export class EngineCore {
       dailyLimit: input.daily_limit,
     });
     if (input.status !== undefined) {
-      this.registry.setStatus(input.account_id, { status: input.status });
+      await this.registry.setStatus(input.account_id, { status: input.status });
     }
-    this.events.emit('info', 'account_upserted', input.account_id, `provider=${input.provider} project=${view.project_id}`);
-    return this.registry.get(input.account_id);
+    await this.events.emit('info', 'account_upserted', input.account_id, `provider=${input.provider} project=${view.project_id}`);
+    return await this.registry.get(input.account_id);
   }
 
-  accountSetStatus(accountId: string, status: 'active' | 'disabled'): RegistryAccountView {
-    this.registry.setStatus(accountId, { status });
-    this.events.emit('info', 'account_status_changed', accountId, status);
-    return this.registry.get(accountId);
+  async accountSetStatus(accountId: string, status: 'active' | 'disabled'): Promise<RegistryAccountView> {
+    await this.registry.setStatus(accountId, { status });
+    await this.events.emit('info', 'account_status_changed', accountId, status);
+    return await this.registry.get(accountId);
   }
 
   // ---------------------------------------------------------------------- jobs
 
-  jobCreate(request: CreateJobRequest): JobView {
-    const account = this.registry.get(request.account_id);
+  async jobCreate(request: CreateJobRequest): Promise<JobView> {
+    const account = await this.registry.get(request.account_id);
     if (account.account_status !== 'active') {
       throw new Error(`ACCOUNT_DISABLED:${account.account_id}`);
     }
@@ -170,7 +171,7 @@ export class EngineCore {
     // Honest pre-flight authorization check so the caller gets immediate
     // feedback; final enforcement happens at claim time in the worker.
     if (request.approval_token === undefined && request.draft_id === undefined) {
-      const check = this.grants.checkAuthorization({
+      const check = await this.grants.checkAuthorization({
         accountId: request.account_id,
         recipients: request.to,
         mailType: request.mail_type,
@@ -180,7 +181,7 @@ export class EngineCore {
         throw new Error(`JOB_NOT_AUTHORIZED:${check.reason}`);
       }
     }
-    return this.jobs.create({
+    return await this.jobs.create({
       projectId: request.project_id ?? account.project_id,
       accountId: request.account_id,
       jobType: 'send',
@@ -191,13 +192,13 @@ export class EngineCore {
     });
   }
 
-  jobStatus(jobId: string): JobView {
-    return this.jobs.get(jobId);
+  async jobStatus(jobId: string): Promise<JobView> {
+    return await this.jobs.get(jobId);
   }
 
-  jobCancel(jobId: string, reason: string): JobView {
-    const view = this.jobs.cancel(jobId, reason);
-    this.events.emit('info', 'job_cancelled', jobId, reason.slice(0, 200));
+  async jobCancel(jobId: string, reason: string): Promise<JobView> {
+    const view = await this.jobs.cancel(jobId, reason);
+    await this.events.emit('info', 'job_cancelled', jobId, reason.slice(0, 200));
     return view;
   }
 
@@ -213,8 +214,8 @@ export class EngineCore {
     if (draft.status === 'sent') {
       throw new Error('DRAFT_ALREADY_SENT');
     }
-    return this.jobs.create({
-      projectId: input.project_id ?? this.registry.get(input.account_id).project_id,
+    return await this.jobs.create({
+      projectId: input.project_id ?? (await this.registry.get(input.account_id)).project_id,
       accountId: input.account_id,
       jobType: 'send',
       payload: {
@@ -239,7 +240,7 @@ export class EngineCore {
     if (this.sync === null) {
       throw new Error('SYNC_NOT_AVAILABLE');
     }
-    const accounts = projectId === undefined ? this.registry.list() : this.registry.list(projectId);
+    const accounts = projectId === undefined ? await this.registry.list() : await this.registry.list(projectId);
     const results: SyncPassResult[] = [];
     for (const account of accounts) {
       results.push(await this.sync.syncAccount(account));
@@ -247,14 +248,14 @@ export class EngineCore {
     return results;
   }
 
-  messagesList(options: {
+  async messagesList(options: {
     account_id?: string;
     project_id?: string;
     direction?: 'inbound' | 'outbound';
     classification?: string;
     limit?: number;
     since?: string;
-  }): Array<Record<string, unknown>> {
+  }): Promise<Array<Record<string, unknown>>> {
     const conditions: string[] = [];
     const params: import('./db.js').SqlParam[] = [];
     if (options.account_id !== undefined) {
@@ -278,7 +279,7 @@ export class EngineCore {
       params.push(options.since);
     }
     const where = conditions.length > 0 ? `WHERE ${conditions.join(' AND ')}` : '';
-    const rows = this.db.all(
+    const rows = await this.db.all(
       `SELECT message_pk, account_id, project_id, direction, folder, subject, from_addr, to_addrs,
          date, snippet, classification, classification_confidence, is_bounce, thread_id,
          message_id_header, in_reply_to, provider_message_id, has_attachments, created_at
@@ -289,29 +290,29 @@ export class EngineCore {
     return rows;
   }
 
-  messageGet(messagePk: string): Record<string, unknown> | null {
-    return this.db.get('SELECT * FROM messages WHERE message_pk = ?', messagePk) ?? null;
+  async messageGet(messagePk: string): Promise<Record<string, unknown> | null> {
+    return await this.db.get('SELECT * FROM messages WHERE message_pk = ?', messagePk) ?? null;
   }
 
-  pendingItems(status: 'open' | 'resolved' | 'all' = 'open', limit = 100): Array<Record<string, unknown>> {
+  async pendingItems(status: 'open' | 'resolved' | 'all' = 'open', limit = 100): Promise<Array<Record<string, unknown>>> {
     if (status === 'all') {
-      return this.db.all('SELECT * FROM pending_items ORDER BY created_at DESC LIMIT ?', Math.min(limit, 200));
+      return await this.db.all('SELECT * FROM pending_items ORDER BY created_at DESC LIMIT ?', Math.min(limit, 200));
     }
-    return this.db.all('SELECT * FROM pending_items WHERE status = ? ORDER BY created_at DESC LIMIT ?', status, Math.min(limit, 200));
+    return await this.db.all('SELECT * FROM pending_items WHERE status = ? ORDER BY created_at DESC LIMIT ?', status, Math.min(limit, 200));
   }
 
   // ------------------------------------------------------------------ reports
 
-  systemHealth(): SnapshotStats & { policy: ReturnType<SendPolicy['status']> } {
+  async systemHealth(): Promise<SnapshotStats & { policy: ReturnType<SendPolicy['status']> }> {
     // For daemon mode, startedAt comes from the ReportService loop.
     // In stdio mode, use the earliest open engine_run (or process start).
-    const openRun = this.db.get('SELECT started_at FROM engine_runs WHERE stopped_at IS NULL ORDER BY run_id DESC LIMIT 1');
+    const openRun = await this.db.get('SELECT started_at FROM engine_runs WHERE stopped_at IS NULL ORDER BY run_id DESC LIMIT 1');
     const startedAt = openRun === undefined
       ? process.uptime() > 0 ? Date.now() - Math.round(process.uptime() * 1000) : Date.now()
       : Date.parse(String(openRun.started_at));
-    const workerBeat = this.db.get(`SELECT ts, pid FROM heartbeats WHERE role = 'worker'`);
+    const workerBeat = await this.db.get(`SELECT ts, pid FROM heartbeats WHERE role = 'worker'`);
     const workerAlive = workerBeat !== undefined && Date.now() - Date.parse(String(workerBeat.ts)) < 120_000;
-    const stats = computeSnapshot({ db: this.db, registry: this.registry, events: this.events, startedAt });
+    const stats = await computeSnapshot({ db: this.db, registry: this.registry, events: this.events, startedAt });
     return { ...stats, workerAlive, policy: this.policy.status() };
   }
 }

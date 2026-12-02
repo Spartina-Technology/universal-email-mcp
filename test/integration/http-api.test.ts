@@ -29,7 +29,7 @@ beforeAll(async () => {
   const logger = silentLogger();
   db = new EngineDatabase(join(dataDir, 'engine.db'), logger);
   const registry = new AccountRegistry(db, logger);
-  registry.seedFromResolved([{
+  await registry.seedFromResolved([{
     id: 'api-acct', label: 'api', email: 'api@example.tech', provider: 'mock',
     preset: null, username: 'api@example.tech', password: null, imap: null, smtp: null,
     enabled: true, sendEnabled: true, mockFixture: null, verificationStatus: 'not-applicable',

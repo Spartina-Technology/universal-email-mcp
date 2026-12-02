@@ -12,9 +12,14 @@ import type { Logger } from '../core/logger.js';
  * Concurrency: the engine daemon and MCP stdio servers may share this file.
  * WAL journal mode + busy_timeout keeps short writers from failing; all
  * multi-statement mutations use IMMEDIATE transactions.
+ *
+ * Async contract: run/get/all/transaction return Promises so the same call
+ * sites also work against PostgreSQL (PgEngineDatabase) for serverless
+ * deployments. With SQLite every promise resolves immediately — behavior
+ * is identical to the previous synchronous API.
  */
 
-export const SCHEMA_VERSION = 1;
+export const SCHEMA_VERSION = 2;
 
 const SCHEMA_SQL = `
 CREATE TABLE IF NOT EXISTS engine_meta (
@@ -157,13 +162,90 @@ CREATE TABLE IF NOT EXISTS engine_runs (
   stopped_at TEXT,
   pid INTEGER NOT NULL
 );
+
+CREATE TABLE IF NOT EXISTS projects (
+  id TEXT PRIMARY KEY,
+  name TEXT NOT NULL,
+  created_at TEXT NOT NULL
+);
+
+CREATE TABLE IF NOT EXISTS threads (
+  thread_pk TEXT PRIMARY KEY,
+  account_id TEXT NOT NULL,
+  project_id TEXT NOT NULL,
+  subject TEXT,
+  last_message_at TEXT,
+  created_at TEXT NOT NULL
+);
+
+CREATE TABLE IF NOT EXISTS drafts (
+  draft_id TEXT PRIMARY KEY,
+  account_id TEXT NOT NULL,
+  project_id TEXT NOT NULL,
+  mail_type TEXT NOT NULL,
+  payload TEXT NOT NULL,
+  content_hash TEXT NOT NULL,
+  status TEXT NOT NULL DEFAULT 'draft',
+  created_at TEXT NOT NULL,
+  updated_at TEXT NOT NULL
+);
+
+CREATE TABLE IF NOT EXISTS suppressions (
+  suppression_id INTEGER PRIMARY KEY AUTOINCREMENT,
+  project_id TEXT NOT NULL,
+  account_id TEXT,
+  address TEXT NOT NULL,
+  reason TEXT NOT NULL,
+  created_at TEXT NOT NULL,
+  UNIQUE(project_id, address)
+);
+
+CREATE TABLE IF NOT EXISTS quota_usage (
+  quota_id INTEGER PRIMARY KEY AUTOINCREMENT,
+  account_id TEXT NOT NULL,
+  day TEXT NOT NULL,
+  sent INTEGER NOT NULL DEFAULT 0,
+  UNIQUE(account_id, day)
+);
+
+CREATE TABLE IF NOT EXISTS sync_cursors (
+  cursor_id INTEGER PRIMARY KEY AUTOINCREMENT,
+  account_id TEXT NOT NULL,
+  folder TEXT NOT NULL,
+  highest_uid INTEGER NOT NULL DEFAULT 0,
+  updated_at TEXT NOT NULL,
+  UNIQUE(account_id, folder)
+);
+
+CREATE TABLE IF NOT EXISTS reports (
+  report_id INTEGER PRIMARY KEY AUTOINCREMENT,
+  kind TEXT NOT NULL,
+  day TEXT NOT NULL,
+  content TEXT NOT NULL,
+  created_at TEXT NOT NULL,
+  UNIQUE(kind, day)
+);
 `;
 
 export type SqlParam = string | number | bigint | null | Uint8Array;
 
-export class EngineDatabase {
+/** Storage-agnostic engine store contract (SQLite or PostgreSQL). */
+export interface EmailStore {
+  readonly dialect: 'sqlite' | 'postgres';
+  /** PostgreSQL stores can take row locks (`FOR UPDATE`) for atomic claims. */
+  readonly supportsRowLock: boolean;
+  run(sql: string, ...params: SqlParam[]): Promise<void>;
+  get(sql: string, ...params: SqlParam[]): Promise<Record<string, unknown> | undefined>;
+  all(sql: string, ...params: SqlParam[]): Promise<Array<Record<string, unknown>>>;
+  transaction<T>(fn: () => Promise<T> | T): Promise<T>;
+  close(): void;
+}
+
+export class EngineDatabase implements EmailStore {
   readonly db: DatabaseSync;
   readonly path: string;
+  readonly dialect = 'sqlite' as const;
+  readonly supportsRowLock = false;
 
   constructor(dbPath: string, logger: Logger) {
     this.path = dbPath;
@@ -181,24 +263,28 @@ export class EngineDatabase {
     logger.info('engine_db_ready', { path: dbPath });
   }
 
-  run(sql: string, ...params: SqlParam[]): void {
+  async run(sql: string, ...params: SqlParam[]): Promise<void> {
     this.db.prepare(sql).run(...params);
   }
 
-  get(sql: string, ...params: SqlParam[]): Record<string, unknown> | undefined {
+  async get(sql: string, ...params: SqlParam[]): Promise<Record<string, unknown> | undefined> {
     const row = this.db.prepare(sql).get(...params);
     return row === undefined ? undefined : (row as Record<string, unknown>);
   }
 
-  all(sql: string, ...params: SqlParam[]): Array<Record<string, unknown>> {
+  async all(sql: string, ...params: SqlParam[]): Promise<Array<Record<string, unknown>>> {
     return this.db.prepare(sql).all(...params) as Array<Record<string, unknown>>;
   }
 
-  /** Run a function inside an IMMEDIATE transaction (single writer). */
-  transaction<T>(fn: () => T): T {
+  /**
+   * Run a function inside an IMMEDIATE transaction (single writer).
+   * fn may be async; with SQLite all internal calls resolve immediately,
+   * so the transaction still commits within the same synchronous window.
+   */
+  async transaction<T>(fn: () => Promise<T> | T): Promise<T> {
     this.db.exec('BEGIN IMMEDIATE');
     try {
-      const result = fn();
+      const result = await fn();
       this.db.exec('COMMIT');
       return result;
     } catch (error) {

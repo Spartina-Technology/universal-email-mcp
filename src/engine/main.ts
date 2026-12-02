@@ -2,7 +2,7 @@ import { mkdirSync } from 'node:fs';
 import { join } from 'node:path';
 
 import { buildServices, closeServices } from '../app.js';
-import { EngineDatabase } from './db.js';
+import { createEngineDatabase } from './store-factory.js';
 import { AccountRegistry } from './registry.js';
 import { GrantService } from './grants.js';
 import { JobQueue } from './jobs.js';
@@ -68,9 +68,9 @@ export async function startEngine(options: {
   mkdirSync(dataDir, { recursive: true, mode: 0o700 });
 
   const engineOptions = parseEngineEnv(env, dataDir);
-  const db = new EngineDatabase(engineOptions.dbPath, logger);
+  const db = await createEngineDatabase({ url: engineOptions.dbPath, logger });
   const registry = new AccountRegistry(db, logger);
-  registry.seedFromResolved(services.config.accounts);
+  await registry.seedFromResolved(services.config.accounts);
   const grants = new GrantService(db);
   const jobs = new JobQueue(db, grants);
   const events = new EventService(db);
@@ -128,7 +128,7 @@ export async function startEngine(options: {
     logger,
   });
 
-  reports.recordRunStart();
+  await reports.recordRunStart();
   worker.start();
   reports.start();
 
@@ -136,7 +136,7 @@ export async function startEngine(options: {
   const runSyncPass = async (): Promise<void> => {
     try {
       registry.rollDailyCountersIfNeeded();
-      const accounts = registry.list().filter((account) => account.account_status === 'active');
+      const accounts = (await registry.list()).filter((account) => account.account_status === 'active');
       for (const account of accounts) {
         const result = await sync.syncAccount(account);
         if (result.errors.length > 0) {
@@ -192,8 +192,8 @@ export async function startEngine(options: {
       clearTimeout(syncTimer);
       syncTimer = null;
     }
-    reports.recordRunStop();
-    reports.writeRuntimeReport();
+    await reports.recordRunStop();
+    await reports.writeRuntimeReport();
     if (http !== null) {
       await new Promise<void>((resolve) => http?.server.close(() => resolve()));
     }
@@ -212,7 +212,7 @@ export async function startEngine(options: {
 
   logger.info('engine_started', {
     pid: process.pid,
-    accounts: registry.list().length,
+    accounts: (await registry.list()).length,
     http: engineOptions.httpEnabled ? `${engineOptions.httpHost}:${engineOptions.httpPort}` : 'disabled',
     db: engineOptions.dbPath,
   });

@@ -129,7 +129,7 @@ export function createHttpServer(options: HttpServerOptions): HttpServerHandle {
           sendJson(response, 401, { error: { code: 'UNAUTHORIZED', message: 'console requires a token (?token= or Authorization: Bearer) from non-loopback clients' } });
           return;
         }
-        sendHtml(response, 200, renderConsolePage(path, core));
+        sendHtml(response, 200, await renderConsolePage(path, core));
         return;
       }
 
@@ -192,18 +192,18 @@ async function route(
 ): Promise<void> {
   // ---- system
   if (path === '/api/v1/system/health' && method === 'GET') {
-    sendJson(response, 200, core.systemHealth());
+    sendJson(response, 200, await core.systemHealth());
     return;
   }
 
   // ---- accounts
   if (path === '/api/v1/accounts' && method === 'GET') {
     const projectId = query.get('project_id') ?? undefined;
-    sendJson(response, 200, { accounts: core.accountsList(projectId) });
+    sendJson(response, 200, { accounts: await core.accountsList(projectId) });
     return;
   }
   if (path === '/api/v1/accounts' && method === 'POST') {
-    const view = core.accountUpsert({
+    const view = await core.accountUpsert({
       account_id: String(body.account_id),
       project_id: body.project_id === undefined ? undefined : String(body.project_id),
       provider: String(body.provider) as 'imap-smtp' | 'mock',
@@ -231,7 +231,7 @@ async function route(
     if (status !== 'active' && status !== 'disabled') {
       throw new Error('INVALID_ARGUMENT: status must be active or disabled');
     }
-    sendJson(response, 200, core.accountSetStatus(decodeURIComponent(accountStatusMatch[1] ?? ''), status));
+    sendJson(response, 200, await core.accountSetStatus(decodeURIComponent(accountStatusMatch[1] ?? ''), status));
     return;
   }
 
@@ -239,7 +239,7 @@ async function route(
   if (path === '/api/v1/jobs' && method === 'GET') {
     const status = query.get('status');
     sendJson(response, 200, {
-      jobs: core.jobs.list({
+      jobs: await core.jobs.list({
         projectId: query.get('project_id') ?? undefined,
         accountId: query.get('account_id') ?? undefined,
         ...(status === null || status === '' ? {} : { status: status as never }),
@@ -258,7 +258,7 @@ async function route(
     if (typeof body.mail_type !== 'string' || body.mail_type.trim().length === 0) {
       throw new Error('INVALID_ARGUMENT: mail_type is required (e.g. followup, confirmation, catalog, auto_reply)');
     }
-    const view = core.jobCreate({
+    const view = await core.jobCreate({
       account_id: String(body.account_id),
       project_id: body.project_id === undefined ? undefined : String(body.project_id),
       mail_type: String(body.mail_type),
@@ -280,12 +280,12 @@ async function route(
   }
   const jobMatch = /^\/api\/v1\/jobs\/([^/]+)$/.exec(path);
   if (jobMatch !== null && method === 'GET') {
-    sendJson(response, 200, core.jobStatus(decodeURIComponent(jobMatch[1] ?? '')));
+    sendJson(response, 200, await core.jobStatus(decodeURIComponent(jobMatch[1] ?? '')));
     return;
   }
   const jobCancelMatch = /^\/api\/v1\/jobs\/([^/]+)\/cancel$/.exec(path);
   if (jobCancelMatch !== null && method === 'POST') {
-    sendJson(response, 200, core.jobCancel(decodeURIComponent(jobCancelMatch[1] ?? ''), String(body.reason ?? 'cancelled via API')));
+    sendJson(response, 200, await core.jobCancel(decodeURIComponent(jobCancelMatch[1] ?? ''), String(body.reason ?? 'cancelled via API')));
     return;
   }
 
@@ -295,7 +295,7 @@ async function route(
     if (typeof body.approval_token !== 'string' || body.approval_token.length === 0) {
       throw new Error('INVALID_ARGUMENT: approval_token is required');
     }
-    const view = core.jobSubmitDraft({
+    const view = await core.jobSubmitDraft({
       account_id: String(body.account_id),
       draft_id: decodeURIComponent(draftSubmitMatch[1] ?? ''),
       approval_token: String(body.approval_token),
@@ -310,7 +310,7 @@ async function route(
   // ---- messages & inbox
   if (path === '/api/v1/messages' && method === 'GET') {
     sendJson(response, 200, {
-      messages: core.messagesList({
+      messages: await core.messagesList({
         account_id: query.get('account_id') ?? undefined,
         project_id: query.get('project_id') ?? undefined,
         direction: query.get('direction') === null ? undefined : (query.get('direction') as 'inbound' | 'outbound'),
@@ -323,7 +323,7 @@ async function route(
   }
   const messageMatch = /^\/api\/v1\/messages\/([^/]+)$/.exec(path);
   if (messageMatch !== null && method === 'GET') {
-    const message = core.messageGet(decodeURIComponent(messageMatch[1] ?? ''));
+    const message = await core.messageGet(decodeURIComponent(messageMatch[1] ?? ''));
     if (message === null) {
       throw new Error('NOT_FOUND:message');
     }
@@ -335,7 +335,7 @@ async function route(
     return;
   }
   if (path === '/api/v1/pending' && method === 'GET') {
-    sendJson(response, 200, { items: core.pendingItems((query.get('status') as 'open' | 'resolved' | 'all' | null) ?? 'open') });
+    sendJson(response, 200, { items: await core.pendingItems((query.get('status') as 'open' | 'resolved' | 'all' | null) ?? 'open') });
     return;
   }
   if (path === '/api/v1/replies/classify' && method === 'POST') {
@@ -352,11 +352,11 @@ async function route(
 
   // ---- grants
   if (path === '/api/v1/grants' && method === 'GET') {
-    sendJson(response, 200, { grants: core.grants.list(query.get('project_id') ?? undefined, query.get('account_id') ?? undefined) });
+    sendJson(response, 200, { grants: await core.grants.list(query.get('project_id') ?? undefined, query.get('account_id') ?? undefined) });
     return;
   }
   if (path === '/api/v1/grants' && method === 'POST') {
-    const view = core.grants.create({
+    const view = await core.grants.create({
       projectId: String(body.project_id ?? 'default'),
       accountId: String(body.account_id),
       name: String(body.name ?? 'grant'),
@@ -377,20 +377,20 @@ async function route(
     if (!['active', 'paused', 'revoked'].includes(status)) {
       throw new Error('INVALID_ARGUMENT: status must be active, paused or revoked');
     }
-    sendJson(response, 200, core.grants.setStatus(decodeURIComponent(grantStatusMatch[1] ?? ''), status as 'active' | 'paused' | 'revoked', String(body.reason ?? '')));
+    sendJson(response, 200, await core.grants.setStatus(decodeURIComponent(grantStatusMatch[1] ?? ''), status as 'active' | 'paused' | 'revoked', String(body.reason ?? '')));
     return;
   }
 
   // ---- events & reports
   if (path === '/api/v1/events' && method === 'GET') {
-    sendJson(response, 200, { events: core.events.recent(query.get('limit') === null ? undefined : Number(query.get('limit'))) });
+    sendJson(response, 200, { events: await core.events.recent(query.get('limit') === null ? undefined : Number(query.get('limit'))) });
     return;
   }
   if (path === '/api/v1/reports/progress' && method === 'POST') {
     if (core.reports === null) {
       throw new Error('NOT_FOUND:report service requires the daemon');
     }
-    const filename = core.reports.generateProgressReport();
+    const filename = await core.reports.generateProgressReport();
     sendJson(response, 200, { report: filename });
     return;
   }

@@ -73,7 +73,7 @@ export function registerEngineTools(server: McpServer, core: EngineCore, logger:
       inputSchema: { project_id: z.string().optional() },
       annotations: { readOnlyHint: true, openWorldHint: false },
     },
-    wrap(logger, (args: { project_id?: string }) => ({ accounts: core.accountsList(args?.project_id) })),
+    wrap(logger, async (args: { project_id?: string }) => ({ accounts: await core.accountsList(args?.project_id) })),
   );
 
   server.registerTool(
@@ -103,8 +103,8 @@ export function registerEngineTools(server: McpServer, core: EngineCore, logger:
       },
       annotations: { readOnlyHint: true, openWorldHint: false },
     },
-    wrap(logger, (args: { query: string; account_id?: string; project_id?: string; direction?: 'inbound' | 'outbound'; classification?: string; since?: string; limit?: number }) => {
-      const rows = core.messagesList({
+    wrap(logger, async (args: { query: string; account_id?: string; project_id?: string; direction?: 'inbound' | 'outbound'; classification?: string; since?: string; limit?: number }) => {
+      const rows = await core.messagesList({
         account_id: args.account_id,
         project_id: args.project_id,
         direction: args.direction,
@@ -127,8 +127,8 @@ export function registerEngineTools(server: McpServer, core: EngineCore, logger:
       inputSchema: { message_pk: z.string().min(1) },
       annotations: { readOnlyHint: true, openWorldHint: false },
     },
-    wrap(logger, (args: { message_pk: string }) => {
-      const message = core.messageGet(args.message_pk);
+    wrap(logger, async (args: { message_pk: string }) => {
+      const message = await core.messageGet(args.message_pk);
       if (message === null) {
         throw new Error('MESSAGE_NOT_FOUND:unknown message_pk');
       }
@@ -144,8 +144,8 @@ export function registerEngineTools(server: McpServer, core: EngineCore, logger:
       inputSchema: { thread_id: z.string().min(1), account_id: z.string().optional() },
       annotations: { readOnlyHint: true, openWorldHint: false },
     },
-    wrap(logger, (args: { thread_id: string; account_id?: string }) => {
-      const rows = core.db.all(
+    wrap(logger, async (args: { thread_id: string; account_id?: string }) => {
+      const rows = await core.db.all(
         `SELECT message_pk, account_id, direction, subject, from_addr, date, snippet, classification, created_at
          FROM messages WHERE thread_id = ? ${args.account_id !== undefined ? 'AND account_id = ?' : ''} ORDER BY created_at ASC`,
         ...(args.account_id !== undefined ? [args.thread_id, args.account_id] : [args.thread_id]),
@@ -226,7 +226,7 @@ export function registerEngineTools(server: McpServer, core: EngineCore, logger:
       annotations: { readOnlyHint: false, destructiveHint: false, openWorldHint: false },
     },
     wrap(logger, async (args: { account_id: string; message_pk: string; text?: string; html?: string }) => {
-      const row = core.messageGet(args.message_pk);
+      const row = await core.messageGet(args.message_pk);
       if (row === null || String(row.direction) !== 'inbound') {
         throw new Error('MESSAGE_NOT_FOUND:no such inbound message');
       }
@@ -361,10 +361,10 @@ export function registerEngineTools(server: McpServer, core: EngineCore, logger:
       },
       annotations: { readOnlyHint: true, openWorldHint: false },
     },
-    wrap(logger, (args: { subject?: string; text: string; message_pk?: string }) => {
+    wrap(logger, async (args: { subject?: string; text: string; message_pk?: string }) => {
       const result = classifyReply({ subject: args.subject ?? '', text: args.text });
       if (args.message_pk !== undefined) {
-        core.db.run(
+        await core.db.run(
           'UPDATE messages SET classification = ?, classification_confidence = ? WHERE message_pk = ? AND direction = ?',
           result.category,
           result.confidence,
@@ -384,11 +384,11 @@ export function registerEngineTools(server: McpServer, core: EngineCore, logger:
       inputSchema: {},
       annotations: { readOnlyHint: true, openWorldHint: false },
     },
-    wrap(logger, () => {
-      const stats = core.systemHealth();
+    wrap(logger, async () => {
+      const stats = await core.systemHealth();
       let reportFile: string | null = null;
       if (core.reports !== null) {
-        reportFile = core.reports.generateProgressReport();
+        reportFile = await core.reports.generateProgressReport();
       }
       return { stats, report_file: reportFile };
     }),

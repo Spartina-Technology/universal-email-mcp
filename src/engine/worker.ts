@@ -1,4 +1,4 @@
-import type { EngineDatabase } from './db.js';
+import type { EmailStore } from './db.js';
 import type { EventService } from './events.js';
 import type { AccountRegistry } from './registry.js';
 import type { JobQueue, ClaimedJob } from './jobs.js';
@@ -40,7 +40,7 @@ interface SendOutcome {
 }
 
 export class EngineWorker {
-  private readonly db: EngineDatabase;
+  private readonly db: EmailStore;
   private readonly jobs: JobQueue;
   private readonly registry: AccountRegistry;
   private readonly drafts: DraftStore;
@@ -54,7 +54,7 @@ export class EngineWorker {
   private inflight = false;
 
   constructor(deps: {
-    db: EngineDatabase;
+    db: EmailStore;
     jobs: JobQueue;
     registry: AccountRegistry;
     drafts: DraftStore;
@@ -85,7 +85,7 @@ export class EngineWorker {
         await this.tick();
       } catch (error) {
         this.logger.error('worker_tick_error', { error });
-        this.events.emit('warn', 'worker_tick_error', null, String(error).slice(0, 400));
+        await this.events.emit('warn', 'worker_tick_error', null, String(error).slice(0, 400));
       }
       this.timer = setTimeout(tick, this.options.pollIntervalMs);
     };
@@ -105,8 +105,8 @@ export class EngineWorker {
     return this.running;
   }
 
-  heartbeat(): void {
-    this.db.run(
+  async heartbeat(): Promise<void> {
+    await this.db.run(
       `INSERT INTO heartbeats (role, ts, pid) VALUES ('worker', ?, ?)
        ON CONFLICT(role) DO UPDATE SET ts = excluded.ts, pid = excluded.pid`,
       nowIso(),
@@ -115,18 +115,18 @@ export class EngineWorker {
   }
 
   async tick(): Promise<number> {
-    this.registry.rollDailyCountersIfNeeded();
-    const recovered = this.jobs.recoverStaleSending(this.options.staleSendingRecoveryMs);
+    await this.registry.rollDailyCountersIfNeeded();
+    const recovered = await this.jobs.recoverStaleSending(this.options.staleSendingRecoveryMs);
     if (recovered > 0) {
       this.logger.warn('stale_sending_recovered', { jobs: recovered });
-      this.events.emit('warn', 'stale_sending_recovered', null, `reset ${recovered} stale SENDING job(s)`);
+      await this.events.emit('warn', 'stale_sending_recovered', null, `reset ${recovered} stale SENDING job(s)`);
     }
     if (this.inflight) {
       return 0;
     }
-    const claimed = this.jobs.claimNext(new Date());
+    const claimed = await this.jobs.claimNext(new Date());
     if (claimed === null) {
-      this.heartbeat();
+      await this.heartbeat();
       return 0;
     }
     this.inflight = true;
@@ -134,7 +134,7 @@ export class EngineWorker {
       await this.executeJob(claimed);
     } finally {
       this.inflight = false;
-      this.heartbeat();
+      await this.heartbeat();
     }
     return 1;
   }
@@ -149,57 +149,57 @@ export class EngineWorker {
     }
     switch (outcome.kind) {
       case 'sent': {
-        this.jobs.markSent(job.jobId, outcome.providerMessageId ?? null, nowIso());
-        this.registry.recordSendSuccess(job.accountId);
-        this.recordOutboundMessage(job, outcome.providerMessageId ?? null);
+        await this.jobs.markSent(job.jobId, outcome.providerMessageId ?? null, nowIso());
+        await this.registry.recordSendSuccess(job.accountId);
+        await this.recordOutboundMessage(job, outcome.providerMessageId ?? null);
         this.logger.info('job_sent', {
           job_id: job.jobId,
           account_id: job.accountId,
           provider_message_id: outcome.providerMessageId ?? null,
         });
-        this.events.emit('info', 'job_sent', job.jobId, `sent via ${job.accountId}`);
+        await this.events.emit('info', 'job_sent', job.jobId, `sent via ${job.accountId}`);
         break;
       }
       case 'deferred': {
-        this.jobs.markDeferred(job.jobId, outcome.errorCode ?? 'UNKNOWN_ERROR', outcome.message ?? '', outcome.nextAttemptAt ?? nowIso());
-        this.registry.recordSendFailure(job.accountId, outcome.errorCode ?? 'UNKNOWN_ERROR', outcome.message ?? '');
+        await this.jobs.markDeferred(job.jobId, outcome.errorCode ?? 'UNKNOWN_ERROR', outcome.message ?? '', outcome.nextAttemptAt ?? nowIso());
+        await this.registry.recordSendFailure(job.accountId, outcome.errorCode ?? 'UNKNOWN_ERROR', outcome.message ?? '');
         this.logger.warn('job_deferred', {
           job_id: job.jobId,
           attempt: job.attempts,
           error_code: outcome.errorCode,
           next_attempt_at: outcome.nextAttemptAt,
         });
-        this.events.emit('warn', 'job_deferred', job.jobId, `${outcome.errorCode}: ${(outcome.message ?? '').slice(0, 200)}`);
+        await this.events.emit('warn', 'job_deferred', job.jobId, `${outcome.errorCode}: ${(outcome.message ?? '').slice(0, 200)}`);
         break;
       }
       case 'failed': {
-        this.jobs.markFailed(job.jobId, outcome.errorCode ?? 'UNKNOWN_ERROR', outcome.message ?? '');
-        this.registry.recordSendFailure(job.accountId, outcome.errorCode ?? 'UNKNOWN_ERROR', outcome.message ?? '');
+        await this.jobs.markFailed(job.jobId, outcome.errorCode ?? 'UNKNOWN_ERROR', outcome.message ?? '');
+        await this.registry.recordSendFailure(job.accountId, outcome.errorCode ?? 'UNKNOWN_ERROR', outcome.message ?? '');
         this.logger.error('job_failed', { job_id: job.jobId, error_code: outcome.errorCode });
-        this.events.emit('error', 'job_failed', job.jobId, `${outcome.errorCode}: ${(outcome.message ?? '').slice(0, 300)}`);
+        await this.events.emit('error', 'job_failed', job.jobId, `${outcome.errorCode}: ${(outcome.message ?? '').slice(0, 300)}`);
         break;
       }
       case 'unknown': {
-        this.jobs.markUnknown(job.jobId, outcome.message ?? '');
-        this.registry.recordSendFailure(job.accountId, 'RESULT_UNKNOWN', outcome.message ?? '');
+        await this.jobs.markUnknown(job.jobId, outcome.message ?? '');
+        await this.registry.recordSendFailure(job.accountId, 'RESULT_UNKNOWN', outcome.message ?? '');
         this.logger.error('job_unknown', { job_id: job.jobId });
-        this.events.emit('error', 'job_result_unknown', job.jobId, 'SMTP result could not be determined; NO automatic resend. Reconcile in mailbox.');
+        await this.events.emit('error', 'job_result_unknown', job.jobId, 'SMTP result could not be determined; NO automatic resend. Reconcile in mailbox.');
         break;
       }
     }
   }
 
   private async sendWithProvider(job: ClaimedJob): Promise<SendOutcome> {
-    const provider = this.registry.providerFor(job.accountId);
+    const provider = await this.registry.providerFor(job.accountId);
     if (!provider.capabilities().send) {
       return { kind: 'failed', errorCode: 'CAPABILITY_UNSUPPORTED', message: 'account provider cannot send' };
     }
-    const remaining = this.registry.remainingQuota(job.accountId);
+    const remaining = await this.registry.remainingQuota(job.accountId);
     if (remaining <= 0) {
       return this.defer(job, 'DAILY_LIMIT_REACHED', 'account daily send limit reached');
     }
     // Policy gates still apply (global EMAIL_ENABLE_SEND, recipient allowlist).
-    this.policy.assertSendEnabled(this.registry.resolvedConfigFor(job.accountId));
+    this.policy.assertSendEnabled(await this.registry.resolvedConfigFor(job.accountId));
     this.policy.assertRecipients(job.payload.to);
 
     let outgoing: OutgoingMessage;
@@ -262,14 +262,15 @@ export class EngineWorker {
     };
   }
 
-  private recordOutboundMessage(job: ClaimedJob, providerMessageId: string | null): void {
+  private async recordOutboundMessage(job: ClaimedJob, providerMessageId: string | null): Promise<void> {
     const now = nowIso();
     const pk = `out:${job.jobId}`;
-    this.db.run(
-      `INSERT OR IGNORE INTO messages (message_pk, account_id, project_id, direction, folder,
+    await this.db.run(
+      `INSERT INTO messages (message_pk, account_id, project_id, direction, folder,
          subject, from_addr, to_addrs, cc_addrs, date, snippet, body_text, message_id_header,
          dedupe_hash, provider_message_id, created_at)
-       VALUES (?, ?, ?, 'outbound', 'SENT', ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+       VALUES (?, ?, ?, 'outbound', 'SENT', ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+       ON CONFLICT DO NOTHING`,
       pk,
       job.accountId,
       job.projectId,

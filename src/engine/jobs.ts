@@ -1,6 +1,6 @@
 import { createHash } from 'node:crypto';
 
-import type { EngineDatabase } from './db.js';
+import type { EmailStore } from './db.js';
 import type { GrantService } from './grants.js';
 import { generateId, nowIso } from './ids.js';
 
@@ -106,27 +106,27 @@ export function hashToken(token: string): string {
 }
 
 export class JobQueue {
-  private readonly db: EngineDatabase;
+  private readonly db: EmailStore;
   private readonly grants: GrantService;
 
-  constructor(db: EngineDatabase, grants: GrantService) {
+  constructor(db: EmailStore, grants: GrantService) {
     this.db = db;
     this.grants = grants;
   }
 
-  create(input: CreateJobInput): JobView {
+  async create(input: CreateJobInput): Promise<JobView> {
     if (input.idempotencyKey !== undefined) {
-      const existing = this.db.get(
+      const existing = await this.db.get(
         'SELECT job_id FROM jobs WHERE idempotency_key = ?',
         input.idempotencyKey,
       );
       if (existing !== undefined) {
-        return this.get(String(existing.job_id));
+        return await this.get(String(existing.job_id));
       }
     }
     const jobId = generateId('job');
     const now = nowIso();
-    this.db.run(
+    await this.db.run(
       `INSERT INTO jobs (job_id, project_id, account_id, job_type, status, payload,
          idempotency_key, approval_token_hash, grant_id, max_attempts, next_attempt_at,
          created_by, created_at, updated_at)
@@ -145,18 +145,18 @@ export class JobQueue {
       now,
       now,
     );
-    return this.get(jobId);
+    return await this.get(jobId);
   }
 
-  get(jobId: string): JobView {
-    const row = this.db.get('SELECT * FROM jobs WHERE job_id = ?', jobId);
+  async get(jobId: string): Promise<JobView> {
+    const row = await this.db.get('SELECT * FROM jobs WHERE job_id = ?', jobId);
     if (row === undefined) {
       throw new Error(`JOB_NOT_FOUND:${jobId}`);
     }
     return this.toView(row);
   }
 
-  list(options: { projectId?: string; accountId?: string; status?: JobStatus; limit?: number } = {}): JobView[] {
+  async list(options: { projectId?: string; accountId?: string; status?: JobStatus; limit?: number } = {}): Promise<JobView[]> {
     const conditions: string[] = [];
     const params: import('./db.js').SqlParam[] = [];
     if (options.projectId !== undefined) {
@@ -174,15 +174,15 @@ export class JobQueue {
     const where = conditions.length > 0 ? `WHERE ${conditions.join(' AND ')}` : '';
     const limit = Math.min(options.limit ?? 100, 500);
     params.push(limit);
-    const rows = this.db.all(
+    const rows = await this.db.all(
       `SELECT * FROM jobs ${where} ORDER BY created_at DESC LIMIT ?`,
       ...params,
     );
     return rows.map((row) => this.toView(row));
   }
 
-  cancel(jobId: string, reason: string): JobView {
-    const row = this.db.get('SELECT status FROM jobs WHERE job_id = ?', jobId);
+  async cancel(jobId: string, reason: string): Promise<JobView> {
+    const row = await this.db.get('SELECT status FROM jobs WHERE job_id = ?', jobId);
     if (row === undefined) {
       throw new Error(`JOB_NOT_FOUND:${jobId}`);
     }
@@ -191,28 +191,33 @@ export class JobQueue {
       throw new Error(`JOB_NOT_CANCELLABLE:${jobId}:${status}`);
     }
     const now = nowIso();
-    this.db.run(
+    await this.db.run(
       `UPDATE jobs SET status = 'CANCELLED', last_error = ?, updated_at = ? WHERE job_id = ?`,
       `cancelled: ${reason}`.slice(0, 400),
       now,
       jobId,
     );
-    return this.get(jobId);
+    return await this.get(jobId);
   }
 
   /**
    * Claim the next due job: atomically moves it to SENDING and returns it.
    * QUEUED jobs are promoted to APPROVED when a grant authorizes them
    * (approval-token jobs are authorized by the token itself).
+   *
+   * PostgreSQL stores take a row lock (`FOR UPDATE` after LIMIT) so
+   * concurrent serverless instances never claim the same job; SQLite
+   * serializes via the single-writer IMMEDIATE transaction instead.
    */
-  claimNext(now: Date): ClaimedJob | null {
+  claimNext(now: Date): Promise<ClaimedJob | null> {
     const nowIsoStr = now.toISOString();
-    return this.db.transaction(() => {
+    const rowLock = this.db.supportsRowLock ? ' FOR UPDATE' : '';
+    return this.db.transaction(async () => {
       // Fetch due jobs in claimable states (QUEUED may become authorized via grant).
-      const row = this.db.get(
+      const row = await this.db.get(
         `SELECT * FROM jobs
          WHERE status IN ('APPROVED','QUEUED') AND next_attempt_at <= ?
-         ORDER BY created_at ASC LIMIT 1`,
+         ORDER BY created_at ASC LIMIT 1${rowLock}`,
         nowIsoStr,
       );
       if (row === undefined) {
@@ -228,7 +233,7 @@ export class JobQueue {
         // A human approval token binds this job to send authorization.
         approved = true;
       } else {
-        const check = this.grants.checkAuthorization({
+        const check = await this.grants.checkAuthorization({
           accountId: String(row.account_id),
           recipients,
           mailType: payload.mail_type,
@@ -242,7 +247,7 @@ export class JobQueue {
 
       if (approved) {
         if (String(row.status) === 'QUEUED') {
-          this.db.run(
+          await this.db.run(
             `UPDATE jobs SET status = 'APPROVED', grant_id = ?, updated_at = ? WHERE job_id = ?`,
             grantId,
             nowIsoStr,
@@ -250,7 +255,7 @@ export class JobQueue {
           );
         }
         // Transition to SENDING
-        this.db.run(
+        await this.db.run(
           `UPDATE jobs SET status = 'SENDING', attempts = attempts + 1, heartbeat_at = ?, updated_at = ? WHERE job_id = ?`,
           nowIsoStr,
           nowIsoStr,
@@ -274,8 +279,8 @@ export class JobQueue {
     });
   }
 
-  markSent(jobId: string, providerMessageId: string | null, sentAt: string): void {
-    this.db.run(
+  async markSent(jobId: string, providerMessageId: string | null, sentAt: string): Promise<void> {
+    await this.db.run(
       `UPDATE jobs SET status = 'SENT', provider_message_id = ?, sent_at = ?, updated_at = ? WHERE job_id = ?`,
       providerMessageId,
       sentAt,
@@ -284,8 +289,8 @@ export class JobQueue {
     );
   }
 
-  markDeferred(jobId: string, errorCode: string, message: string, nextAttemptAt: string): void {
-    this.db.run(
+  async markDeferred(jobId: string, errorCode: string, message: string, nextAttemptAt: string): Promise<void> {
+    await this.db.run(
       `UPDATE jobs SET status = 'DEFERRED', error_code = ?, last_error = ?, next_attempt_at = ?, updated_at = ? WHERE job_id = ?`,
       errorCode,
       message.slice(0, 800),
@@ -295,8 +300,8 @@ export class JobQueue {
     );
   }
 
-  markFailed(jobId: string, errorCode: string, message: string): void {
-    this.db.run(
+  async markFailed(jobId: string, errorCode: string, message: string): Promise<void> {
+    await this.db.run(
       `UPDATE jobs SET status = 'FAILED', error_code = ?, last_error = ?, next_attempt_at = NULL, updated_at = ? WHERE job_id = ?`,
       errorCode,
       message.slice(0, 800),
@@ -305,8 +310,8 @@ export class JobQueue {
     );
   }
 
-  markUnknown(jobId: string, message: string): void {
-    this.db.run(
+  async markUnknown(jobId: string, message: string): Promise<void> {
+    await this.db.run(
       `UPDATE jobs SET status = 'UNKNOWN', error_code = 'RESULT_UNKNOWN', last_error = ?, updated_at = ? WHERE job_id = ?`,
       message.slice(0, 800),
       nowIso(),
@@ -319,15 +324,15 @@ export class JobQueue {
    * UNKNOWN — we cannot know whether the provider accepted the message, so
    * the engine NEVER re-sends them automatically. A human reconciles.
    */
-  recoverStaleSending(staleAfterMs: number): number {
+  async recoverStaleSending(staleAfterMs: number): Promise<number> {
     const cutoff = new Date(Date.now() - staleAfterMs).toISOString();
-    const row = this.db.get(
+    const row = await this.db.get(
       `SELECT COUNT(*) AS n FROM jobs WHERE status = 'SENDING' AND (heartbeat_at IS NULL OR heartbeat_at < ?)`,
       cutoff,
     );
     const count = row === undefined ? 0 : Number(row.n);
     if (count > 0) {
-      this.db.run(
+      await this.db.run(
         `UPDATE jobs SET status = 'UNKNOWN', error_code = 'RESULT_UNKNOWN',
            last_error = 'process interrupted mid-send; delivery status unknown — verify in mailbox before any resend',
            next_attempt_at = NULL, updated_at = ?

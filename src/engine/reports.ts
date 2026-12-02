@@ -1,7 +1,7 @@
 import { mkdirSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 
-import type { EngineDatabase } from './db.js';
+import type { EmailStore } from './db.js';
 import type { EventService } from './events.js';
 import type { AccountRegistry } from './registry.js';
 import { nowIso } from './ids.js';
@@ -45,31 +45,31 @@ export interface SnapshotStats {
 }
 
 /** Pure snapshot computation — usable from the daemon and from stdio tools. */
-export function computeSnapshot(deps: {
-  db: EngineDatabase;
+export async function computeSnapshot(deps: {
+  db: EmailStore;
   registry: AccountRegistry;
   events: EventService;
   startedAt: number;
-}): SnapshotStats {
+}): Promise<SnapshotStats> {
   const { db, registry, events, startedAt } = deps;
   const today = nowIso().slice(0, 10);
-  const sentToday = Number(db.get(
-    `SELECT COUNT(*) AS n FROM jobs WHERE status = 'SENT' AND sent_at LIKE ? || '%'`, today)?.n ?? 0);
-  const sentTotal = Number(db.get(`SELECT COUNT(*) AS n FROM jobs WHERE status = 'SENT'`)?.n ?? 0);
-  const failed = Number(db.get(`SELECT COUNT(*) AS n FROM jobs WHERE status = 'FAILED'`)?.n ?? 0);
-  const deferred = Number(db.get(`SELECT COUNT(*) AS n FROM jobs WHERE status = 'DEFERRED'`)?.n ?? 0);
-  const unknown = Number(db.get(`SELECT COUNT(*) AS n FROM jobs WHERE status = 'UNKNOWN'`)?.n ?? 0);
-  const pendingJobs = Number(db.get(
-    `SELECT COUNT(*) AS n FROM jobs WHERE status IN ('QUEUED','APPROVED','SENDING','DEFERRED')`)?.n ?? 0);
-  const openPendingItems = Number(db.get(
-    `SELECT COUNT(*) AS n FROM pending_items WHERE status = 'open'`)?.n ?? 0);
+  const sentToday = Number((await db.get(
+    `SELECT COUNT(*) AS n FROM jobs WHERE status = 'SENT' AND sent_at LIKE ? || '%'`, today))?.n ?? 0);
+  const sentTotal = Number((await db.get(`SELECT COUNT(*) AS n FROM jobs WHERE status = 'SENT'`))?.n ?? 0);
+  const failed = Number((await db.get(`SELECT COUNT(*) AS n FROM jobs WHERE status = 'FAILED'`))?.n ?? 0);
+  const deferred = Number((await db.get(`SELECT COUNT(*) AS n FROM jobs WHERE status = 'DEFERRED'`))?.n ?? 0);
+  const unknown = Number((await db.get(`SELECT COUNT(*) AS n FROM jobs WHERE status = 'UNKNOWN'`))?.n ?? 0);
+  const pendingJobs = Number((await db.get(
+    `SELECT COUNT(*) AS n FROM jobs WHERE status IN ('QUEUED','APPROVED','SENDING','DEFERRED')`))?.n ?? 0);
+  const openPendingItems = Number((await db.get(
+    `SELECT COUNT(*) AS n FROM pending_items WHERE status = 'open'`))?.n ?? 0);
   const dayAgo = new Date(Date.now() - 24 * 3600 * 1000).toISOString();
-  const newInbound24h = Number(db.get(
-    `SELECT COUNT(*) AS n FROM messages WHERE direction = 'inbound' AND created_at >= ?`, dayAgo)?.n ?? 0);
-  const syncBeat = db.get(`SELECT ts FROM heartbeats WHERE role = 'sync'`);
+  const newInbound24h = Number((await db.get(
+    `SELECT COUNT(*) AS n FROM messages WHERE direction = 'inbound' AND created_at >= ?`, dayAgo))?.n ?? 0);
+  const syncBeat = await db.get(`SELECT ts FROM heartbeats WHERE role = 'sync'`);
   const syncHeartbeatAgeSeconds =
     syncBeat === undefined ? null : Math.round((Date.now() - Date.parse(String(syncBeat.ts))) / 1000);
-  const workerBeat = db.get(`SELECT ts, pid FROM heartbeats WHERE role = 'worker'`);
+  const workerBeat = await db.get(`SELECT ts, pid FROM heartbeats WHERE role = 'worker'`);
   const workerAlive =
     workerBeat !== undefined &&
     Date.now() - Date.parse(String(workerBeat.ts)) < 120_000;
@@ -84,7 +84,7 @@ export function computeSnapshot(deps: {
     pendingJobs,
     openPendingItems,
     newInbound24h,
-    accounts: registry.list().map((account) => ({
+    accounts: (await registry.list()).map((account) => ({
       account_id: account.account_id,
       project_id: account.project_id,
       status: account.account_status,
@@ -96,12 +96,12 @@ export function computeSnapshot(deps: {
     })),
     workerAlive,
     syncHeartbeatAgeSeconds,
-    recentAlerts: events.recent(20).filter((event) => event.level !== 'info'),
+    recentAlerts: (await events.recent(20)).filter((event) => event.level !== 'info'),
   };
 }
 
 export class ReportService {
-  private readonly db: EngineDatabase;
+  private readonly db: EmailStore;
   private readonly registry: AccountRegistry;
   private readonly events: EventService;
   private readonly logger: Logger;
@@ -111,7 +111,7 @@ export class ReportService {
   private lastDailyDate: string | null = null;
   private lastAlertCheck: number = Date.now();
 
-  constructor(deps: { db: EngineDatabase; registry: AccountRegistry; events: EventService; logger: Logger; options: ReportOptions }) {
+  constructor(deps: { db: EmailStore; registry: AccountRegistry; events: EventService; logger: Logger; options: ReportOptions }) {
     this.db = deps.db;
     this.registry = deps.registry;
     this.events = deps.events;
@@ -122,12 +122,12 @@ export class ReportService {
 
   start(): void {
     mkdirSync(this.options.reportsDir, { recursive: true, mode: 0o700 });
-    const tick = (): void => {
+    const tick = async (): Promise<void> => {
       try {
-        this.generateProgressReport();
-        this.checkAlerts();
-        this.maybeDailyReport();
-        this.writeRuntimeReport();
+        await this.generateProgressReport();
+        await this.checkAlerts();
+        await this.maybeDailyReport();
+        await this.writeRuntimeReport();
       } catch (error) {
         this.logger.error('report_tick_error', { error: String(error).slice(0, 300) });
       }
@@ -144,7 +144,7 @@ export class ReportService {
     }
   }
 
-  snapshot(): SnapshotStats {
+  snapshot(): Promise<SnapshotStats> {
     return computeSnapshot({
       db: this.db,
       registry: this.registry,
@@ -153,8 +153,8 @@ export class ReportService {
     });
   }
 
-  private workerAlive(): boolean {
-    const beat = this.db.get(`SELECT ts, pid FROM heartbeats WHERE role = 'worker'`);
+  private async workerAlive(): Promise<boolean> {
+    const beat = await this.db.get(`SELECT ts, pid FROM heartbeats WHERE role = 'worker'`);
     if (beat === undefined) {
       return false;
     }
@@ -162,8 +162,8 @@ export class ReportService {
     return ageMs < 120_000 && Number(beat.pid) === process.pid;
   }
 
-  generateProgressReport(): string {
-    const stats = this.snapshot();
+  async generateProgressReport(): Promise<string> {
+    const stats = await this.snapshot();
     const now = new Date();
     mkdirSync(this.options.reportsDir, { recursive: true, mode: 0o700 });
     const stamp = now.toISOString().slice(0, 16).replace(/[:T]/g, '-');
@@ -197,14 +197,14 @@ export class ReportService {
     return filename;
   }
 
-  maybeDailyReport(): void {
+  async maybeDailyReport(): Promise<void> {
     const now = new Date();
     const today = now.toISOString().slice(0, 10);
     if (now.getHours() !== this.options.dailyReportHour || this.lastDailyDate === today) {
       return;
     }
     this.lastDailyDate = today;
-    const stats = this.snapshot();
+    const stats = await this.snapshot();
     const lines: string[] = [
       `# 每日邮件汇总 ${today}`,
       '',
@@ -233,13 +233,13 @@ export class ReportService {
     }
     const filename = `daily-${today}.md`;
     writeFileSync(join(this.options.reportsDir, filename), `${lines.join('\n')}\n`, { mode: 0o600 });
-    this.events.emit('info', 'daily_report', null, filename);
+    await this.events.emit('info', 'daily_report', null, filename);
   }
 
-  checkAlerts(): void {
+  async checkAlerts(): Promise<void> {
     const since = new Date(this.lastAlertCheck).toISOString();
     this.lastAlertCheck = Date.now();
-    const alerts = this.events.openAlerts(since);
+    const alerts = await this.events.openAlerts(since);
     const critical = alerts.filter((alert) =>
       alert.event_type.includes('auth') || alert.event_type.includes('failed') || alert.event_type.includes('unknown'));
     if (critical.length === 0) {
@@ -261,9 +261,9 @@ export class ReportService {
   }
 
   /** Rolling runtime report — becomes the 24h stability evidence. */
-  writeRuntimeReport(targetPath?: string): void {
-    const stats = this.snapshot();
-    const runs = this.db.all('SELECT * FROM engine_runs ORDER BY run_id DESC LIMIT 10');
+  async writeRuntimeReport(targetPath?: string): Promise<void> {
+    const stats = await this.snapshot();
+    const runs = await this.db.all('SELECT * FROM engine_runs ORDER BY run_id DESC LIMIT 10');
     const lines = [
       '# RUNTIME 稳定性报告（持续更新）',
       '',
@@ -288,12 +288,12 @@ export class ReportService {
     writeFileSync(path, lines.join('\n'), { mode: 0o600 });
   }
 
-  recordRunStart(): void {
-    this.db.run('INSERT INTO engine_runs (started_at, pid) VALUES (?, ?)', nowIso(), process.pid);
+  async recordRunStart(): Promise<void> {
+    await this.db.run('INSERT INTO engine_runs (started_at, pid) VALUES (?, ?)', nowIso(), process.pid);
   }
 
-  recordRunStop(): void {
-    this.db.run(
+  async recordRunStop(): Promise<void> {
+    await this.db.run(
       'UPDATE engine_runs SET stopped_at = ? WHERE stopped_at IS NULL AND pid = ?',
       nowIso(),
       process.pid,

@@ -1,4 +1,4 @@
-import type { EngineDatabase } from './db.js';
+import type { EmailStore } from './db.js';
 import { generateId, nowIso } from './ids.js';
 
 /**
@@ -56,13 +56,13 @@ export type GrantCheckResult =
   | { ok: false; reason: string };
 
 export class GrantService {
-  private readonly db: EngineDatabase;
+  private readonly db: EmailStore;
 
-  constructor(db: EngineDatabase) {
+  constructor(db: EmailStore) {
     this.db = db;
   }
 
-  create(input: GrantInput): GrantView {
+  async create(input: GrantInput): Promise<GrantView> {
     const now = nowIso();
     if (input.mailTypes.length === 0) {
       throw new Error('grant must list at least one mail type');
@@ -77,7 +77,7 @@ export class GrantService {
       throw new Error('valid_from must be earlier than valid_until');
     }
     const grantId = generateId('grnt');
-    this.db.run(
+    await this.db.run(
       `INSERT INTO grants (grant_id, project_id, account_id, name, mail_types,
          recipient_exact, recipient_domains, daily_cap, auto_send,
          valid_from, valid_until, status, created_at, updated_at)
@@ -96,18 +96,18 @@ export class GrantService {
       now,
       now,
     );
-    return this.get(grantId);
+    return await this.get(grantId);
   }
 
-  get(grantId: string): GrantView {
-    const row = this.db.get('SELECT * FROM grants WHERE grant_id = ?', grantId);
+  async get(grantId: string): Promise<GrantView> {
+    const row = await this.db.get('SELECT * FROM grants WHERE grant_id = ?', grantId);
     if (row === undefined) {
       throw new Error(`GRANT_NOT_FOUND:${grantId}`);
     }
-    return this.toView(row);
+    return await this.toView(row);
   }
 
-  list(projectId?: string, accountId?: string): GrantView[] {
+  async list(projectId?: string, accountId?: string): Promise<GrantView[]> {
     const conditions: string[] = [];
     const params: import('./db.js').SqlParam[] = [];
     if (projectId !== undefined) {
@@ -119,13 +119,17 @@ export class GrantService {
       params.push(accountId);
     }
     const where = conditions.length > 0 ? `WHERE ${conditions.join(' AND ')}` : '';
-    const rows = this.db.all(`SELECT * FROM grants ${where} ORDER BY created_at DESC`, ...params);
-    return rows.map((row) => this.toView(row));
+    const rows = await this.db.all(`SELECT * FROM grants ${where} ORDER BY created_at DESC`, ...params);
+    const views: GrantView[] = [];
+    for (const row of rows) {
+      views.push(await this.toView(row));
+    }
+    return views;
   }
 
-  setStatus(grantId: string, status: 'active' | 'paused' | 'revoked', reason?: string): GrantView {
+  async setStatus(grantId: string, status: 'active' | 'paused' | 'revoked', reason?: string): Promise<GrantView> {
     const now = nowIso();
-    this.db.run(
+    await this.db.run(
       `UPDATE grants SET status = ?, revoked_at = ?, revoked_reason = ?, updated_at = ? WHERE grant_id = ?`,
       status,
       status === 'active' ? null : now,
@@ -133,10 +137,10 @@ export class GrantService {
       now,
       grantId,
     );
-    return this.get(grantId);
+    return await this.get(grantId);
   }
 
-  private toView(row: Record<string, unknown>): GrantView {
+  private async toView(row: Record<string, unknown>): Promise<GrantView> {
     return {
       grant_id: String(row.grant_id),
       project_id: String(row.project_id),
@@ -146,7 +150,7 @@ export class GrantService {
       recipient_exact: JSON.parse(String(row.recipient_exact)) as string[],
       recipient_domains: JSON.parse(String(row.recipient_domains)) as string[],
       daily_cap: Number(row.daily_cap),
-      sent_today_for_grant: this.sentToday(String(row.grant_id)),
+      sent_today_for_grant: await this.sentToday(String(row.grant_id)),
       auto_send: Number(row.auto_send) === 1,
       valid_from: String(row.valid_from),
       valid_until: String(row.valid_until),
@@ -158,9 +162,9 @@ export class GrantService {
     };
   }
 
-  private sentToday(grantId: string): number {
+  private async sentToday(grantId: string): Promise<number> {
     const today = nowIso().slice(0, 10);
-    const row = this.db.get(
+    const row = await this.db.get(
       `SELECT COUNT(*) AS n FROM jobs
        WHERE grant_id = ? AND status = 'SENT' AND sent_at LIKE ? || '%'`,
       grantId,
@@ -173,14 +177,14 @@ export class GrantService {
    * Check whether an active grant authorizes sending one mail of the given
    * type to the given recipients on the given account, right now.
    */
-  checkAuthorization(params: {
+  async checkAuthorization(params: {
     accountId: string;
     recipients: string[];
     mailType: string;
     requireAutoSend?: boolean;
-  }): GrantCheckResult {
+  }): Promise<GrantCheckResult> {
     const now = nowIso();
-    const candidates = this.db.all(
+    const candidates = await this.db.all(
       `SELECT * FROM grants
        WHERE account_id = ? AND status = 'active' AND valid_from <= ? AND valid_until > ?`,
       params.accountId,
@@ -188,7 +192,7 @@ export class GrantService {
       now,
     );
     for (const row of candidates) {
-      const grant = this.toView(row);
+      const grant = await this.toView(row);
       if (params.requireAutoSend === true && !grant.auto_send) {
         continue;
       }
