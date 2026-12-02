@@ -1,6 +1,7 @@
 import type { EngineDatabase } from './db.js';
 import { nowIso } from './ids.js';
 import type { Logger } from '../core/logger.js';
+import { getPreset } from '../config/presets.js';
 import { createProvider, type ProviderFactoryOptions } from '../providers/index.js';
 import type { EmailProvider, ProviderKind, ResolvedAccountConfig } from '../core/types.js';
 
@@ -293,8 +294,15 @@ export class AccountRegistry {
       throw new Error(`ACCOUNT_NOT_FOUND:${accountId}`);
     }
     const password = this.resolvePassword(String(row.credential_ref ?? ''));
-    const imap = this.jsonToEndpoint(row.imap_endpoint === null ? null : String(row.imap_endpoint));
-    const smtp = this.jsonToEndpoint(row.smtp_endpoint === null ? null : String(row.smtp_endpoint));
+    // Endpoint fallback: DB value first, then the account's preset endpoints.
+    // Keeps REST upserts (which may omit imap/smtp) functional for preset accounts.
+    const presetDef = row.preset === null ? undefined : getPreset(String(row.preset));
+    const imap = this.jsonToEndpoint(row.imap_endpoint === null ? null : String(row.imap_endpoint))
+      ?? presetDef?.imap
+      ?? null;
+    const smtp = this.jsonToEndpoint(row.smtp_endpoint === null ? null : String(row.smtp_endpoint))
+      ?? presetDef?.smtp
+      ?? null;
     const config: ResolvedAccountConfig = {
       id: String(row.account_id),
       label: String(row.email),
