@@ -19,6 +19,16 @@ jobs:
     runs-on: ubuntu-latest
     timeout-minutes: 10
     steps:
+      - name: Guard — skip until secrets are configured
+        env:
+          BASE_URL: ${{ secrets.EMAIL_ENGINE_BASE_URL }}
+          CRON_SECRET: ${{ secrets.CRON_SECRET }}
+        run: |
+          if [ -z "$BASE_URL" ] || [ -z "$CRON_SECRET" ]; then
+            echo "::warning::EMAIL_ENGINE_BASE_URL / CRON_SECRET 未配置，跳过（生产部署完成后自动生效）"
+            exit 0
+          fi
+
       - name: Request daily report
         env:
           BASE_URL: ${{ secrets.EMAIL_ENGINE_BASE_URL }}
