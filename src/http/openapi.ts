@@ -8,7 +8,10 @@ export const openApiDocument = {
     description:
       'REST API of the independent enterprise email engine. Mutating requests require Authorization: Bearer <EMAIL_ENGINE_API_TOKEN>. Loopback GETs are readable without a token for local dashboards.',
   },
-  servers: [{ url: 'http://127.0.0.1:8787' }],
+  servers: [
+    { url: 'https://email.spartina.tech', description: 'Production (Vercel; falls back to <project>.vercel.app until the custom domain is bound)' },
+    { url: 'http://127.0.0.1:8787', description: 'Local daemon' },
+  ],
   paths: {
     '/api/v1/health': { get: { summary: 'Liveness probe', responses: { '200': { description: 'ok' } } } },
     '/api/v1/system/health': { get: { summary: 'Engine health: heartbeats, queue, accounts, policy', responses: { '200': { description: 'ok' } } } },
