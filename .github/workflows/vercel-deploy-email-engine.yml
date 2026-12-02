@@ -9,6 +9,7 @@
 #   CRON_SECRET           — cron 端点 Bearer 令牌（与 scheduler workflow 一致）
 #   EMAIL_ENGINE_API_TOKEN— REST/MCP 访问令牌
 #   CONSOLE_SESSION_SECRET— 管理后台会话签名密钥
+#   CONSOLE_PASSWORD      — 管理后台登录密码（?token= URL 登录已在生产移除）
 #   EMAIL_JINHONG_CLIENT_PASSWORD — 网易企业邮箱客户端授权密码
 #
 # 数据库隔离：本 workflow 从 NEON_DATABASE_URL 派生两个独立 database：
@@ -50,10 +51,11 @@ jobs:
           CRON_SECRET: ${{ secrets.CRON_SECRET }}
           EMAIL_ENGINE_API_TOKEN: ${{ secrets.EMAIL_ENGINE_API_TOKEN }}
           CONSOLE_SESSION_SECRET: ${{ secrets.CONSOLE_SESSION_SECRET }}
+          CONSOLE_PASSWORD: ${{ secrets.CONSOLE_PASSWORD }}
           EMAIL_JINHONG_CLIENT_PASSWORD: ${{ secrets.EMAIL_JINHONG_CLIENT_PASSWORD }}
         run: |
           missing=0
-          for name in VERCEL_TOKEN NEON_DATABASE_URL CRON_SECRET EMAIL_ENGINE_API_TOKEN CONSOLE_SESSION_SECRET EMAIL_JINHONG_CLIENT_PASSWORD; do
+          for name in VERCEL_TOKEN NEON_DATABASE_URL CRON_SECRET EMAIL_ENGINE_API_TOKEN CONSOLE_SESSION_SECRET CONSOLE_PASSWORD EMAIL_JINHONG_CLIENT_PASSWORD; do
             if [ -z "${!name:-}" ]; then echo "::error::缺少仓库 Secret: ${name}"; missing=1; fi
           done
           exit $missing
@@ -99,6 +101,7 @@ jobs:
           CRON_SECRET: ${{ secrets.CRON_SECRET }}
           EMAIL_ENGINE_API_TOKEN: ${{ secrets.EMAIL_ENGINE_API_TOKEN }}
           CONSOLE_SESSION_SECRET: ${{ secrets.CONSOLE_SESSION_SECRET }}
+          CONSOLE_PASSWORD: ${{ secrets.CONSOLE_PASSWORD }}
           EMAIL_JINHONG_CLIENT_PASSWORD: ${{ secrets.EMAIL_JINHONG_CLIENT_PASSWORD }}
         run: |
           set_env() {
@@ -125,16 +128,22 @@ jobs:
           set_env EMAIL_ENGINE_API_TOKEN "$EMAIL_ENGINE_API_TOKEN" both
           set_env CRON_SECRET "$CRON_SECRET" both
           set_env CONSOLE_SESSION_SECRET "$CONSOLE_SESSION_SECRET" both
+          set_env CONSOLE_PASSWORD "$CONSOLE_PASSWORD" both
           set_env EMAIL_JINHONG_ADDRESS "jinhong.sales@spartina.tech" both
           set_env EMAIL_JINHONG_CLIENT_PASSWORD "$EMAIL_JINHONG_CLIENT_PASSWORD" prod
           set_env EMAIL_ENGINE_REGION "$REGION" both
+          # 真实发送仅生产开启；preview 无此变量 → SendPolicy 默认禁发（P0-12）
+          set_env EMAIL_ENABLE_SEND "true" prod
 
       - name: Deploy production
         env:
           VERCEL_TOKEN: ${{ secrets.VERCEL_TOKEN }}
         run: |
+          # link → pull → build → deploy（--prebuilt 需要先本地构建）
+          npx --yes vercel@latest link --yes --project "$PROJECT_NAME" --token "$VERCEL_TOKEN"
           npx --yes vercel@latest pull --yes --environment=production --token "$VERCEL_TOKEN"
-          npx --yes vercel@latest deploy --prod --prebuilt --token "$VERCEL_TOKEN" > /tmp/deploy-url.txt
+          npx --yes vercel@latest build --prod --token "$VERCEL_TOKEN"
+          npx --yes vercel@latest deploy --prebuilt --prod --token "$VERCEL_TOKEN" > /tmp/deploy-url.txt
           grep -oE 'https://[^[:space:]]+' /tmp/deploy-url.txt | tail -1 | tee /tmp/prod-url.txt
           echo "PROD_URL=$(cat /tmp/prod-url.txt)" >> "$GITHUB_STEP_SUMMARY"
 
@@ -157,13 +166,13 @@ jobs:
           fi
 
       - name: Smoke test
-        env:
-          CRON_SECRET: ${{ secrets.CRON_SECRET }}
         run: |
           url=$(cat /tmp/prod-url.txt)
+          # /api/v1/health is the unauthenticated liveness probe; deeper checks
+          # (system/health, cron, mcp) need the runtime secrets and are done
+          # post-deploy (see PRODUCTION_DEPLOYMENT.md §5).
           for i in $(seq 1 12); do
-            code=$(curl -s -o /tmp/smoke.json -w '%{http_code}' --max-time 30 \
-              -H "Authorization: Bearer ${CRON_SECRET}" "${url}/api/v1/system/health") || true
+            code=$(curl -s -o /tmp/smoke.json -w '%{http_code}' --max-time 30 "${url}/api/v1/health") || true
             [[ "$code" == 2* ]] && { echo "smoke OK (HTTP ${code})"; cat /tmp/smoke.json; exit 0; }
             echo "attempt $i: HTTP ${code}"; sleep 10
           done
