@@ -81,22 +81,37 @@ export function createHttpServer(options: HttpServerOptions): HttpServerHandle {
 
   const mcpEndpoint = createStreamableMcpEndpoint(core, logger);
 
+  // Trust X-Forwarded-For only when the direct peer is a loopback reverse
+  // proxy (e.g. Caddy). Direct non-loopback peers cannot spoof it.
+  const clientAddressOf = (request: IncomingMessage): string => {
+    const peer = request.socket.remoteAddress ?? '';
+    if (!isLoopback(peer)) return peer;
+    const xff = request.headers['x-forwarded-for'];
+    if (typeof xff === 'string' && xff.trim().length > 0) {
+      return xff.split(',')[0]?.trim() ?? peer;
+    }
+    return peer;
+  };
+
   const server = createServer(async (request, response) => {
     const url = new URL(request.url ?? '/', `http://${request.headers.host ?? 'localhost'}`);
     const path = url.pathname;
     const method = (request.method ?? 'GET').toUpperCase();
-    const remote = request.socket.remoteAddress ?? '';
-    const remoteLoopback = isLoopback(remote);
+    const remoteLoopback = isLoopback(clientAddressOf(request));
+    // Accept the API token via Authorization header or ?token= query param
+    // (browsers cannot attach Authorization headers to plain GET navigation).
+    const providedToken = (): string => {
+      const auth = request.headers.authorization ?? '';
+      if (auth.startsWith('Bearer ')) return auth.slice('Bearer '.length);
+      return url.searchParams.get('token') ?? '';
+    };
 
     try {
       // MCP streamable endpoint (remote agents; token required when set)
       if (path === '/mcp') {
-        if (!remoteLoopback && apiToken !== null) {
-          const auth = request.headers.authorization ?? '';
-          if (auth !== `Bearer ${apiToken}`) {
-            sendJson(response, 401, { error: { code: 'UNAUTHORIZED', message: 'missing or invalid bearer token' } });
-            return;
-          }
+        if (!remoteLoopback && apiToken !== null && providedToken() !== apiToken) {
+          sendJson(response, 401, { error: { code: 'UNAUTHORIZED', message: 'missing or invalid bearer token' } });
+          return;
         }
         await mcpEndpoint(request, response);
         return;
@@ -110,8 +125,8 @@ export function createHttpServer(options: HttpServerOptions): HttpServerHandle {
 
       // Admin console (server-rendered, real data)
       if (method === 'GET' && (path === '/' || path.startsWith('/console'))) {
-        if (!remoteLoopback && apiToken !== null && request.headers.authorization !== `Bearer ${apiToken}`) {
-          sendJson(response, 401, { error: { code: 'UNAUTHORIZED', message: 'console requires a bearer token from non-loopback clients' } });
+        if (!remoteLoopback && apiToken !== null && providedToken() !== apiToken) {
+          sendJson(response, 401, { error: { code: 'UNAUTHORIZED', message: 'console requires a token (?token= or Authorization: Bearer) from non-loopback clients' } });
           return;
         }
         sendHtml(response, 200, renderConsolePage(path, core));
@@ -126,23 +141,9 @@ export function createHttpServer(options: HttpServerOptions): HttpServerHandle {
 
       // Auth for everything else
       const needsToken = method !== 'GET' || !remoteLoopback;
-      if (needsToken) {
-        if (apiToken !== null) {
-          const auth = request.headers.authorization ?? '';
-          if (auth !== `Bearer ${apiToken}`) {
-            sendJson(response, 401, { error: { code: 'UNAUTHORIZED', message: 'missing or invalid bearer token' } });
-            return;
-          }
-        } else {
-          if (!remoteLoopback) {
-            sendJson(response, 401, { error: { code: 'UNAUTHORIZED', message: 'remote access requires EMAIL_ENGINE_API_TOKEN' } });
-            return;
-          }
-          if (method !== 'GET') {
-            sendJson(response, 401, { error: { code: 'UNAUTHORIZED', message: 'mutations require EMAIL_ENGINE_API_TOKEN (loopback included)' } });
-            return;
-          }
-        }
+      if (needsToken && apiToken !== null && providedToken() !== apiToken) {
+        sendJson(response, 401, { error: { code: 'UNAUTHORIZED', message: 'missing or invalid bearer token' } });
+        return;
       }
 
       const bodyText = method === 'POST' || method === 'PATCH' ? await readBody(request) : '';
