@@ -18,7 +18,9 @@ jobs:
       fail-fast: false
       matrix:
         node-version:
-          - 20
+          # node:sqlite (local SQLite store) requires Node >= 22.5; vitest 5's
+          # error reporter additionally needs Map.groupBy (Node >= 21), so Node
+          # 20 cannot even print the failure — run Node 22 only.
           - 22
     steps:
       - name: Checkout

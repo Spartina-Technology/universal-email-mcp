@@ -17,7 +17,7 @@ A provider-agnostic, multi-account [Model Context Protocol](https://modelcontext
 
 ## Requirements
 
-- Node.js >= 20.19 (Node.js 22 LTS recommended)
+- Node.js >= 22.5 (local SQLite store uses the built-in node:sqlite module)
 - npm 10+
 - An IMAP/SMTP mailbox with an app password/authorization code if you want to connect a real account
 

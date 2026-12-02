@@ -17,7 +17,7 @@
 
 ## 环境要求
 
-- Node.js >= 20.19（推荐 Node.js 22 LTS）
+- Node.js >= 22.5（本地 SQLite 存储依赖内置 node:sqlite）
 - npm 10+
 - 真实邮箱需要 IMAP/SMTP 服务，以及授权码/应用专用密码
 

@@ -14,7 +14,7 @@ npm test
 npm run build
 ```
 
-Requirements: Node.js >= 20.19 and npm 10+.
+Requirements: Node.js >= 22.5 and npm 10+.
 
 ## Branches and commits
 
