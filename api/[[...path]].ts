@@ -7,7 +7,7 @@ import {
   type ServerlessRuntime,
 } from '../src/runtime/serverless.js';
 import { handleApiRoute, mapHttpError } from '../src/http/router.js';
-import { renderConsolePage } from '../src/http/console.js';
+import { renderConsolePage, handleConsoleAction } from '../src/http/console.js';
 import { openApiDocument } from '../src/http/openapi.js';
 import {
   createSessionToken,
@@ -125,11 +125,18 @@ async function handleConsole(request: Request, runtimeInstance: ServerlessRuntim
     return jsonResponse({ error: { code: 'UNAUTHORIZED', message: 'console session required' } }, 401);
   }
 
-  if (method !== 'GET') {
-    return jsonResponse({ error: { code: 'INVALID_ARGUMENT', message: 'console pages are read-only over GET' } }, 400);
+  // Authenticated console actions (account create/verify/status) — P0-07
+  if (method === 'POST') {
+    const form = new URLSearchParams(await request.text());
+    const action = await handleConsoleAction(runtimeInstance.core, path, form);
+    if (action === null) {
+      return jsonResponse({ error: { code: 'INVALID_ARGUMENT', message: `unknown console action ${path}` } }, 400);
+    }
+    return new Response(null, { status: 302, headers: { location: action.redirect } });
   }
   const page = path === '/' ? '/console/overview' : path;
-  return htmlResponse(await renderConsolePage(page, runtimeInstance.core));
+  const query = new URL(request.url).searchParams;
+  return htmlResponse(await renderConsolePage(page, runtimeInstance.core, query));
 }
 
 export default async function handler(request: Request): Promise<Response> {

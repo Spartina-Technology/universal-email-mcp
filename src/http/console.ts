@@ -64,11 +64,11 @@ function pill(status: string): string {
   return `<span class="pill ${cls}">${escapeHtml(status)}</span>`;
 }
 
-export async function renderConsolePage(path: string, core: EngineCore): Promise<string> {
+export async function renderConsolePage(path: string, core: EngineCore, query?: URLSearchParams): Promise<string> {
   const page = path === '/' || path === '/console' ? '/console/overview' : path;
   switch (page) {
     case '/console/overview': return await overviewPage(core);
-    case '/console/accounts': return await accountsPage(core);
+    case '/console/accounts': return await accountsPage(core, query);
     case '/console/inbox': return await inboxPage(core);
     case '/console/sent': return await sentPage(core);
     case '/console/drafts': return await draftsPage(core);
@@ -77,6 +77,76 @@ export async function renderConsolePage(path: string, core: EngineCore): Promise
     case '/console/reports': return await reportsPage(core);
     case '/console/health': return await healthPage(core);
     default: return layout('Not found', '', '<p>Unknown page.</p>');
+  }
+}
+
+/**
+ * Console POST actions (P0-07): account create/update, status toggle and a
+ * real IMAP connection check. Every action requires a valid session cookie
+ * (enforced by the caller before reaching here). Returns the redirect target,
+ * or null if the path is not a console action.
+ */
+export async function handleConsoleAction(
+  core: EngineCore,
+  path: string,
+  form: URLSearchParams,
+): Promise<{ redirect: string } | null> {
+  const field = (name: string): string => (form.get(name) ?? '').trim();
+
+  const createMatch = path === '/console/accounts/create';
+  const rowMatch = /^\/console\/accounts\/([^/]+)\/(status|verify)$/.exec(path);
+  if (!createMatch && rowMatch === null) {
+    return null;
+  }
+
+  try {
+    if (createMatch) {
+      const preset = field('preset');
+      const custom = preset === 'custom';
+      const endpoint = (hostField: string, portField: string, fallbackPort: number): { host: string; port: number; secure: boolean } | null => {
+        const host = field(hostField);
+        if (host.length === 0) {
+          return null;
+        }
+        return { host, port: Number.parseInt(field(portField), 10) || fallbackPort, secure: true };
+      };
+      const dailyLimit = Number.parseInt(field('daily_limit'), 10);
+      await core.accountUpsert({
+        account_id: field('account_id'),
+        project_id: field('project_id') || undefined,
+        provider: 'imap-smtp',
+        preset,
+        email: field('email'),
+        username: field('username') || null,
+        credential_ref: field('credential_ref'),
+        imap: custom ? endpoint('imap_host', 'imap_port', 993) : null,
+        smtp: custom ? endpoint('smtp_host', 'smtp_port', 465) : null,
+        daily_limit: Number.isFinite(dailyLimit) && dailyLimit > 0 ? dailyLimit : undefined,
+        status: 'active',
+      });
+      return { redirect: `/console/accounts?msg=${encodeURIComponent(`账号 ${field('account_id')} 已保存，请点击“验证”检查 IMAP 连接`)}` };
+    }
+
+    const accountId = decodeURIComponent(rowMatch?.[1] ?? '');
+    if (rowMatch?.[2] === 'status') {
+      const status = field('status');
+      if (status !== 'active' && status !== 'disabled') {
+        throw new Error('status must be active or disabled');
+      }
+      await core.accountSetStatus(accountId, status);
+      return { redirect: `/console/accounts?msg=${encodeURIComponent(`账号 ${accountId} 已${status === 'active' ? '启用' : '停用'}`)}` };
+    }
+
+    // verify — real IMAP listFolders against the account's provider config
+    const health = await core.accountHealth(accountId);
+    if (health.imap_status === 'ok') {
+      return { redirect: `/console/accounts?msg=${encodeURIComponent(`账号 ${accountId} IMAP 连接正常，可见文件夹 ${health.folders_seen ?? 0} 个`)}` };
+    }
+    const reason = String(health.imap_error ?? health.imap_status ?? 'unknown');
+    throw new Error(`IMAP 验证失败：${reason}`);
+  } catch (error) {
+    const message = error instanceof Error ? error.message : String(error);
+    return { redirect: `/console/accounts?err=${encodeURIComponent(message.slice(0, 300))}` };
   }
 }
 
@@ -105,13 +175,64 @@ async function overviewPage(core: EngineCore): Promise<string> {
   </table>`);
 }
 
-async function accountsPage(core: EngineCore): Promise<string> {
+const ACCOUNT_PRESETS = ['netease-enterprise', 'netease-163', 'netease-126', 'custom'];
+
+function flash(query: URLSearchParams | undefined): string {
+  if (query === undefined) {
+    return '';
+  }
+  const msg = query.get('msg');
+  const err = query.get('err');
+  if (msg === null && err === null) {
+    return '';
+  }
+  const div = err === null
+    ? `<div class="flash ok">${escapeHtml(msg ?? '')}</div>`
+    : `<div class="flash err">${escapeHtml(err)}</div>`;
+  return `<style>
+  .flash { padding: 8px 12px; border-radius: 6px; margin-bottom: 14px; font-size: 13px; max-width: 720px; }
+  .flash.ok { background: #dcf3e3; color: #136a34; }
+  .flash.err { background: #fbe0de; color: #8f1d16; white-space: pre-wrap; }
+  form.inline { display: inline; }
+  .btn { padding: 3px 10px; border: 1px solid #b9c4d6; border-radius: 5px; background: #fff; cursor: pointer; font-size: 12px; }
+  .btn.primary { background: #10233f; color: #fff; border-color: #10233f; }
+  fieldset { border: 1px solid #d8dee8; border-radius: 8px; margin: 14px 0 22px; padding: 14px 18px; max-width: 720px; }
+  fieldset label { display: block; font-size: 12px; color: #55627a; margin-top: 10px; }
+  fieldset input, fieldset select { padding: 5px 8px; border: 1px solid #c8d2e0; border-radius: 5px; width: 100%; box-sizing: border-box; }
+  legend { font-weight: 600; padding: 0 6px; }
+</style>${div}`;
+}
+
+async function accountsPage(core: EngineCore, query?: URLSearchParams): Promise<string> {
   const accounts = await core.registry.list();
   return layout('Accounts 账号', '/console/accounts', `
-  <table><tr><th>账号</th><th>项目</th><th>邮箱</th><th>Provider</th><th>状态</th><th>SMTP</th><th>IMAP</th><th>今日/限额</th><th>最近成功</th></tr>
-  ${accounts.map((account) => `<tr><td>${fmt(account.account_id)}</td><td>${fmt(account.project_id)}</td><td>${fmt(account.email)}</td><td>${fmt(account.provider)}</td><td>${pill(account.account_status)}</td><td>${pill(account.smtp_status)}</td><td>${pill(account.imap_status)}</td><td>${account.sent_today}/${account.daily_limit}</td><td class="muted">${fmt(account.last_success_at)}</td></tr>`).join('\n')}
+  ${flash(query)}
+  <fieldset><legend>新增 / 更新账号（凭证仅保存环境变量名，不输入授权码本身）</legend>
+  <form method="post" action="/console/accounts/create">
+    <label>账号 ID（唯一，如 jinhong-sales；小写字母/数字/中划线/下划线）<input name="account_id" required pattern="[a-z0-9][a-z0-9_-]{0,63}"></label>
+    <label>项目 ID<input name="project_id" value="jinhong" required></label>
+    <label>邮箱地址<input name="email" type="email" required></label>
+    <label>服务商预设<select name="preset">${ACCOUNT_PRESETS.map((p) => `<option value="${p}">${p}</option>`).join('')}</select></label>
+    <label>登录用户名（可选，默认同邮箱地址）<input name="username"></label>
+    <label>凭证引用（credential_ref，即保存授权码的环境变量名，如 EMAIL_JINHONG_CLIENT_PASSWORD）<input name="credential_ref" required></label>
+    <label>每日发送上限<input name="daily_limit" type="number" min="1" max="2000" value="50" required></label>
+    <label>IMAP 主机（预设为 custom 时填写）<input name="imap_host" placeholder="imap.qiye.163.com"></label>
+    <label>IMAP 端口<input name="imap_port" type="number" placeholder="993"></label>
+    <label>SMTP 主机（预设为 custom 时填写）<input name="smtp_host" placeholder="smtp.qiye.163.com"></label>
+    <label>SMTP 端口<input name="smtp_port" type="number" placeholder="465"></label>
+    <p><button type="submit" class="btn primary">保存账号</button></p>
+  </form>
+  </fieldset>
+  <table><tr><th>账号</th><th>项目</th><th>邮箱</th><th>Provider</th><th>状态</th><th>SMTP</th><th>IMAP</th><th>今日/限额</th><th>最近成功</th><th>操作</th></tr>
+  ${accounts.map((account) => `<tr><td>${fmt(account.account_id)}</td><td>${fmt(account.project_id)}</td><td>${fmt(account.email)}</td><td>${fmt(account.provider)}</td><td>${pill(account.account_status)}</td><td>${pill(account.smtp_status)}</td><td>${pill(account.imap_status)}</td><td>${account.sent_today}/${account.daily_limit}</td><td class="muted">${fmt(account.last_success_at)}</td>
+  <td>
+    <form class="inline" method="post" action="/console/accounts/${encodeURIComponent(account.account_id)}/verify"><button class="btn" type="submit" title="IMAP 连接验证">验证</button></form>
+    ${account.account_status === 'active'
+      ? `<form class="inline" method="post" action="/console/accounts/${encodeURIComponent(account.account_id)}/status"><input type="hidden" name="status" value="disabled"><button class="btn" type="submit">停用</button></form>`
+      : `<form class="inline" method="post" action="/console/accounts/${encodeURIComponent(account.account_id)}/status"><input type="hidden" name="status" value="active"><button class="btn" type="submit">启用</button></form>`}
+  </td></tr>`).join('\n') || '<tr><td colspan="10" class="muted">暂无账号，请使用上方表单创建</td></tr>'}
   </table>
-  <p class="muted">凭证永不入库不入日志；credential_ref 指向保存授权码的环境变量。</p>`);
+  <p class="muted">凭证永不入库不入日志；credential_ref 指向保存授权码的环境变量。“验证”会真实发起 IMAP 连接并回写连接状态。停用账号后新任务将被拒绝，进行中的任务自然完成。</p>`);
 }
 
 async function inboxPage(core: EngineCore): Promise<string> {
