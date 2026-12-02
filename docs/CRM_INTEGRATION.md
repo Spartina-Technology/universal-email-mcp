@@ -81,6 +81,22 @@ export async function enqueueSend(contactId, sequence, email) {
 - 切换前以生产库 `EmailMessage`/`OutreachMessage` 的已发送清单（To+Subject+窗口期）灌入引擎幂等索引，确保历史邮件绝不重发。
 - 迁移期间禁止双写：同一时间只有一个发送执行入口。
 
+#### 阶段二代码准备（2026-12-02 已完成，CRM 仓库分支 `feat/email-engine-integration` commit 2c67b28，未部署）
+
+| 组件 | 实现 |
+| --- | --- |
+| `EmailEngineProvider` | 实现 CRM `EmailProvider` 接口：`POST /api/v1/jobs`（确定性幂等键 `crm:<sha256(to|subject|text)>` 前 32 位）+ 有限轮询 `GET /api/v1/jobs/{id}` 直至终态或超时 |
+| UNKNOWN 语义 | 引擎返回 UNKNOWN → CRM 记 `RESULT_UNKNOWN`，**永不自动重试**（与引擎红线一致，需人工核对邮箱） |
+| 轮询超时 | 返回 `QUEUED_TIMEOUT` + 引擎 job_id，可事后对账（引擎队列 5 分钟级调度时仍能事后回写） |
+| 授权失败 | 引擎 403（grant/额度/白名单）→ CRM 记 `NOT_AUTHORIZED`，不静默丢任务 |
+| 启用方式 | `EMAIL_PROVIDER=email-engine` + `EMAIL_ENGINE_URL` + `EMAIL_ENGINE_API_TOKEN`；缺配置直接抛错（fail fast），默认 provider 不变，零双写风险 |
+| 测试 | `npx tsx tests/emailEngineProvider.test.ts` 8/8 PASS（本地 mock 引擎：SENT/FAILED/UNKNOWN/超时/幂等/健康检查/工厂门控） |
+
+生产切换前仍需（部署后执行）：
+1. 引擎注册生产账号 + 建 grant（收件人范围对齐 CRM 合法联系人，每日上限对齐网易规则）。
+2. 用 CRM 历史已发清单核对幂等索引（同内容 key 一致 → 引擎层天然防重）。
+3. 测试环境验证一轮真实收发 + 状态回写，再按下方切换窗口操作。
+
 ### 生产切换方案（切换窗口）
 
 1. 冻结：`CRON_ENABLE_DISPATCHER=false` 停 cron-daemon 发送触发（本机 systemd 一条命令）。
