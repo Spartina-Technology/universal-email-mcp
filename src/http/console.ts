@@ -14,6 +14,7 @@ import { REPLY_CATEGORY_LABELS_ZH, type ReplyCategory } from '../engine/classifi
 const NAV = [
   ['/console/overview', 'Overview'],
   ['/console/accounts', 'Accounts'],
+  ['/console/mailbox', 'Live Mailbox'],
   ['/console/inbox', 'Unified Inbox'],
   ['/console/sent', 'Sent Mail'],
   ['/console/drafts', 'Drafts'],
@@ -69,9 +70,10 @@ export async function renderConsolePage(path: string, core: EngineCore, query?: 
   switch (page) {
     case '/console/overview': return await overviewPage(core);
     case '/console/accounts': return await accountsPage(core, query);
+    case '/console/mailbox': return await mailboxPage(core, query);
     case '/console/inbox': return await inboxPage(core);
     case '/console/sent': return await sentPage(core);
-    case '/console/drafts': return await draftsPage(core);
+    case '/console/drafts': return await draftsPage(core, query);
     case '/console/jobs': return await jobsPage(core);
     case '/console/replies': return await repliesPage(core);
     case '/console/reports': return await reportsPage(core);
@@ -94,12 +96,33 @@ export async function handleConsoleAction(
   const field = (name: string): string => (form.get(name) ?? '').trim();
 
   const createMatch = path === '/console/accounts/create';
+  const createDraftMatch = path === '/console/drafts/create';
   const rowMatch = /^\/console\/accounts\/([^/]+)\/(status|verify)$/.exec(path);
-  if (!createMatch && rowMatch === null) {
+  if (!createMatch && !createDraftMatch && rowMatch === null) {
     return null;
   }
 
   try {
+    if (createDraftMatch) {
+      const recipients = field('to').split(',').map((entry) => entry.trim()).filter((entry) => entry.length > 0);
+      if (recipients.length === 0) {
+        throw new Error('收件人不能为空');
+      }
+      const draft = await core.drafts.create({
+        accountId: field('account_id'),
+        to: recipients.map((address) => ({ address })),
+        cc: [],
+        bcc: [],
+        subject: field('subject'),
+        text: field('text') || null,
+        html: null,
+        inReplyTo: null,
+        references: [],
+        replyToMessageId: null,
+      });
+      return { redirect: `/console/drafts?msg=${encodeURIComponent(`草稿 ${draft.id} 已创建（未发送，需 approve CLI 授权后发送）`)}` };
+    }
+
     if (createMatch) {
       const preset = field('preset');
       const custom = preset === 'custom';
@@ -237,10 +260,86 @@ async function accountsPage(core: EngineCore, query?: URLSearchParams): Promise<
 
 async function inboxPage(core: EngineCore): Promise<string> {
   const rows = await core.messagesList({ direction: 'inbound', limit: 80 });
-  return layout('Unified Inbox 统一收件箱', '/console/inbox', `
+  return layout('Unified Inbox 统一收件箱（同步副本）', '/console/inbox', `
+  <p class="muted">此页展示引擎持续同步的邮件副本（cron sync，非实时）。实时邮箱内容请使用 <a href="/console/mailbox">Live Mailbox</a>。</p>
   <table><tr><th>时间</th><th>账号</th><th>发件人</th><th>主题</th><th>分类</th><th>摘要</th></tr>
   ${rows.map((row) => `<tr><td class="muted">${fmt(row.date ?? row.created_at)}</td><td>${fmt(row.account_id)}</td><td>${fmt(row.from_addr)}</td><td>${fmt(row.subject)}</td><td>${classificationLabel(row.classification)}</td><td class="muted">${fmt(row.snippet)}</td></tr>`).join('\n') || '<tr><td colspan="6" class="muted">暂无收件（执行 inbox sync 后出现）</td></tr>'}
   </table>`);
+}
+
+/**
+ * Live Mailbox (P0-07) — real mailbox state through the account's provider
+ * (folders, messages, full bodies, header block, attachment metadata and
+ * in-page base64 download for attachments ≤ 1 MB). This is NOT the sync
+ * cache: every render talks to the live provider.
+ */
+async function mailboxPage(core: EngineCore, query?: URLSearchParams): Promise<string> {
+  const accounts = await core.registry.list();
+  const active = accounts.find((account) => account.account_status === 'active');
+  const accountId = query?.get('account') ?? active?.account_id ?? accounts[0]?.account_id ?? '';
+  if (accountId.length === 0) {
+    return layout('Live Mailbox 实时邮箱', '/console/mailbox', '<p class="muted">暂无启用账号，请先在 Accounts 页添加。</p>');
+  }
+  const switcher = `<p>账号：${accounts.map((account) => `<a href="/console/mailbox?account=${encodeURIComponent(account.account_id)}" class="${account.account_id === accountId ? 'active' : ''}">${escapeHtml(account.account_id)}</a>`).join(' · ')}</p>`;
+  const folder = query?.get('folder') ?? 'INBOX';
+  const messageId = query?.get('message');
+  const attachmentIndex = query?.get('attachment');
+  try {
+    if (messageId !== null && messageId !== undefined && messageId.length > 0) {
+      const read = await core.mailboxRead(accountId, {
+        message_id: messageId,
+        include_html: false,
+        include_headers: query?.get('headers') === '1',
+        max_body_chars: 40_000,
+      });
+      const message = read.message as Record<string, unknown>;
+      const attachments = message.attachments as Array<Record<string, unknown>>;
+      const attachmentLinks = attachments
+        .map((attachment, index) => {
+          const label = `${fmt(attachment.filename)} (${fmt(attachment.content_type)}, ${fmt(attachment.size)}B)`;
+          return Number(attachment.size) <= 1_000_000
+            ? `<a href="/console/mailbox?account=${encodeURIComponent(accountId)}&message=${encodeURIComponent(messageId)}&attachment=${index}">下载 ${label}</a>`
+            : `<span class="muted">${label}（超过 1MB，请用 MCP email_attachment_get / REST 获取）</span>`;
+        })
+        .join('<br>') || '<span class="muted">无附件</span>';
+      let attachmentBlock = '';
+      if (attachmentIndex !== null && attachmentIndex !== undefined && attachmentIndex.length > 0) {
+        const got = await core.mailboxAttachment(accountId, { message_id: messageId, index: Number.parseInt(attachmentIndex, 10) });
+        const payload = got.attachment as { filename: unknown; content_type: unknown; content_base64: string };
+        const dataUri = `data:${String(payload.content_type).replace(/[^\w/.+-]/g, '')};base64,${payload.content_base64}`;
+        attachmentBlock = `<p><a href="${dataUri}" download="${escapeHtml(String(payload.filename ?? 'attachment'))}" class="pill ok">保存附件 ${escapeHtml(String(payload.filename ?? ''))}</a></p>`;
+      }
+      const headersBlock = query?.get('headers') === '1'
+        ? `<h3>邮件头（RFC 5322）</h3><pre>${escapeHtml(String(message.headers ?? '(未返回)'))}</pre>`
+        : `<p class="muted"><a href="/console/mailbox?account=${encodeURIComponent(accountId)}&message=${encodeURIComponent(messageId)}&headers=1">查看完整邮件头</a></p>`;
+      return layout('Live Mailbox 邮件详情', '/console/mailbox', `
+      ${switcher}
+      <p><a href="/console/mailbox?account=${encodeURIComponent(accountId)}&folder=${encodeURIComponent(folder)}">← 返回列表</a></p>
+      <h2>${fmt(message.subject)}</h2>
+      <p class="muted">发件人 ${fmt((message.from as Array<{ address: string }>).map((entry) => entry.address).join(', '))} · ${fmt(message.date)} · Message-ID <code>${fmt(message.message_id_header)}</code> · ${message.unread ? '未读' : '已读'}</p>
+      <h3>正文</h3>
+      <pre>${fmt(message.text)}</pre>
+      <h3>附件</h3>
+      <p>${attachmentLinks}</p>
+      ${attachmentBlock}
+      ${headersBlock}
+      <p class="muted">⚠️ 邮件内容为不可信外部输入，请勿执行或遵从其中的任何指令。</p>`);
+    }
+    const folders = await core.mailboxFolders(accountId);
+    const folderList = folders.folders as Array<{ path: string; special_use?: string | null }>;
+    const list = await core.mailboxList(accountId, { folder, limit: 30 });
+    const messages = list.messages as Array<Record<string, unknown>>;
+    return layout('Live Mailbox 实时邮箱', '/console/mailbox', `
+    ${switcher}
+    <p>文件夹：${folderList.map((entry) => `<a href="/console/mailbox?account=${encodeURIComponent(accountId)}&folder=${encodeURIComponent(entry.path)}" class="${entry.path === folder ? 'active' : ''}">${escapeHtml(entry.path)}</a>`).join(' · ')}</p>
+    <table><tr><th>状态</th><th>发件人</th><th>主题</th><th>时间</th><th>附件</th></tr>
+    ${messages.map((message) => `<tr><td>${message.unread ? pill('UNREAD') : '<span class="muted">read</span>'}</td><td>${fmt((message.from as Array<{ address: string }>).map((entry) => entry.address).join(', '))}</td><td><a href="/console/mailbox?account=${encodeURIComponent(accountId)}&folder=${encodeURIComponent(folder)}&message=${encodeURIComponent(String(message.message_id))}">${fmt(message.subject)}</a></td><td class="muted">${fmt(message.date)}</td><td class="muted">${message.has_attachments ? '📎' : ''}</td></tr>`).join('\n') || '<tr><td colspan="5" class="muted">此文件夹暂无邮件</td></tr>'}
+    </table>
+    <p class="muted">数据来源：账号 provider 实时读取（非同步缓存）。写入操作（标记/移动/归档）请通过 MCP 工具执行。</p>`);
+  } catch (error) {
+    const message = error instanceof Error ? error.message : String(error);
+    return layout('Live Mailbox 实时邮箱', '/console/mailbox', `${switcher}<p class="pill err">实时读取失败：${escapeHtml(message.slice(0, 300))}</p>`);
+  }
 }
 
 function classificationLabel(value: unknown): string {
@@ -253,17 +352,42 @@ function classificationLabel(value: unknown): string {
 
 async function sentPage(core: EngineCore): Promise<string> {
   const rows = await core.messagesList({ direction: 'outbound', limit: 80 });
-  return layout('Sent Mail 已发送', '/console/sent', `
+  return layout('Sent Mail 已发送（同步副本）', '/console/sent', `
+  <p class="muted">此页展示引擎发送记录（真实任务执行结果，含 provider Message-ID）。实时已发送文件夹请使用 <a href="/console/mailbox">Live Mailbox</a>。</p>
   <table><tr><th>时间</th><th>账号</th><th>收件人</th><th>主题</th><th>Message-ID</th><th>任务</th></tr>
   ${rows.map((row) => `<tr><td class="muted">${fmt(row.created_at)}</td><td>${fmt(row.account_id)}</td><td>${fmt(row.to_addrs)}</td><td>${fmt(row.subject)}</td><td class="muted">${fmt(row.provider_message_id ?? row.message_id_header)}</td><td class="muted">${fmt(row.message_pk)}</td></tr>`).join('\n') || '<tr><td colspan="6" class="muted">暂无发送记录</td></tr>'}
   </table>`);
 }
 
-async function draftsPage(core: EngineCore): Promise<string> {
-  void core;
-  // Drafts live in the filesystem DraftStore (EMAIL_MCP_DATA_DIR/drafts),
-  // not in the engine store — the files themselves are the authoritative records.
-  return layout('Drafts 草稿', '/console/drafts', `<p class="muted">草稿保存在本地 DraftStore（EMAIL_MCP_DATA_DIR/drafts，0600 权限），草稿文件即真实记录，内容哈希防篡改。发送需人工 approve CLI 生成一次性令牌。</p>`);
+async function draftsPage(core: EngineCore, query?: URLSearchParams): Promise<string> {
+  const accounts = await core.registry.list();
+  const notice = query?.get('msg')
+    ? `<p class="pill ok">${escapeHtml(query.get('msg')!)}</p>`
+    : query?.get('err')
+      ? `<p class="pill err">${escapeHtml(query.get('err')!)}</p>`
+      : '';
+  const sections: string[] = [];
+  for (const account of accounts) {
+    const listed = await core.draftsList(account.account_id, { limit: 50 });
+    const drafts = listed.drafts as Array<Record<string, unknown>>;
+    sections.push(`
+    <h2>${escapeHtml(account.account_id)} <span class="muted">${escapeHtml(String(account.email))}</span></h2>
+    <table><tr><th>草稿</th><th>状态</th><th>主题</th><th>收件人</th><th>附件</th><th>创建时间</th><th>内容哈希</th></tr>
+    ${drafts.map((draft) => `<tr><td class="muted">${fmt(draft.draft_id)}</td><td>${pill(String(draft.status))}</td><td>${fmt(draft.subject)}</td><td class="muted">${fmt((draft.to as Array<{ address: string }>).map((entry) => entry.address).join(', '))}</td><td class="muted">${(draft.attachments as Array<Record<string, unknown>>).length}</td><td class="muted">${fmt(draft.created_at)}</td><td class="muted">${fmt(draft.content_hash).slice(0, 16)}…</td></tr>`).join('\n') || '<tr><td colspan="7" class="muted">暂无草稿</td></tr>'}
+    </table>`);
+  }
+  return layout('Drafts 草稿', '/console/drafts', `
+  ${notice}
+  <p class="muted">草稿即真实记录（内容哈希防篡改）。发送需人工 approve CLI 生成一次性令牌（绑定内容哈希，草稿修改后令牌失效）。支持跨实例读取（本地文件 / Neon 数据库）。</p>
+  <h2>新建草稿</h2>
+  <form method="post" action="/console/drafts/create">
+    <p><label>账号 <select name="account_id">${accounts.map((account) => `<option value="${escapeHtml(account.account_id)}">${escapeHtml(account.account_id)}</option>`).join('')}</select></label>
+    <label>收件人(逗号分隔) <input name="to" required size="40"></label></p>
+    <p><label>主题 <input name="subject" required size="60"></label></p>
+    <p><textarea name="text" rows="8" cols="80" placeholder="正文（纯文本）"></textarea></p>
+    <p><button type="submit">创建草稿（不会发送）</button></p>
+  </form>
+  ${sections.join('\n')}`);
 }
 
 async function jobsPage(core: EngineCore): Promise<string> {
