@@ -126,16 +126,21 @@ export class JobQueue {
     }
     const jobId = generateId('job');
     const now = nowIso();
+    // draft_id lives BOTH in the payload and the dedicated column: the worker
+    // reads the column (ClaimedJob.draftId) to load the draft + consume its
+    // approval token. Omitting it here silently broke every draft send.
+    const draftId = typeof input.payload.draft_id === 'string' ? input.payload.draft_id : null;
     await this.db.run(
       `INSERT INTO jobs (job_id, project_id, account_id, job_type, status, payload,
-         idempotency_key, approval_token_hash, grant_id, max_attempts, next_attempt_at,
+         draft_id, idempotency_key, approval_token_hash, grant_id, max_attempts, next_attempt_at,
          created_by, created_at, updated_at)
-       VALUES (?, ?, ?, ?, 'QUEUED', ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+       VALUES (?, ?, ?, ?, 'QUEUED', ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
       jobId,
       input.projectId,
       input.accountId,
       input.jobType,
       JSON.stringify(input.payload),
+      draftId,
       input.idempotencyKey ?? null,
       input.approvalToken === undefined ? null : hashToken(input.approvalToken),
       input.grantId ?? null,

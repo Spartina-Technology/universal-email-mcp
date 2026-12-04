@@ -315,4 +315,26 @@ describe('provider-direct mailbox operations (core level)', () => {
     });
     db.close();
   });
+
+  it('job rows persist draft_id so the worker can load drafts (regression)', async () => {
+    const { core, db } = await makeCore('jobs-draft-id.db');
+    const list = await core.mailboxList('t1', { folder: 'INBOX' });
+    const reply = await core.mailboxReplyDraft('t1', {
+      message_id: String((list.messages as Array<{ message_id: string }>)[0]!.message_id),
+      text: 'body for draft-id regression',
+    });
+    const draftId = (reply.draft as { draft_id: string }).draft_id;
+    // Mint + consume approval like the daemon send flow does.
+    const minted = await core.approvals.mint({
+      accountId: 't1',
+      draftId,
+      contentHash: (reply.draft as { content_hash: string }).content_hash,
+      approvedBy: 'regression',
+    });
+    await core.jobSubmitDraft({ account_id: 't1', draft_id: draftId, approval_token: minted.token });
+    const claimed = await core.jobs.claimNext(new Date());
+    expect(claimed).not.toBeNull();
+    expect(claimed!.draftId).toBe(draftId);
+    db.close();
+  });
 });

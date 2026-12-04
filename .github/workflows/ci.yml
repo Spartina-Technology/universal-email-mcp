@@ -26,23 +26,32 @@ jobs:
       - name: Checkout
         uses: actions/checkout@v4
 
+      # The default branch currently has no application code (it arrives via
+      # PR #3); skip verification until package.json exists so that
+      # workflow-registration PRs can merge cleanly.
       - name: Set up Node.js
+        if: ${{ hashFiles('package.json') != '' }}
         uses: actions/setup-node@v4
         with:
           node-version: ${{ matrix.node-version }}
           cache: npm
 
       - name: Install dependencies
+        if: ${{ hashFiles('package.json') != '' }}
         run: npm ci
 
       - name: Type check
+        if: ${{ hashFiles('package.json') != '' }}
         run: npm run typecheck
 
       - name: Lint
+        if: ${{ hashFiles('package.json') != '' }}
         run: npm run lint
 
       - name: Test
+        if: ${{ hashFiles('package.json') != '' }}
         run: npm test
 
       - name: Build
+        if: ${{ hashFiles('package.json') != '' }}
         run: npm run build
