@@ -1,0 +1,57 @@
+name: CI
+
+on:
+  push:
+    branches:
+      - main
+  pull_request:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  verify:
+    name: Verify (Node ${{ matrix.node-version }})
+    runs-on: ubuntu-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        node-version:
+          # node:sqlite (local SQLite store) requires Node >= 22.5; vitest 5's
+          # error reporter additionally needs Map.groupBy (Node >= 21), so Node
+          # 20 cannot even print the failure — run Node 22 only.
+          - 22
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      # The default branch currently has no application code (it arrives via
+      # PR #3); skip verification until package.json exists so that
+      # workflow-registration PRs can merge cleanly.
+      - name: Set up Node.js
+        if: ${{ hashFiles('package.json') != '' }}
+        uses: actions/setup-node@v4
+        with:
+          node-version: ${{ matrix.node-version }}
+          cache: npm
+
+      - name: Install dependencies
+        if: ${{ hashFiles('package.json') != '' }}
+        run: npm ci
+
+      - name: Type check
+        if: ${{ hashFiles('package.json') != '' }}
+        run: npm run typecheck
+
+      - name: Lint
+        if: ${{ hashFiles('package.json') != '' }}
+        run: npm run lint
+
+      - name: Test
+        if: ${{ hashFiles('package.json') != '' }}
+        run: npm test
+
+      - name: Build
+        if: ${{ hashFiles('package.json') != '' }}
+        run: npm run build
