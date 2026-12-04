@@ -29,6 +29,12 @@ on:
         description: '同时部署 Preview（独立测试库 email_engine_preview，禁真实发送）'
         type: boolean
         default: true
+  # PR 同步时自动部署 Preview（PR 分支代码、独立测试库、无 EMAIL_ENABLE_SEND
+  # → 默认禁真实发送）。生产部署仅在 workflow_dispatch 时执行——TRAE 集成
+  # token 无 workflow_dispatch 权限（HTTP 403），由 Owner 在 Actions 页手动
+  # 触发，或升级 token 后恢复。
+  pull_request:
+    types: [opened, synchronize, reopened]
 
 permissions: {}
 
@@ -147,6 +153,7 @@ jobs:
           npx --yes vercel@latest link --yes --project "$PROJECT_NAME" --token "$VERCEL_TOKEN"
 
       - name: Deploy production
+        if: ${{ github.event_name == 'workflow_dispatch' }}
         env:
           VERCEL_TOKEN: ${{ secrets.VERCEL_TOKEN }}
         run: |
@@ -156,7 +163,6 @@ jobs:
           echo "PROD_URL=$(cat /tmp/prod-url.txt)" >> "$GITHUB_STEP_SUMMARY"
 
       - name: Deploy preview (isolated test DB, send disabled)
-        if: ${{ github.event.inputs.deploy_preview != 'false' }}
         env:
           VERCEL_TOKEN: ${{ secrets.VERCEL_TOKEN }}
         run: |
@@ -165,7 +171,7 @@ jobs:
           echo "PREVIEW_URL=$(cat /tmp/preview-url.txt)" >> "$GITHUB_STEP_SUMMARY"
 
       - name: Attach domain
-        if: ${{ github.event.inputs.attach_domain == 'true' }}
+        if: ${{ github.event_name == 'workflow_dispatch' && github.event.inputs.attach_domain == 'true' }}
         env:
           VERCEL_TOKEN: ${{ secrets.VERCEL_TOKEN }}
         run: |
@@ -183,6 +189,7 @@ jobs:
           fi
 
       - name: Smoke test (production)
+        if: ${{ github.event_name == 'workflow_dispatch' }}
         run: |
           url=$(cat /tmp/prod-url.txt)
           # /api/v1/health is the unauthenticated liveness probe; deeper checks
@@ -196,7 +203,6 @@ jobs:
           echo "::error::smoke test 未通过"; exit 1
 
       - name: Smoke test (preview)
-        if: ${{ github.event.inputs.deploy_preview != 'false' }}
         run: |
           url=$(cat /tmp/preview-url.txt)
           for i in $(seq 1 12); do
