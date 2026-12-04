@@ -251,6 +251,8 @@ export interface EmailStore {
   readonly dialect: 'sqlite' | 'postgres';
   /** PostgreSQL stores can take row locks (`FOR UPDATE`) for atomic claims. */
   readonly supportsRowLock: boolean;
+  /** Sanitized storage identifier (file path / `dbname@host`) — never contains credentials. */
+  readonly identity: string;
   run(sql: string, ...params: SqlParam[]): Promise<RunResult>;
   get(sql: string, ...params: SqlParam[]): Promise<Record<string, unknown> | undefined>;
   all(sql: string, ...params: SqlParam[]): Promise<Array<Record<string, unknown>>>;
@@ -263,9 +265,11 @@ export class EngineDatabase implements EmailStore {
   readonly path: string;
   readonly dialect = 'sqlite' as const;
   readonly supportsRowLock = false;
+  readonly identity: string;
 
   constructor(dbPath: string, logger: Logger) {
     this.path = dbPath;
+    this.identity = dbPath;
     this.db = new DatabaseSync(dbPath);
     this.db.exec('PRAGMA journal_mode = WAL;');
     this.db.exec('PRAGMA busy_timeout = 5000;');

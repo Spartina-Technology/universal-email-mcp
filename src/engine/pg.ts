@@ -258,6 +258,8 @@ interface PgExecResult {
 export class PgEngineDatabase implements EmailStore {
   readonly dialect = 'postgres' as const;
   readonly supportsRowLock = true;
+  /** `dbname@host` derived from the connection URL — credentials are stripped. */
+  readonly identity: string;
 
   private readonly url: string;
   private readonly logger: Logger;
@@ -273,7 +275,19 @@ export class PgEngineDatabase implements EmailStore {
   constructor(url: string, logger: Logger) {
     this.url = url;
     this.logger = logger;
+    this.identity = PgEngineDatabase.sanitizeIdentity(url);
     this.sql = neon(url, { fullResults: true });
+  }
+
+  /** `dbname@host` from the connection URL; password/username never included. */
+  static sanitizeIdentity(url: string): string {
+    try {
+      const parsed = new URL(url);
+      const dbname = parsed.pathname.replace(/^\/+/, '') || 'unknown';
+      return `${dbname}@${parsed.hostname}`;
+    } catch {
+      return 'postgres(redacted)';
+    }
   }
 
   /** Apply the idempotent PG schema (called by the store factory). */

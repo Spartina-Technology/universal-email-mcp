@@ -118,6 +118,36 @@ describe('serverless runtime cron tasks (P0-03)', () => {
     resetServerlessRuntimeCache();
   });
 
+  it('falls back to EMAIL_PREVIEW_DB_URL for preview deployments (V0.4.1 P0-01)', async () => {
+    resetServerlessRuntimeCache();
+    const previewDb = join(dataDir, 'preview.db');
+    const previewRuntime = await createServerlessRuntime(
+      { EMAIL_PREVIEW_DB_URL: previewDb },
+      silentLogger(),
+    );
+    // The runtime must come up using the preview variable alone (Vercel
+    // preview deployments only receive preview-target env vars) and must be
+    // pointed at the preview database, never the production one.
+    expect(previewRuntime.db.identity).toBe(previewDb);
+    expect(previewRuntime.db.identity).not.toContain('engine.db');
+    await previewRuntime.close();
+    resetServerlessRuntimeCache();
+  });
+
+  it('prefers EMAIL_ENGINE_DB_URL over EMAIL_PREVIEW_DB_URL (production precedence)', async () => {
+    resetServerlessRuntimeCache();
+    const runtime2 = await createServerlessRuntime(
+      {
+        EMAIL_ENGINE_DB_URL: join(dataDir, 'engine.db'),
+        EMAIL_PREVIEW_DB_URL: join(dataDir, 'preview-should-not-be-used.db'),
+      },
+      silentLogger(),
+    );
+    expect(runtime2.db.identity).toBe(join(dataDir, 'engine.db'));
+    await runtime2.close();
+    resetServerlessRuntimeCache();
+  });
+
   it('dispatch sends a granted job exactly once', async () => {
     const job = await runtime.core.jobCreate({
       account_id: 'sales',

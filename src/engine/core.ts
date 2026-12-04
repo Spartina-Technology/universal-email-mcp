@@ -314,7 +314,7 @@ export class EngineCore {
 
   // ------------------------------------------------------------------ reports
 
-  async systemHealth(): Promise<SnapshotStats & { policy: ReturnType<SendPolicy['status']> }> {
+  async systemHealth(): Promise<SnapshotStats & { policy: ReturnType<SendPolicy['status']>; database: string }> {
     // For daemon mode, startedAt comes from the ReportService loop.
     // In stdio mode, use the earliest open engine_run (or process start).
     const openRun = await this.db.get('SELECT started_at FROM engine_runs WHERE stopped_at IS NULL ORDER BY run_id DESC LIMIT 1');
@@ -324,7 +324,10 @@ export class EngineCore {
     const workerBeat = await this.db.get(`SELECT ts, pid FROM heartbeats WHERE role = 'worker'`);
     const workerAlive = workerBeat !== undefined && Date.now() - Date.parse(String(workerBeat.ts)) < 120_000;
     const stats = await computeSnapshot({ db: this.db, registry: this.registry, events: this.events, startedAt });
-    return { ...stats, workerAlive, policy: this.policy.status() };
+    // `database` is the sanitized storage identity (dbname@host / sqlite path)
+    // — deployment smoke tests use it as the Preview/Production DB isolation
+    // evidence without ever exposing credentials.
+    return { ...stats, workerAlive, policy: this.policy.status(), database: this.db.identity };
   }
 
   // -------------------------------------------------- provider-direct mailbox
