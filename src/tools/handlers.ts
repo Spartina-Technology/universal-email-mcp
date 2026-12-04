@@ -6,13 +6,14 @@ import { DEFAULT_FOLDER, LIMITS } from '../core/limits.js';
 import type { Logger } from '../core/logger.js';
 import { decodeMessageRef } from '../core/message-ref.js';
 import type { SendPolicy } from '../core/policy.js';
-import type {
-  AttachmentMeta,
-  MailAddress,
-  MessageDetail,
-  MessageSummary,
-  OutgoingMessage,
-} from '../core/types.js';
+import type { MailAddress, OutgoingMessage } from '../core/types.js';
+import {
+  dedupeAddresses,
+  wireAddress,
+  wireAttachment,
+  wireDetail,
+  wireSummary,
+} from '../core/wire.js';
 import {
   normalizeAddressList,
   validateBodySizes,
@@ -89,53 +90,6 @@ export interface ReplyArgs {
   reply_all?: boolean;
 }
 
-function wireAddress(address: MailAddress): { name: string | null; address: string } {
-  return { name: address.name ?? null, address: address.address };
-}
-
-function wireAttachment(attachment: AttachmentMeta): Record<string, unknown> {
-  return {
-    filename: attachment.filename,
-    content_type: attachment.contentType,
-    size: attachment.size,
-    disposition: attachment.disposition,
-    content_id: attachment.contentId,
-  };
-}
-
-function wireSummary(message: MessageSummary): Record<string, unknown> {
-  return {
-    message_id: message.messageId,
-    folder: message.folder,
-    uid: message.uid,
-    subject: message.subject,
-    from: message.from.map(wireAddress),
-    to: message.to.map(wireAddress),
-    date: message.date,
-    snippet: message.snippet,
-    unread: message.unread,
-    has_attachments: message.hasAttachments,
-    ...(message.parseWarning === undefined ? {} : { parse_warning: message.parseWarning }),
-  };
-}
-
-function wireDetail(message: MessageDetail): Record<string, unknown> {
-  return {
-    ...wireSummary(message),
-    cc: message.cc.map(wireAddress),
-    reply_to: message.replyTo.map(wireAddress),
-    message_id_header: message.messageIdHeader,
-    in_reply_to: message.inReplyTo,
-    references: message.references,
-    text: message.text,
-    html: message.html,
-    truncated: message.truncated,
-    attachments: message.attachments.map(wireAttachment),
-    content_trust: message.contentTrust,
-    warnings: message.warnings,
-  };
-}
-
 function wireDraft(draft: Draft): Record<string, unknown> {
   return {
     draft_id: draft.id,
@@ -153,22 +107,6 @@ function wireDraft(draft: Draft): Record<string, unknown> {
     references: draft.references,
     reply_to_message_id: draft.replyToMessageId,
   };
-}
-
-function dedupeAddresses(
-  addresses: readonly MailAddress[],
-  excluded: ReadonlySet<string>,
-): MailAddress[] {
-  const seen = new Set(excluded);
-  const result: MailAddress[] = [];
-  for (const address of addresses) {
-    const key = address.address.toLowerCase();
-    if (!seen.has(key)) {
-      seen.add(key);
-      result.push(address);
-    }
-  }
-  return result;
 }
 
 function normalizeOptionalBody(value: string | undefined): string | null {

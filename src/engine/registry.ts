@@ -281,6 +281,10 @@ export class AccountRegistry {
 
   /** Build (and cache) a live provider for a registry account. */
   async providerFor(accountId: string): Promise<EmailProvider> {
+    const cached = this.providers.get(accountId);
+    if (cached !== undefined) {
+      return cached;
+    }
     const config = await this.resolvedConfigFor(accountId);
     const provider = createProvider(config, this.providerOptions);
     this.providers.set(accountId, provider);

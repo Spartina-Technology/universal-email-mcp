@@ -1,5 +1,6 @@
 import { EmailMcpError } from './errors.js';
-import type { OutgoingMessage } from './types.js';
+import { LIMITS } from './limits.js';
+import type { OutgoingAttachment, OutgoingMessage } from './types.js';
 import {
   parseMailbox,
   validateBodySizes,
@@ -17,6 +18,7 @@ export interface ValidatedOutgoingMessage {
   html: string | null;
   inReplyTo: string | null;
   references: string[];
+  attachments: OutgoingAttachment[];
 }
 
 function uniqueAddresses(addresses: readonly string[], field: string): string[] {
@@ -67,6 +69,7 @@ export function validateOutgoingMessage(message: OutgoingMessage): ValidatedOutg
   }
   const inReplyTo = message.inReplyTo === null ? null : validateMessageIdHeader(message.inReplyTo, 'in_reply_to');
   const references = validateReferences(message.references);
+  const attachments = validateOutgoingAttachments(message.attachments ?? []);
 
   return {
     to,
@@ -77,5 +80,44 @@ export function validateOutgoingMessage(message: OutgoingMessage): ValidatedOutg
     html: message.html,
     inReplyTo,
     references,
+    attachments,
   };
+}
+
+const MAX_OUTGOING_ATTACHMENTS = 10;
+
+function validateOutgoingAttachments(attachments: readonly OutgoingAttachment[]): OutgoingAttachment[] {
+  if (attachments.length === 0) {
+    return [];
+  }
+  if (attachments.length > MAX_OUTGOING_ATTACHMENTS) {
+    throw new EmailMcpError('INVALID_ARGUMENT', `Too many attachments (max ${MAX_OUTGOING_ATTACHMENTS})`);
+  }
+  let totalBytes = 0;
+  return attachments.map((attachment, index) => {
+    if (typeof attachment.contentType !== 'string' || attachment.contentType.trim().length === 0) {
+      throw new EmailMcpError('INVALID_ARGUMENT', `attachment ${index} is missing a content type`);
+    }
+    if (
+      attachment.contentBase64.length === 0 ||
+      attachment.contentBase64.length % 4 !== 0 ||
+      !/^[A-Za-z0-9+/]+={0,2}$/.test(attachment.contentBase64)
+    ) {
+      throw new EmailMcpError('INVALID_ARGUMENT', `attachment ${index} content is not valid base64`);
+    }
+    const size = Buffer.byteLength(attachment.contentBase64, 'base64');
+    if (size > LIMITS.maxAttachmentBytes) {
+      throw new EmailMcpError('INVALID_ARGUMENT', `attachment ${index} exceeds the ${LIMITS.maxAttachmentBytes}-byte size limit`);
+    }
+    totalBytes += size;
+    if (totalBytes > LIMITS.maxMessageBytes) {
+      throw new EmailMcpError('INVALID_ARGUMENT', `total attachment size exceeds the ${LIMITS.maxMessageBytes}-byte message limit`);
+    }
+    return {
+      filename: attachment.filename,
+      contentType: attachment.contentType.trim(),
+      contentBase64: attachment.contentBase64,
+      ...(attachment.contentId === undefined ? {} : { contentId: attachment.contentId }),
+    };
+  });
 }

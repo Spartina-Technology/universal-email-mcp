@@ -217,6 +217,7 @@ export class EngineWorker {
         html: draft.html,
         inReplyTo: draft.inReplyTo,
         references: draft.references,
+        ...(draft.attachments === undefined ? {} : { attachments: draft.attachments }),
       };
       // Consume the human approval token bound to this draft.
       if (job.approvalTokenHash !== null) {

@@ -18,7 +18,7 @@ import {
   verifyConsolePassword,
   verifySessionToken,
 } from '../src/http/session.js';
-import { registerEngineTools } from '../src/tools/engine-tools.js';
+import { registerAllTools } from '../src/tools/register-all.js';
 import { SERVER_INSTRUCTIONS } from '../src/server.js';
 import { SERVER_NAME, VERSION } from '../src/version.js';
 import { nowIso } from '../src/engine/ids.js';
@@ -68,7 +68,7 @@ async function handleMcp(request: Request, runtimeInstance: ServerlessRuntime): 
     { name: SERVER_NAME, version: VERSION },
     { instructions: SERVER_INSTRUCTIONS },
   );
-  registerEngineTools(server, runtimeInstance.core, runtimeInstance.core.logger);
+  registerAllTools(server, runtimeInstance.core, runtimeInstance.core.logger);
   const transport = new WebStandardStreamableHTTPServerTransport({
     sessionIdGenerator: undefined, // stateless
     enableJsonResponse: true,

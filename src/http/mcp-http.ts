@@ -5,7 +5,7 @@ import { StreamableHTTPServerTransport } from '@modelcontextprotocol/sdk/server/
 
 import type { EngineCore } from '../engine/core.js';
 import type { Logger } from '../core/logger.js';
-import { registerEngineTools } from '../tools/engine-tools.js';
+import { registerAllTools } from '../tools/register-all.js';
 import { SERVER_INSTRUCTIONS } from '../server.js';
 import { SERVER_NAME, VERSION } from '../version.js';
 
@@ -25,7 +25,7 @@ export function createStreamableMcpEndpoint(
       { name: SERVER_NAME, version: VERSION },
       { instructions: SERVER_INSTRUCTIONS },
     );
-    registerEngineTools(server, core, logger);
+    registerAllTools(server, core, logger);
     const transport = new StreamableHTTPServerTransport({
       sessionIdGenerator: undefined, // stateless
       enableJsonResponse: true,

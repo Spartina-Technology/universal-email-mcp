@@ -1,10 +1,10 @@
 import { createHash, randomBytes } from 'node:crypto';
-import { mkdir, readFile, rename, writeFile } from 'node:fs/promises';
+import { mkdir, readdir, readFile, rename, writeFile } from 'node:fs/promises';
 import { join } from 'node:path';
 import { DRAFT_ID_PATTERN, ACCOUNT_ID_PATTERN } from '../config/schema.js';
 import { EmailMcpError } from './errors.js';
 import { LIMITS } from './limits.js';
-import type { MailAddress, SendReceipt } from './types.js';
+import type { MailAddress, OutgoingAttachment, SendReceipt } from './types.js';
 
 export interface DraftContent {
   accountId: string;
@@ -17,6 +17,8 @@ export interface DraftContent {
   inReplyTo: string | null;
   references: string[];
   replyToMessageId: string | null;
+  /** Optional attachments to send with the message (forward, file sends). */
+  attachments?: OutgoingAttachment[];
 }
 
 export interface CreateDraftInput extends Omit<DraftContent, 'accountId'> {
@@ -50,6 +52,18 @@ function canonicalContent(content: DraftContent): string {
     inReplyTo: content.inReplyTo,
     references: content.references,
     replyToMessageId: content.replyToMessageId,
+    // Hashed only when present, so drafts created before attachments existed
+    // keep their original hash (backwards compatibility).
+    ...(content.attachments === undefined || content.attachments.length === 0
+      ? {}
+      : {
+          attachments: content.attachments.map((attachment) => ({
+            filename: attachment.filename,
+            contentType: attachment.contentType,
+            contentBase64: attachment.contentBase64,
+            ...(attachment.contentId === undefined ? {} : { contentId: attachment.contentId }),
+          })),
+        }),
   });
 }
 
@@ -82,6 +96,22 @@ function isAddressArray(value: unknown): value is MailAddress[] {
   );
 }
 
+function isAttachmentArray(value: unknown): value is OutgoingAttachment[] {
+  return (
+    Array.isArray(value) &&
+    value.every(
+      (entry) =>
+        typeof entry === 'object' &&
+        entry !== null &&
+        typeof (entry as OutgoingAttachment).contentType === 'string' &&
+        typeof (entry as OutgoingAttachment).contentBase64 === 'string' &&
+        ((entry as OutgoingAttachment).filename === undefined ||
+          (entry as OutgoingAttachment).filename === null ||
+          typeof (entry as OutgoingAttachment).filename === 'string'),
+    )
+  );
+}
+
 function parseDraft(raw: string, accountId: string, draftId: string): Draft {
   let value: unknown;
   try {
@@ -110,7 +140,8 @@ function parseDraft(raw: string, accountId: string, draftId: string): Draft {
     !draft.references.every((entry) => typeof entry === 'string') ||
     typeof draft.createdAt !== 'string' ||
     (draft.sentAt !== null && typeof draft.sentAt !== 'string') ||
-    typeof draft.contentHash !== 'string'
+    typeof draft.contentHash !== 'string' ||
+    (draft.attachments !== undefined && !isAttachmentArray(draft.attachments))
   ) {
     throw new EmailMcpError('DRAFT_CONTENT_CHANGED', 'Draft file is corrupted or has an unsupported format');
   }
@@ -125,6 +156,7 @@ function parseDraft(raw: string, accountId: string, draftId: string): Draft {
     inReplyTo: draft.inReplyTo,
     references: draft.references,
     replyToMessageId: draft.replyToMessageId,
+    ...(draft.attachments === undefined || draft.attachments.length === 0 ? {} : { attachments: draft.attachments }),
   };
   const expected = computeDraftHash(content);
   if (expected !== draft.contentHash) {
@@ -187,6 +219,7 @@ export class DraftStore {
       inReplyTo: input.inReplyTo,
       references: input.references,
       replyToMessageId: input.replyToMessageId,
+      ...(input.attachments === undefined || input.attachments.length === 0 ? {} : { attachments: input.attachments }),
     };
     const draft: Draft = {
       version: 1,
@@ -233,5 +266,56 @@ export class DraftStore {
     };
     await this.writeDraft(accountId, updated);
     return updated;
+  }
+
+  /**
+   * Read-validate-mutate-rewrite with hash recomputation, mirroring the DB
+   * store's update() contract. Single-process only (no file locking).
+   */
+  async update(accountId: string, draftId: string, mutate: (draft: Draft) => Draft): Promise<Draft> {
+    assertAccountId(accountId);
+    assertDraftId(draftId);
+    const draft = await this.get(accountId, draftId);
+    const mutated = mutate(draft);
+    if (
+      mutated.id !== draftId ||
+      mutated.accountId !== accountId ||
+      (mutated.status !== 'draft' && mutated.status !== 'sent')
+    ) {
+      throw new EmailMcpError('DRAFT_CONTENT_CHANGED', 'Draft mutation produced an invalid draft');
+    }
+    const contentHash = computeDraftHash(mutated);
+    const updatedDraft: Draft = { ...mutated, contentHash };
+    await this.writeDraft(accountId, updatedDraft);
+    return updatedDraft;
+  }
+
+  /** Newest drafts first. Corrupted entries surface as DRAFT_CONTENT_CHANGED. */
+  async list(
+    accountId: string,
+    options?: { status?: 'draft' | 'sent'; limit?: number },
+  ): Promise<Draft[]> {
+    assertAccountId(accountId);
+    const directory = this.accountDir(accountId);
+    let entries: string[];
+    try {
+      entries = await readdir(directory);
+    } catch (error) {
+      if ((error as NodeJS.ErrnoException).code === 'ENOENT') {
+        return [];
+      }
+      throw new EmailMcpError('INTERNAL_ERROR', 'Draft directory could not be read', { cause: error });
+    }
+    const limit = Math.min(Math.max(options?.limit ?? 50, 1), 200);
+    const drafts: Draft[] = [];
+    for (const entry of entries.filter((name) => name.endsWith('.json'))) {
+      const draft = await this.get(accountId, entry.slice(0, -'.json'.length));
+      if (options?.status !== undefined && draft.status !== options.status) {
+        continue;
+      }
+      drafts.push(draft);
+    }
+    drafts.sort((a, b) => (a.createdAt < b.createdAt ? 1 : a.createdAt > b.createdAt ? -1 : 0));
+    return drafts.slice(0, limit);
   }
 }

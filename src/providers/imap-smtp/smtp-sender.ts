@@ -31,6 +31,7 @@ export class SmtpSender {
       html: validated.html,
       inReplyTo: validated.inReplyTo,
       references: validated.references,
+      attachments: validated.attachments,
     };
 
     const result = await this.transport.send(envelope);

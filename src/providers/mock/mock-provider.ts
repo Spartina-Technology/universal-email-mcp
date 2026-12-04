@@ -247,6 +247,25 @@ export class MockEmailProvider implements EmailProvider {
     };
   }
 
+  private static headerBlockFor(message: StoredMessage): string {
+    const addressList = (addresses: MailAddress[]): string =>
+      addresses
+        .map((address) => (address.name === undefined ? address.address : `"${address.name}" <${address.address}>`))
+        .join(', ');
+    const lines = [
+      `From: ${addressList(message.from)}`,
+      `To: ${addressList(message.to)}`,
+      message.cc.length > 0 ? `Cc: ${addressList(message.cc)}` : null,
+      `Subject: ${message.subject}`,
+      message.date !== null ? `Date: ${new Date(message.date).toUTCString()}` : null,
+      message.messageIdHeader !== null ? `Message-ID: ${message.messageIdHeader}` : null,
+      message.inReplyTo !== null ? `In-Reply-To: ${message.inReplyTo}` : null,
+      message.references.length > 0 ? `References: ${message.references.join(' ')}` : null,
+      'MIME-Version: 1.0',
+    ].filter((line) => line !== null);
+    return `${lines.join('\r\n')}\r\n`;
+  }
+
   private toDetail(message: StoredMessage, options: GetMessageOptions): MessageDetail {
     const text =
       message.text === null || message.text.length <= options.maxBodyChars
@@ -274,6 +293,7 @@ export class MockEmailProvider implements EmailProvider {
       html,
       truncated: text !== message.text || html !== htmlSource,
       attachments: message.attachments,
+      ...(options.includeHeaders === true ? { headers: MockEmailProvider.headerBlockFor(message) } : {}),
       contentTrust: 'untrusted-external',
       warnings,
     };

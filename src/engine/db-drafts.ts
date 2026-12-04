@@ -214,6 +214,31 @@ export class DbDraftStore {
     });
   }
 
+  /** Newest drafts first (created_at DESC). */
+  async list(
+    accountId: string,
+    options?: { status?: 'draft' | 'sent'; limit?: number },
+  ): Promise<Draft[]> {
+    assertAccountId(accountId);
+    const limit = Math.min(Math.max(options?.limit ?? 50, 1), 200);
+    const rows =
+      options?.status !== undefined
+        ? await this.db.all(
+            `SELECT draft_id, payload, content_hash, status FROM drafts
+             WHERE account_id = ? AND status = ? ORDER BY created_at DESC LIMIT ?`,
+            accountId,
+            options.status,
+            limit,
+          )
+        : await this.db.all(
+            `SELECT draft_id, payload, content_hash, status FROM drafts
+             WHERE account_id = ? ORDER BY created_at DESC LIMIT ?`,
+            accountId,
+            limit,
+          );
+    return rows.map((row) => parseDraftRow(row as unknown as DraftRow & { draft_id: string }, accountId, String(row.draft_id)));
+  }
+
   /**
    * Read-validate-mutate-rewrite with optimistic concurrency: the rewrite is
    * a single UPDATE guarded by `WHERE content_hash = <value seen at read>`,

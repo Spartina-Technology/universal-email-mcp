@@ -105,6 +105,15 @@ export interface GetThreadOptions {
   limit: number;
 }
 
+/** Attachment carried with an outgoing message; content is raw base64. */
+export interface OutgoingAttachment {
+  filename: string | null;
+  contentType: string;
+  contentBase64: string;
+  /** Content-ID for inline (related) parts; absent for regular attachments. */
+  contentId?: string | null;
+}
+
 export interface OutgoingMessage {
   to: MailAddress[];
   cc: MailAddress[];
@@ -114,6 +123,8 @@ export interface OutgoingMessage {
   html: string | null;
   inReplyTo: string | null;
   references: string[];
+  /** Optional attachments (forward-with-attachments, file sends). */
+  attachments?: OutgoingAttachment[];
 }
 
 export interface SendReceipt {

@@ -2,7 +2,7 @@ import nodemailer from 'nodemailer';
 import type { Transporter } from 'nodemailer';
 import { EmailMcpError } from '../../core/errors.js';
 import { redactString, truncateForError } from '../../core/redact.js';
-import type { EndpointConfig } from '../../core/types.js';
+import type { EndpointConfig, OutgoingAttachment } from '../../core/types.js';
 import { VERSION } from '../../version.js';
 
 export interface SmtpEnvelope {
@@ -15,6 +15,7 @@ export interface SmtpEnvelope {
   html: string | null;
   inReplyTo: string | null;
   references: string[];
+  attachments: OutgoingAttachment[];
 }
 
 export interface SmtpResult {
@@ -119,6 +120,18 @@ export class NodemailerSmtpTransport implements SmtpTransport {
         html: envelope.html ?? undefined,
         inReplyTo: envelope.inReplyTo ?? undefined,
         references: envelope.references.length > 0 ? envelope.references : undefined,
+        attachments:
+          envelope.attachments.length > 0
+            ? envelope.attachments.map((attachment) => ({
+                filename: attachment.filename ?? undefined,
+                content: Buffer.from(attachment.contentBase64, 'base64'),
+                contentType: attachment.contentType,
+                cid:
+                  attachment.contentId === undefined || attachment.contentId === null
+                    ? undefined
+                    : attachment.contentId.replace(/^<|>$/g, ''),
+              }))
+            : undefined,
         headers: {
           'X-Mailer': `universal-email-mcp/${VERSION}`,
         },
