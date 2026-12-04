@@ -10,7 +10,6 @@ import type { MailAddress, OutgoingMessage } from '../core/types.js';
 import {
   dedupeAddresses,
   wireAddress,
-  wireAttachment,
   wireDetail,
   wireSummary,
 } from '../core/wire.js';

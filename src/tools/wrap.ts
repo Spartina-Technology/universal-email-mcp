@@ -1,6 +1,6 @@
 import type { CallToolResult } from '@modelcontextprotocol/sdk/types.js';
 
-import { EmailMcpError, isEmailMcpError } from '../core/errors.js';
+import { isEmailMcpError } from '../core/errors.js';
 import type { Logger } from '../core/logger.js';
 import { redactDeep, truncateForError } from '../core/redact.js';
 

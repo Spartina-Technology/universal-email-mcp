@@ -418,13 +418,10 @@ export function extractHeaderBlock(source: Buffer): string | null {
   const crlf = source.indexOf('\r\n\r\n');
   const lf = source.indexOf('\n\n');
   let separatorIndex = -1;
-  let separatorLength = 0;
   if (crlf !== -1 && (lf === -1 || crlf <= lf)) {
     separatorIndex = crlf;
-    separatorLength = 4;
   } else if (lf !== -1) {
     separatorIndex = lf;
-    separatorLength = 2;
   }
   if (separatorIndex === -1) {
     return null;

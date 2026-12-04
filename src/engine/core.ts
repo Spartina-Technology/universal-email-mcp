@@ -8,7 +8,6 @@ import type { ReportService, SnapshotStats } from './reports.js';
 import { computeSnapshot } from './reports.js';
 import { EmailMcpError } from '../core/errors.js';
 import { LIMITS } from '../core/limits.js';
-import { decodeMessageRef } from '../core/message-ref.js';
 import type { Draft } from '../core/draft-store.js';
 import type { DraftStore } from '../core/draft-store.js';
 import type { ApprovalService } from '../core/approval.js';
