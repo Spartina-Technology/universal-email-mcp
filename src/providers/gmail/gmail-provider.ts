@@ -1,12 +1,16 @@
 import { EmailMcpError } from '../../core/errors.js';
 import type {
+  AttachmentContent,
   EmailProvider,
+  FlagResult,
   FolderInfo,
   GetMessageOptions,
   GetThreadOptions,
   ListMessagesOptions,
   MessageDetail,
+  MessageFlagAction,
   MessageSummary,
+  MoveResult,
   OutgoingMessage,
   Page,
   ProviderCapabilities,
@@ -56,6 +60,24 @@ export class GmailApiProvider implements EmailProvider {
 
   async getMessage(_messageId: string, _options: GetMessageOptions): Promise<MessageDetail> {
     throw notImplemented('Gmail API');
+  }
+
+  async setMessageFlag(_messageId: string, _action: MessageFlagAction): Promise<FlagResult> {
+    throw new EmailMcpError('CAPABILITY_UNSUPPORTED', 'Flag operations are not supported by the reserved Gmail adapter');
+  }
+
+  async moveMessage(_messageId: string, _destination: 'archive' | 'trash' | string): Promise<MoveResult> {
+    throw new EmailMcpError('CAPABILITY_UNSUPPORTED', 'Move operations are not supported by the reserved Gmail adapter');
+  }
+
+  async getAttachment(
+    _messageId: string,
+    _selector: { index?: number; contentId?: string },
+  ): Promise<AttachmentContent> {
+    throw new EmailMcpError(
+      'CAPABILITY_UNSUPPORTED',
+      'Attachment retrieval is not supported by the reserved Gmail adapter',
+    );
   }
 
   async getThread(_messageId: string, _options: GetThreadOptions): Promise<ThreadResult> {

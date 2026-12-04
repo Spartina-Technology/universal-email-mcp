@@ -19,7 +19,7 @@ import type { Logger } from '../core/logger.js';
  * is identical to the previous synchronous API.
  */
 
-export const SCHEMA_VERSION = 2;
+export const SCHEMA_VERSION = 3;
 
 const SCHEMA_SQL = `
 CREATE TABLE IF NOT EXISTS engine_meta (
@@ -190,6 +190,18 @@ CREATE TABLE IF NOT EXISTS drafts (
   updated_at TEXT NOT NULL
 );
 
+CREATE TABLE IF NOT EXISTS pending_actions (
+  token_hash TEXT PRIMARY KEY,
+  account_id TEXT NOT NULL,
+  draft_id TEXT NOT NULL,
+  content_hash TEXT NOT NULL,
+  created_at TEXT NOT NULL,
+  expires_at TEXT NOT NULL,
+  approved_by TEXT NOT NULL,
+  used_at TEXT
+);
+CREATE INDEX IF NOT EXISTS idx_pending_actions_account ON pending_actions(account_id, draft_id);
+
 CREATE TABLE IF NOT EXISTS suppressions (
   suppression_id INTEGER PRIMARY KEY AUTOINCREMENT,
   project_id TEXT NOT NULL,
@@ -229,12 +241,17 @@ CREATE TABLE IF NOT EXISTS reports (
 
 export type SqlParam = string | number | bigint | null | Uint8Array;
 
+/** Result of a mutating statement — affected mirrors SQLite `changes` / PG `rowCount`. */
+export interface RunResult {
+  affected: number;
+}
+
 /** Storage-agnostic engine store contract (SQLite or PostgreSQL). */
 export interface EmailStore {
   readonly dialect: 'sqlite' | 'postgres';
   /** PostgreSQL stores can take row locks (`FOR UPDATE`) for atomic claims. */
   readonly supportsRowLock: boolean;
-  run(sql: string, ...params: SqlParam[]): Promise<void>;
+  run(sql: string, ...params: SqlParam[]): Promise<RunResult>;
   get(sql: string, ...params: SqlParam[]): Promise<Record<string, unknown> | undefined>;
   all(sql: string, ...params: SqlParam[]): Promise<Array<Record<string, unknown>>>;
   transaction<T>(fn: () => Promise<T> | T): Promise<T>;
@@ -263,8 +280,9 @@ export class EngineDatabase implements EmailStore {
     logger.info('engine_db_ready', { path: dbPath });
   }
 
-  async run(sql: string, ...params: SqlParam[]): Promise<void> {
-    this.db.prepare(sql).run(...params);
+  async run(sql: string, ...params: SqlParam[]): Promise<RunResult> {
+    const info = this.db.prepare(sql).run(...params);
+    return { affected: Number(info.changes) };
   }
 
   async get(sql: string, ...params: SqlParam[]): Promise<Record<string, unknown> | undefined> {

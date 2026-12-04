@@ -395,3 +395,99 @@ export function assertMessageSize(bytes: number, max = LIMITS.maxMessageBytes): 
     });
   }
 }
+
+export interface AttachmentSelector {
+  index?: number;
+  contentId?: string;
+}
+
+export interface ExtractedAttachment {
+  meta: AttachmentMeta;
+  content: Buffer;
+}
+
+/**
+ * Returns the raw header block (everything before the first blank line) of an
+ * RFC 5322 message, or null when the source is empty, has no detectable
+ * header/body separator, or the header block exceeds LIMITS.maxHeaderBlockBytes.
+ */
+export function extractHeaderBlock(source: Buffer): string | null {
+  if (source.length === 0) {
+    return null;
+  }
+  const crlf = source.indexOf('\r\n\r\n');
+  const lf = source.indexOf('\n\n');
+  let separatorIndex = -1;
+  let separatorLength = 0;
+  if (crlf !== -1 && (lf === -1 || crlf <= lf)) {
+    separatorIndex = crlf;
+    separatorLength = 4;
+  } else if (lf !== -1) {
+    separatorIndex = lf;
+    separatorLength = 2;
+  }
+  if (separatorIndex === -1) {
+    return null;
+  }
+  if (separatorIndex > LIMITS.maxHeaderBlockBytes) {
+    return null;
+  }
+  const block = source.toString('utf8', 0, separatorIndex);
+  return block.trim().length === 0 ? null : block;
+}
+
+function normalizeContentId(value: string): string {
+  const trimmed = value.trim();
+  return trimmed.startsWith('<') && trimmed.endsWith('>') ? trimmed.slice(1, -1) : trimmed;
+}
+
+/**
+ * Extracts one attachment from a raw MIME message. Selection follows the
+ * parseRawMessage attachment ordering: by 0-based index, or by Content-ID when
+ * given (with or without angle brackets). Throws ATTACHMENT_NOT_FOUND when no
+ * part matches and SIZE_LIMIT_EXCEEDED when the decoded part exceeds
+ * LIMITS.maxAttachmentBytes.
+ */
+export async function extractAttachment(
+  source: Buffer,
+  selector: AttachmentSelector,
+): Promise<ExtractedAttachment> {
+  const { index, contentId } = selector;
+  if (index === undefined && contentId === undefined) {
+    throw new EmailMcpError('INVALID_ARGUMENT', 'getAttachment requires an index or contentId selector');
+  }
+  if (index !== undefined && (!Number.isInteger(index) || index < 0)) {
+    throw new EmailMcpError('INVALID_ARGUMENT', 'attachment index must be a non-negative integer');
+  }
+  if (contentId !== undefined && (contentId.trim().length === 0 || contentId.length > LIMITS.maxMessageIdHeaderChars)) {
+    throw new EmailMcpError('INVALID_ARGUMENT', 'attachment contentId is empty or too long');
+  }
+  let parsed: ParsedMail;
+  try {
+    parsed = await simpleParser(source, { skipTextToHtml: true });
+  } catch (error) {
+    throw new EmailMcpError('MIME_PARSE_FAILED', 'Message could not be parsed to locate attachments', {
+      cause: error,
+    });
+  }
+  const attachments = parsed.attachments;
+  let match: Attachment | undefined;
+  if (contentId !== undefined) {
+    const wanted = normalizeContentId(contentId).toLowerCase();
+    match = attachments.find(
+      (attachment) => attachment.cid !== undefined && normalizeContentId(attachment.cid).toLowerCase() === wanted,
+    );
+  } else if (index !== undefined) {
+    match = attachments[index];
+  }
+  if (match === undefined || match.content === undefined) {
+    throw new EmailMcpError('ATTACHMENT_NOT_FOUND', 'No attachment in this message matches the selector');
+  }
+  const content = Buffer.isBuffer(match.content) ? match.content : Buffer.from(match.content);
+  if (content.length > LIMITS.maxAttachmentBytes) {
+    throw new EmailMcpError('SIZE_LIMIT_EXCEEDED', `Attachment exceeds the ${LIMITS.maxAttachmentBytes} byte limit`, {
+      details: { max_bytes: LIMITS.maxAttachmentBytes },
+    });
+  }
+  return { meta: toAttachmentMeta(match), content };
+}

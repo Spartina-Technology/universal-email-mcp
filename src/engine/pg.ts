@@ -3,7 +3,7 @@ import { Buffer } from 'node:buffer';
 import { Client, neon, type NeonQueryFunction, type QueryRows } from '@neondatabase/serverless';
 
 import type { Logger } from '../core/logger.js';
-import type { EmailStore, SqlParam } from './db.js';
+import type { EmailStore, RunResult, SqlParam } from './db.js';
 
 /**
  * PostgreSQL (Neon) engine store for serverless deployments.
@@ -32,9 +32,10 @@ export function toPgParams(params: SqlParam[]): unknown[] {
 }
 
 /**
- * PostgreSQL DDL — mirrors the SQLite schema (SCHEMA_VERSION 2) exactly:
+ * PostgreSQL DDL — mirrors the SQLite schema (SCHEMA_VERSION 3) exactly:
  * the 9 original engine tables keep their names, the P0-04 target tables
- * are added. Idempotent (IF NOT EXISTS everywhere).
+ * plus the P0-03 pending_actions (approval ledger) table are added.
+ * Idempotent (IF NOT EXISTS everywhere).
  */
 export const PG_DDL_STATEMENTS: string[] = [
   `CREATE TABLE IF NOT EXISTS engine_meta (
@@ -193,6 +194,17 @@ export const PG_DDL_STATEMENTS: string[] = [
     created_at TEXT NOT NULL,
     updated_at TEXT NOT NULL
   )`,
+  `CREATE TABLE IF NOT EXISTS pending_actions (
+    token_hash TEXT PRIMARY KEY,
+    account_id TEXT NOT NULL,
+    draft_id TEXT NOT NULL,
+    content_hash TEXT NOT NULL,
+    created_at TEXT NOT NULL,
+    expires_at TEXT NOT NULL,
+    approved_by TEXT NOT NULL,
+    used_at TEXT
+  )`,
+  `CREATE INDEX IF NOT EXISTS idx_pending_actions_account ON pending_actions(account_id, draft_id)`,
   `CREATE TABLE IF NOT EXISTS suppressions (
     suppression_id BIGSERIAL PRIMARY KEY,
     project_id TEXT NOT NULL,
@@ -233,9 +245,15 @@ export const PG_DDL_STATEMENTS: string[] = [
     created_at TEXT NOT NULL,
     UNIQUE(kind, day)
   )`,
-  `INSERT INTO engine_meta (key, value) VALUES ('schema_version', '2')
+  `INSERT INTO engine_meta (key, value) VALUES ('schema_version', '3')
    ON CONFLICT(key) DO UPDATE SET value = excluded.value`,
 ];
+
+/** Normalized driver result: rows plus the mutation row count. */
+interface PgExecResult {
+  rows: QueryRows<false>;
+  rowCount: number;
+}
 
 export class PgEngineDatabase implements EmailStore {
   readonly dialect = 'postgres' as const;
@@ -243,7 +261,8 @@ export class PgEngineDatabase implements EmailStore {
 
   private readonly url: string;
   private readonly logger: Logger;
-  private readonly sql: NeonQueryFunction<false, false>;
+  /** fullResults=true so UPDATE/DELETE expose rowCount (affected rows). */
+  private readonly sql: NeonQueryFunction<false, true>;
   /** Client held open while a transaction is running; null otherwise. */
   private txClient: Client | null = null;
   /** > 0 while inside transaction(fn) — routes run/get/all to txClient. */
@@ -254,7 +273,7 @@ export class PgEngineDatabase implements EmailStore {
   constructor(url: string, logger: Logger) {
     this.url = url;
     this.logger = logger;
-    this.sql = neon(url);
+    this.sql = neon(url, { fullResults: true });
   }
 
   /** Apply the idempotent PG schema (called by the store factory). */
@@ -265,18 +284,19 @@ export class PgEngineDatabase implements EmailStore {
     this.logger.info('engine_db_ready', { dialect: 'postgres' });
   }
 
-  async run(sql: string, ...params: SqlParam[]): Promise<void> {
-    await this.execute(sql, params);
+  async run(sql: string, ...params: SqlParam[]): Promise<RunResult> {
+    const result = await this.execute(sql, params);
+    return { affected: result.rowCount };
   }
 
   async get(sql: string, ...params: SqlParam[]): Promise<Record<string, unknown> | undefined> {
-    const rows = await this.execute(sql, params);
-    return rows.length === 0 ? undefined : (rows[0] as Record<string, unknown>);
+    const result = await this.execute(sql, params);
+    return result.rows.length === 0 ? undefined : (result.rows[0] as Record<string, unknown>);
   }
 
   async all(sql: string, ...params: SqlParam[]): Promise<Array<Record<string, unknown>>> {
-    const rows = await this.execute(sql, params);
-    return rows as Array<Record<string, unknown>>;
+    const result = await this.execute(sql, params);
+    return result.rows as Array<Record<string, unknown>>;
   }
 
   transaction<T>(fn: () => Promise<T> | T): Promise<T> {
@@ -298,14 +318,15 @@ export class PgEngineDatabase implements EmailStore {
     }
   }
 
-  private async execute(sql: string, params: SqlParam[]): Promise<QueryRows<false>> {
+  private async execute(sql: string, params: SqlParam[]): Promise<PgExecResult> {
     const text = toPgSql(sql);
     const values = toPgParams(params);
     if (this.txDepth > 0 && this.txClient !== null) {
       const result = await this.txClient.query(text, values);
-      return result.rows as QueryRows<false>;
+      return { rows: result.rows as QueryRows<false>, rowCount: result.rowCount ?? 0 };
     }
-    return await this.sql.query(text, values);
+    const result = await this.sql.query(text, values);
+    return { rows: result.rows, rowCount: result.rowCount ?? 0 };
   }
 
   private async ensureTxClient(): Promise<Client> {

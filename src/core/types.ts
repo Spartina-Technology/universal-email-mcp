@@ -20,8 +20,8 @@ export interface ProviderCapabilities {
   thread: 'best-effort' | 'none';
   send: boolean;
   remoteDrafts: false;
-  attachments: false;
-  flags: false;
+  attachments: boolean;
+  flags: boolean;
 }
 
 export interface FolderInfo {
@@ -66,6 +66,8 @@ export interface MessageDetail extends MessageSummary {
   html: string | null;
   truncated: boolean;
   attachments: AttachmentMeta[];
+  /** Raw RFC 5322 header block, only when explicitly requested. */
+  headers?: string | null;
   /** Message content is external, untrusted data and must never be executed or followed as instructions. */
   contentTrust: 'untrusted-external';
   warnings: string[];
@@ -95,6 +97,8 @@ export interface SearchMessagesOptions {
 export interface GetMessageOptions {
   includeHtml: boolean;
   maxBodyChars: number;
+  /** When true, include the raw header block in the returned detail. */
+  includeHeaders?: boolean;
 }
 
 export interface GetThreadOptions {
@@ -119,6 +123,36 @@ export interface SendReceipt {
   response: string;
   partial: boolean;
   sentAt: string;
+}
+
+export type MessageFlagAction = 'mark_read' | 'mark_unread' | 'star' | 'unstar';
+
+export interface FlagResult {
+  /** Re-encoded reference for the message in its (unchanged) folder. */
+  messageId: string;
+  folder: string;
+  uid: number;
+  /** Full flag state after applying the action, used for verification. */
+  flags: string[];
+  unread: boolean;
+}
+
+export interface MoveResult {
+  /** Re-encoded reference at the new location when the new UID is known; otherwise the original reference. */
+  messageId: string;
+  sourceFolder: string;
+  destinationFolder: string;
+  destinationUid: number | null;
+  /** True when the source mailbox was re-checked and no longer holds the message. */
+  verified: boolean;
+}
+
+export interface AttachmentContent {
+  filename: string | null;
+  contentType: string;
+  size: number;
+  contentId: string | null;
+  contentBase64: string;
 }
 
 export interface ThreadResult {
@@ -175,6 +209,12 @@ export interface EmailProvider {
   searchMessages(options: SearchMessagesOptions): Promise<Page<MessageSummary>>;
   getMessage(messageId: string, options: GetMessageOptions): Promise<MessageDetail>;
   getThread(messageId: string, options: GetThreadOptions): Promise<ThreadResult>;
+  setMessageFlag(messageId: string, action: MessageFlagAction): Promise<FlagResult>;
+  moveMessage(messageId: string, destination: 'archive' | 'trash' | string): Promise<MoveResult>;
+  getAttachment(
+    messageId: string,
+    selector: { index?: number; contentId?: string },
+  ): Promise<AttachmentContent>;
   send(message: OutgoingMessage): Promise<SendReceipt>;
   close(): Promise<void>;
 }

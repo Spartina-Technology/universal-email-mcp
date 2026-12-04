@@ -9,9 +9,8 @@ import { EngineWorker } from '../engine/worker.js';
 import { EngineCore } from '../engine/core.js';
 import { computeSnapshot } from '../engine/reports.js';
 import { classifyReply } from '../engine/classifier.js';
-import { DraftStore } from '../core/draft-store.js';
-import { ApprovalService } from '../core/approval.js';
 import { SendPolicy } from '../core/policy.js';
+import { createDbApprovalService, createDbDraftStore } from '../engine/store-factory.js';
 import { createLogger, type Logger } from '../core/logger.js';
 import { nowIso } from '../engine/ids.js';
 
@@ -25,9 +24,10 @@ import { nowIso } from '../engine/ids.js';
  *  - no infinite loops, no setInterval, no background sleep;
  *  - every task respects a hard wall-clock deadline (Vercel Hobby: 60s max,
  *    we stop at 55s);
- *  - all state lives in PostgreSQL (Neon `email_engine` database);
- *  - the filesystem is only used for ephemeral scratch (drafts stay in /tmp
- *    until P0-11 moves drafts/approvals into the database);
+ *  - all state lives in PostgreSQL (Neon `email_engine` database), including
+ *    drafts and approval tokens (P0-03): no /tmp dependency remains, so
+ *    drafts/approvals survive across warm instances and concurrent cron
+ *    invocations and are visible to every worker immediately;
  *  - business logic is shared with the daemon (same services, same SQL).
  */
 
@@ -68,11 +68,11 @@ async function buildRuntime(env: NodeJS.ProcessEnv, logger: Logger): Promise<Ser
   const events = new EventService(db);
   const policy = SendPolicy.fromEnv(env);
 
-  // Serverless scratch dir: drafts/approvals work within a single invocation
-  // only until P0-11 moves them into the database.
-  const scratchDir = env.EMAIL_ENGINE_TMP_DIR ?? '/tmp/email-engine';
-  const drafts = new DraftStore({ dataDir: scratchDir });
-  const approvals = new ApprovalService({ dataDir: scratchDir, logger });
+  // P0-03: drafts and approval tokens persist in the engine database, not
+  // /tmp. Multiple warm instances / concurrent cron invocations observe the
+  // same durable state (single-use approval consumption is atomic in SQL).
+  const drafts = createDbDraftStore(db);
+  const approvals = createDbApprovalService(db, logger);
 
   const sync = new InboxSyncService({
     db,

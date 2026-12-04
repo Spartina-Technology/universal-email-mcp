@@ -17,12 +17,14 @@ export interface FakeImapMessage {
 export interface FakeImapFolder {
   path: string;
   uidValidity?: string;
+  specialUse?: string | null;
   messages: FakeImapMessage[];
 }
 
 interface StoredFolder {
   path: string;
   uidValidity: string;
+  specialUse: string | null;
   messages: FakeImapMessage[];
 }
 
@@ -55,6 +57,8 @@ export class FakeImapTransport implements ImapTransport {
   private opened: string | null = null;
   readonly searchRequests: ImapSearchRequest[] = [];
   readonly fetchCalls: number[][] = [];
+  readonly flagCalls: { uids: number[]; flag: string; add: boolean }[] = [];
+  readonly moveCalls: { uids: number[]; destination: string }[] = [];
   closeCalls = 0;
 
   constructor(folders: FakeImapFolder[]) {
@@ -62,6 +66,7 @@ export class FakeImapTransport implements ImapTransport {
       this.folders.set(folder.path, {
         path: folder.path,
         uidValidity: folder.uidValidity ?? '1',
+        specialUse: folder.specialUse ?? null,
         messages: folder.messages,
       });
     }
@@ -80,7 +85,7 @@ export class FakeImapTransport implements ImapTransport {
       path: folder.path,
       name: folder.path,
       delimiter: '/',
-      specialUse: null,
+      specialUse: folder.specialUse,
       selectable: true,
     }));
   }
@@ -157,6 +162,41 @@ export class FakeImapTransport implements ImapTransport {
       .map((message) => message.uid)
       .sort((a, b) => b - a)
       .slice(0, request.limit);
+  }
+
+  async setMessagesFlags(uids: readonly number[], flag: string, add: boolean): Promise<void> {
+    const folder = this.requireOpen();
+    this.flagCalls.push({ uids: [...uids], flag, add });
+    const wanted = new Set(uids);
+    for (const message of folder.messages) {
+      if (!wanted.has(message.uid)) {
+        continue;
+      }
+      const flags = new Set(message.flags ?? []);
+      if (add) {
+        flags.add(flag);
+      } else {
+        flags.delete(flag);
+      }
+      message.flags = [...flags];
+    }
+  }
+
+  async moveMessages(uids: readonly number[], destination: string): Promise<void> {
+    const folder = this.requireOpen();
+    this.moveCalls.push({ uids: [...uids], destination });
+    const target = this.folders.get(destination);
+    if (target === undefined) {
+      throw new EmailMcpError('FOLDER_NOT_FOUND', `Folder "${destination}" does not exist`);
+    }
+    const wanted = new Set(uids);
+    const moving = folder.messages.filter((message) => wanted.has(message.uid));
+    folder.messages = folder.messages.filter((message) => !wanted.has(message.uid));
+    for (const message of moving) {
+      const maxUid = target.messages.reduce((max, entry) => Math.max(max, entry.uid), 0);
+      message.uid = maxUid + 1;
+      target.messages.push(message);
+    }
   }
 
   async close(): Promise<void> {

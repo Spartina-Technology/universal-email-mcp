@@ -5,15 +5,19 @@ import { decodeMessageRef, encodeMessageRef } from '../../core/message-ref.js';
 import { validateOutgoingMessage, type ValidatedOutgoingMessage } from '../../core/outgoing.js';
 import { buildThread, type ThreadCandidate } from '../../core/thread.js';
 import type {
+  AttachmentContent,
   AttachmentMeta,
   EmailProvider,
+  FlagResult,
   FolderInfo,
   GetMessageOptions,
   GetThreadOptions,
   ListMessagesOptions,
   MailAddress,
   MessageDetail,
+  MessageFlagAction,
   MessageSummary,
+  MoveResult,
   OutgoingMessage,
   Page,
   ProviderCapabilities,
@@ -23,6 +27,11 @@ import type {
   ThreadResult,
 } from '../../core/types.js';
 import { validateFolderPath, validateIsoDate, validateSearchQuery } from '../../core/validate.js';
+
+export interface MockAttachmentSeed extends AttachmentMeta {
+  /** In-memory attachment content (decoded bytes as a string). Optional. */
+  content?: string;
+}
 
 export interface MockMessageSeed {
   uid: number;
@@ -39,7 +48,7 @@ export interface MockMessageSeed {
   inReplyTo?: string;
   references?: string[];
   unread?: boolean;
-  attachments?: AttachmentMeta[];
+  attachments?: MockAttachmentSeed[];
 }
 
 export interface MockAccountSeed {
@@ -76,8 +85,11 @@ interface StoredMessage {
   inReplyTo: string | null;
   references: string[];
   unread: boolean;
-  attachments: AttachmentMeta[];
+  flagged: boolean;
+  attachments: StoredAttachment[];
 }
+
+type StoredAttachment = AttachmentMeta & { content?: Buffer };
 
 function parseSeedAddress(value: string, field: string): MailAddress {
   const match = /^\s*(?:"?([^"<>]*?)"?\s*)?<([^<>]+)>\s*$/.exec(value);
@@ -183,7 +195,11 @@ export class MockEmailProvider implements EmailProvider {
         inReplyTo: normalizeHeaderId(message.inReplyTo),
         references: (message.references ?? []).map((reference) => normalizeHeaderId(reference) ?? ''),
         unread: message.unread ?? false,
-        attachments: message.attachments ?? [],
+        flagged: false,
+        attachments: (message.attachments ?? []).map((attachment) => ({
+          ...attachment,
+          content: attachment.content === undefined ? undefined : Buffer.from(attachment.content, 'utf8'),
+        })),
       };
     });
   }
@@ -196,8 +212,8 @@ export class MockEmailProvider implements EmailProvider {
       thread: 'best-effort',
       send: this.config.sendEnabled,
       remoteDrafts: false,
-      attachments: false,
-      flags: false,
+      attachments: true,
+      flags: true,
     };
   }
 
@@ -334,6 +350,130 @@ export class MockEmailProvider implements EmailProvider {
 
   async getMessage(messageId: string, options: GetMessageOptions): Promise<MessageDetail> {
     return this.toDetail(this.findMessage(messageId), options);
+  }
+
+  private static flagsFor(message: StoredMessage): string[] {
+    const flags: string[] = [];
+    if (!message.unread) {
+      flags.push('\\Seen');
+    }
+    if (message.flagged) {
+      flags.push('\\Flagged');
+    }
+    return flags;
+  }
+
+  async setMessageFlag(messageId: string, action: MessageFlagAction): Promise<FlagResult> {
+    const message = this.findMessage(messageId);
+    switch (action) {
+      case 'mark_read':
+        message.unread = false;
+        break;
+      case 'mark_unread':
+        message.unread = true;
+        break;
+      case 'star':
+        message.flagged = true;
+        break;
+      case 'unstar':
+        message.flagged = false;
+        break;
+      default:
+        throw new EmailMcpError('INVALID_ARGUMENT', 'Unknown flag action');
+    }
+    return {
+      messageId: encodeMessageRef('mock1', message.folder, '1', message.uid),
+      folder: message.folder,
+      uid: message.uid,
+      flags: MockEmailProvider.flagsFor(message),
+      unread: message.unread,
+    };
+  }
+
+  private static normalizeContentId(value: string): string {
+    const trimmed = value.trim();
+    return trimmed.startsWith('<') && trimmed.endsWith('>') ? trimmed.slice(1, -1) : trimmed;
+  }
+
+  private validateAttachmentSelector(selector: { index?: number; contentId?: string }): void {
+    if (selector.index === undefined && selector.contentId === undefined) {
+      throw new EmailMcpError('INVALID_ARGUMENT', 'getAttachment requires an index or contentId selector');
+    }
+    if (selector.index !== undefined && (!Number.isInteger(selector.index) || selector.index < 0)) {
+      throw new EmailMcpError('INVALID_ARGUMENT', 'attachment index must be a non-negative integer');
+    }
+  }
+
+  async getAttachment(
+    messageId: string,
+    selector: { index?: number; contentId?: string },
+  ): Promise<AttachmentContent> {
+    this.validateAttachmentSelector(selector);
+    const message = this.findMessage(messageId);
+    let match: StoredAttachment | undefined;
+    if (selector.contentId !== undefined) {
+      const wanted = MockEmailProvider.normalizeContentId(selector.contentId).toLowerCase();
+      match = message.attachments.find(
+        (attachment) =>
+          attachment.contentId !== null && MockEmailProvider.normalizeContentId(attachment.contentId).toLowerCase() === wanted,
+      );
+    } else if (selector.index !== undefined) {
+      match = message.attachments[selector.index];
+    }
+    if (match === undefined) {
+      throw new EmailMcpError('ATTACHMENT_NOT_FOUND', 'No attachment in this message matches the selector');
+    }
+    const content = match.content ?? Buffer.alloc(0);
+    return {
+      filename: match.filename,
+      contentType: match.contentType,
+      size: content.length,
+      contentId: match.contentId,
+      contentBase64: content.toString('base64'),
+    };
+  }
+
+  private async resolveMockDestinationFolder(destination: 'archive' | 'trash' | string): Promise<string> {
+    if (destination !== 'archive' && destination !== 'trash') {
+      const target = validateFolderPath(destination);
+      if (!this.folders.some((folder) => folder.path === target)) {
+        throw new EmailMcpError('FOLDER_NOT_FOUND', `Folder "${target}" does not exist for this mock account`);
+      }
+      return target;
+    }
+    const targetUse = destination === 'archive' ? '\\Archive' : '\\Trash';
+    const fallbackNames =
+      destination === 'archive' ? ['Archive', 'INBOX.Archive'] : ['Trash', 'Deleted Messages', 'INBOX.Trash'];
+    const byUse = this.folders.find(
+      (folder) =>
+        folder.selectable &&
+        folder.specialUse !== null &&
+        folder.specialUse.toLowerCase() === targetUse.toLowerCase(),
+    );
+    if (byUse !== undefined) {
+      return byUse.path;
+    }
+    const fallback = fallbackNames.find((name) =>
+      this.folders.some((folder) => folder.path === name && folder.selectable),
+    );
+    if (fallback !== undefined) {
+      return fallback;
+    }
+    throw new EmailMcpError('FOLDER_NOT_FOUND', `no ${destination} folder on this account`);
+  }
+
+  async moveMessage(messageId: string, destination: 'archive' | 'trash' | string): Promise<MoveResult> {
+    const message = this.findMessage(messageId);
+    const destinationFolder = await this.resolveMockDestinationFolder(destination);
+    const sourceFolder = message.folder;
+    message.folder = destinationFolder;
+    return {
+      messageId: encodeMessageRef('mock1', message.folder, '1', message.uid),
+      sourceFolder,
+      destinationFolder,
+      destinationUid: message.uid,
+      verified: true,
+    };
   }
 
   async getThread(messageId: string, options: GetThreadOptions): Promise<ThreadResult> {

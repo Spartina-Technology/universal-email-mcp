@@ -26,6 +26,10 @@ export const LIMITS = {
   maxDraftFileBytes: 1_000_000,
   maxConfigFileBytes: 1_000_000,
   maxErrorDetailChars: 2_000,
+  /** Maximum bytes of the raw RFC 5322 header block returned by getMessage(includeHeaders). */
+  maxHeaderBlockBytes: 128 * 1024,
+  /** Maximum decoded bytes for a single attachment returned by getAttachment. */
+  maxAttachmentBytes: 10_000_000,
 } as const;
 
 export const DEFAULT_FOLDER = 'INBOX';

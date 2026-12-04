@@ -83,9 +83,10 @@ describe('PG DDL generation', () => {
     }
   });
 
-  it('records schema_version 2', () => {
-    expect(SCHEMA_VERSION).toBe(2);
-    expect(allDdl).toContain("'schema_version', '2'");
+  it('records schema_version 3 (P0-03 adds pending_actions)', () => {
+    expect(SCHEMA_VERSION).toBe(3);
+    expect(allDdl).toContain("'schema_version', '3'");
+    expect(allDdl).toContain('CREATE TABLE IF NOT EXISTS pending_actions (');
   });
 });
 
@@ -127,9 +128,9 @@ describe('SQLite store via factory (async contract)', () => {
     await store.close();
   });
 
-  it('creates the schema-v2 target tables on the SQLite side too', async () => {
-    const store = await createEngineDatabase({ url: join(dataDir, 'schema2.db'), logger: silentLogger() });
-    for (const table of ['projects', 'threads', 'drafts', 'suppressions', 'quota_usage', 'sync_cursors', 'reports']) {
+  it('creates the schema-v3 target tables on the SQLite side too', async () => {
+    const store = await createEngineDatabase({ url: join(dataDir, 'schema3.db'), logger: silentLogger() });
+    for (const table of ['projects', 'threads', 'drafts', 'pending_actions', 'suppressions', 'quota_usage', 'sync_cursors', 'reports']) {
       const row = await store.get(
         `SELECT name FROM sqlite_master WHERE type = 'table' AND name = ?`,
         table,
@@ -137,7 +138,7 @@ describe('SQLite store via factory (async contract)', () => {
       expect(row, table).toBeDefined();
     }
     const version = await store.get(`SELECT value FROM engine_meta WHERE key = 'schema_version'`);
-    expect(String(version?.value)).toBe('2');
+    expect(String(version?.value)).toBe('3');
     await store.close();
   });
 
@@ -161,6 +162,16 @@ describe('SQLite store via factory (async contract)', () => {
       throw new Error('rollback me');
     })).rejects.toThrow('rollback me');
     expect(Number((await store.get('SELECT COUNT(*) AS n FROM projects WHERE id = ?', 'p3'))?.n)).toBe(0);
+    await store.close();
+  });
+
+  it('run() reports affected rows for mutations', async () => {
+    const store = await createEngineDatabase({ url: join(dataDir, 'affected.db'), logger: silentLogger() });
+    await store.run('INSERT INTO projects (id, name, created_at) VALUES (?, ?, ?)', 'p1', 'Project One', '2026-01-01T00:00:00Z');
+    const updated = await store.run(`UPDATE projects SET name = 'Renamed' WHERE id = ?`, 'p1');
+    expect(updated.affected).toBe(1);
+    const missed = await store.run(`UPDATE projects SET name = 'Renamed' WHERE id = ?`, 'missing');
+    expect(missed.affected).toBe(0);
     await store.close();
   });
 });

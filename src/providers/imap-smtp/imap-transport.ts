@@ -46,6 +46,10 @@ export interface ImapTransport {
   listUids(options: ImapListUidsOptions): Promise<number[]>;
   fetchMessages(uids: readonly number[]): Promise<ImapRawMessage[]>;
   searchUids(request: ImapSearchRequest): Promise<number[]>;
+  /** Add or remove one IMAP flag on the given UIDs of the currently selected mailbox. */
+  setMessagesFlags(uids: readonly number[], flag: string, add: boolean): Promise<void>;
+  /** Move the given UIDs of the currently selected mailbox into the destination folder. */
+  moveMessages(uids: readonly number[], destination: string): Promise<void>;
   close(): Promise<void>;
 }
 
@@ -319,6 +323,35 @@ export class ImapFlowTransport implements ImapTransport {
         return [];
       }
       return [...new Set(result)].sort((a, b) => b - a).slice(0, request.limit);
+    } catch (error) {
+      throw mapImapError(error);
+    }
+  }
+
+  async setMessagesFlags(uids: readonly number[], flag: string, add: boolean): Promise<void> {
+    if (uids.length === 0) {
+      return;
+    }
+    const client = await this.connect();
+    const range = [...uids];
+    try {
+      if (add) {
+        await client.messageFlagsAdd(range, [flag], { uid: true });
+      } else {
+        await client.messageFlagsRemove(range, [flag], { uid: true });
+      }
+    } catch (error) {
+      throw mapImapError(error);
+    }
+  }
+
+  async moveMessages(uids: readonly number[], destination: string): Promise<void> {
+    if (uids.length === 0) {
+      return;
+    }
+    const client = await this.connect();
+    try {
+      await client.messageMove([...uids], destination, { uid: true });
     } catch (error) {
       throw mapImapError(error);
     }

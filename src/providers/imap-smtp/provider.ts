@@ -1,17 +1,28 @@
 import { EmailMcpError } from '../../core/errors.js';
 import { decodeUidCursor, encodeUidCursor } from '../../core/cursor.js';
 import { LIMITS } from '../../core/limits.js';
-import { assertMessageSize, makeSnippet, parseRawMessage } from '../../core/mime.js';
+import {
+  assertMessageSize,
+  extractAttachment,
+  extractHeaderBlock,
+  makeSnippet,
+  parseRawMessage,
+  type AttachmentSelector,
+} from '../../core/mime.js';
 import { decodeMessageRef, encodeMessageRef } from '../../core/message-ref.js';
 import { buildThread, type ThreadCandidate } from '../../core/thread.js';
 import type {
+  AttachmentContent,
   EmailProvider,
+  FlagResult,
   FolderInfo,
   GetMessageOptions,
   GetThreadOptions,
   ListMessagesOptions,
   MessageDetail,
+  MessageFlagAction,
   MessageSummary,
+  MoveResult,
   OutgoingMessage,
   Page,
   ProviderCapabilities,
@@ -75,8 +86,8 @@ export class ImapSmtpProvider implements EmailProvider {
       thread: 'best-effort',
       send: this.smtpSender !== null,
       remoteDrafts: false,
-      attachments: false,
-      flags: false,
+      attachments: true,
+      flags: true,
     };
   }
 
@@ -224,6 +235,7 @@ export class ImapSmtpProvider implements EmailProvider {
       html,
       truncated: parsed.truncated,
       attachments: parsed.attachments,
+      ...(options.includeHeaders === true ? { headers: extractHeaderBlock(raw.source) } : {}),
       contentTrust: 'untrusted-external',
       warnings,
       ...(warning === undefined ? {} : { parseWarning: warning }),
@@ -232,6 +244,153 @@ export class ImapSmtpProvider implements EmailProvider {
 
   async getMessage(messageId: string, options: GetMessageOptions): Promise<MessageDetail> {
     return this.runExclusive(async () => this.getMessageUnlocked(messageId, options));
+  }
+
+  private async requireMessage(folder: string, uidValidity: string, uid: number): Promise<ImapRawMessage> {
+    const state = await this.imap.openMailbox(folder);
+    if (state.uidValidity !== uidValidity) {
+      throw new EmailMcpError('MESSAGE_STALE', 'The mailbox UIDVALIDITY changed; re-list messages before continuing', {
+        details: { reason: 'uidvalidity_changed' },
+      });
+    }
+    const raws = await this.imap.fetchMessages([uid]);
+    const raw = raws.find((message) => message.uid === uid);
+    if (raw === undefined) {
+      throw new EmailMcpError('MESSAGE_NOT_FOUND', 'Message is no longer available in the mailbox');
+    }
+    return raw;
+  }
+
+  private static flagForAction(action: MessageFlagAction): { flag: string; add: boolean } {
+    switch (action) {
+      case 'mark_read':
+        return { flag: '\\Seen', add: true };
+      case 'mark_unread':
+        return { flag: '\\Seen', add: false };
+      case 'star':
+        return { flag: '\\Flagged', add: true };
+      case 'unstar':
+        return { flag: '\\Flagged', add: false };
+      default:
+        throw new EmailMcpError('INVALID_ARGUMENT', 'Unknown flag action');
+    }
+  }
+
+  async setMessageFlag(messageId: string, action: MessageFlagAction): Promise<FlagResult> {
+    return this.runExclusive(async () => {
+      const ref = decodeMessageRef(messageId, 'imap1');
+      const { flag, add } = ImapSmtpProvider.flagForAction(action);
+      await this.requireMessage(ref.folder, ref.uidValidity, ref.uid);
+      await this.imap.setMessagesFlags([ref.uid], flag, add);
+      const raws = await this.imap.fetchMessages([ref.uid]);
+      const raw = raws.find((message) => message.uid === ref.uid);
+      if (raw === undefined) {
+        throw new EmailMcpError('MESSAGE_NOT_FOUND', 'Message is no longer available in the mailbox');
+      }
+      return {
+        messageId: encodeMessageRef('imap1', ref.folder, ref.uidValidity, ref.uid),
+        folder: ref.folder,
+        uid: ref.uid,
+        flags: raw.flags,
+        unread: !raw.flags.includes('\\Seen'),
+      };
+    });
+  }
+
+  /**
+   * Resolves 'archive'/'trash' to a concrete folder path via special-use flags
+   * with well-known name fallbacks; any other value is used verbatim.
+   */
+  private async resolveDestinationFolder(destination: string): Promise<string> {
+    if (destination !== 'archive' && destination !== 'trash') {
+      return validateFolderPath(destination);
+    }
+    const targetUse = destination === 'archive' ? '\\Archive' : '\\Trash';
+    const fallbackNames =
+      destination === 'archive' ? ['Archive', 'INBOX.Archive'] : ['Trash', 'Deleted Messages', 'INBOX.Trash'];
+    const mailboxes = await this.imap.listMailboxes();
+    const byUse = mailboxes.find(
+      (mailbox) =>
+        mailbox.selectable && mailbox.specialUse !== null && mailbox.specialUse.toLowerCase() === targetUse.toLowerCase(),
+    );
+    if (byUse !== undefined) {
+      return byUse.path;
+    }
+    for (const name of fallbackNames) {
+      const candidate = mailboxes.find((mailbox) => mailbox.path === name && mailbox.selectable);
+      if (candidate !== undefined) {
+        return candidate.path;
+      }
+    }
+    throw new EmailMcpError('FOLDER_NOT_FOUND', `no ${destination} folder on this account`);
+  }
+
+  private static extractMessageIdHeader(source: Buffer): string | null {
+    const block = extractHeaderBlock(source);
+    if (block === null) {
+      return null;
+    }
+    const unfolded = block.replace(/\r?\n[ \t]+/g, ' ');
+    const match = /^message-id\s*:\s*(<[^<>\s]+>)\s*$/im.exec(unfolded);
+    return match?.[1] ?? null;
+  }
+
+  async moveMessage(messageId: string, destination: 'archive' | 'trash' | string): Promise<MoveResult> {
+    return this.runExclusive(async () => {
+      const ref = decodeMessageRef(messageId, 'imap1');
+      const raw = await this.requireMessage(ref.folder, ref.uidValidity, ref.uid);
+      const originalMessageIdHeader = ImapSmtpProvider.extractMessageIdHeader(raw.source);
+      const destinationFolder = await this.resolveDestinationFolder(destination);
+      await this.imap.moveMessages([ref.uid], destinationFolder);
+
+      // Verify the source mailbox no longer holds the message.
+      await this.imap.openMailbox(ref.folder);
+      const remaining = await this.imap.fetchMessages([ref.uid]);
+      const stillInSource = remaining.some((message) => message.uid === ref.uid);
+      const verified = !stillInSource;
+
+      // Best-effort: locate the message's new UID in the destination mailbox via
+      // its original Message-ID header.
+      let destinationUid: number | null = null;
+      let destinationUidValidity: string | null = null;
+      try {
+        const state = await this.imap.openMailbox(destinationFolder);
+        destinationUidValidity = state.uidValidity;
+        if (originalMessageIdHeader !== null) {
+          const uids = await this.imap.searchUids({ query: originalMessageIdHeader, limit: 1 });
+          destinationUid = uids[0] ?? null;
+        }
+      } catch {
+        destinationUid = null;
+      }
+      const newMessageId =
+        destinationUid !== null && destinationUidValidity !== null && destinationUid > 0
+          ? encodeMessageRef('imap1', destinationFolder, destinationUidValidity, destinationUid)
+          : messageId;
+      return {
+        messageId: newMessageId,
+        sourceFolder: ref.folder,
+        destinationFolder,
+        destinationUid,
+        verified,
+      };
+    });
+  }
+
+  async getAttachment(messageId: string, selector: AttachmentSelector): Promise<AttachmentContent> {
+    return this.runExclusive(async () => {
+      const ref = decodeMessageRef(messageId, 'imap1');
+      const raw = await this.requireMessage(ref.folder, ref.uidValidity, ref.uid);
+      assertMessageSize(raw.source.length, this.maxMessageBytes);
+      const { meta, content } = await extractAttachment(raw.source, selector);
+      return {
+        filename: meta.filename,
+        contentType: meta.contentType,
+        size: content.length,
+        contentId: meta.contentId,
+        contentBase64: content.toString('base64'),
+      };
+    });
   }
 
   async getThread(messageId: string, options: GetThreadOptions): Promise<ThreadResult> {
