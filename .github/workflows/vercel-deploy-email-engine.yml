@@ -25,6 +25,10 @@ on:
         description: '部署后绑定 email.spartina.tech'
         type: boolean
         default: true
+      deploy_preview:
+        description: '同时部署 Preview（独立测试库 email_engine_preview，禁真实发送）'
+        type: boolean
+        default: true
 
 permissions: {}
 
@@ -135,17 +139,30 @@ jobs:
           # 真实发送仅生产开启；preview 无此变量 → SendPolicy 默认禁发（P0-12）
           set_env EMAIL_ENABLE_SEND "true" prod
 
+      - name: Link Vercel project
+        env:
+          VERCEL_TOKEN: ${{ secrets.VERCEL_TOKEN }}
+        run: |
+          # Remote-build deploys must run against the linked project name.
+          npx --yes vercel@latest link --yes --project "$PROJECT_NAME" --token "$VERCEL_TOKEN"
+
       - name: Deploy production
         env:
           VERCEL_TOKEN: ${{ secrets.VERCEL_TOKEN }}
         run: |
-          # link → pull → build → deploy（--prebuilt 需要先本地构建）
-          npx --yes vercel@latest link --yes --project "$PROJECT_NAME" --token "$VERCEL_TOKEN"
-          npx --yes vercel@latest pull --yes --environment=production --token "$VERCEL_TOKEN"
-          npx --yes vercel@latest build --prod --token "$VERCEL_TOKEN"
-          npx --yes vercel@latest deploy --prebuilt --prod --token "$VERCEL_TOKEN" > /tmp/deploy-url.txt
+          # 远程构建部署（校园网/runner 均无法本地 build 的场景也适用）
+          npx --yes vercel@latest deploy --prod --yes --token "$VERCEL_TOKEN" > /tmp/deploy-url.txt
           grep -oE 'https://[^[:space:]]+' /tmp/deploy-url.txt | tail -1 | tee /tmp/prod-url.txt
           echo "PROD_URL=$(cat /tmp/prod-url.txt)" >> "$GITHUB_STEP_SUMMARY"
+
+      - name: Deploy preview (isolated test DB, send disabled)
+        if: ${{ github.event.inputs.deploy_preview != 'false' }}
+        env:
+          VERCEL_TOKEN: ${{ secrets.VERCEL_TOKEN }}
+        run: |
+          npx --yes vercel@latest deploy --yes --token "$VERCEL_TOKEN" > /tmp/preview-deploy-url.txt
+          grep -oE 'https://[^[:space:]]+' /tmp/preview-deploy-url.txt | tail -1 | tee /tmp/preview-url.txt
+          echo "PREVIEW_URL=$(cat /tmp/preview-url.txt)" >> "$GITHUB_STEP_SUMMARY"
 
       - name: Attach domain
         if: ${{ github.event.inputs.attach_domain == 'true' }}
@@ -165,7 +182,7 @@ jobs:
             cat /tmp/domain.json
           fi
 
-      - name: Smoke test
+      - name: Smoke test (production)
         run: |
           url=$(cat /tmp/prod-url.txt)
           # /api/v1/health is the unauthenticated liveness probe; deeper checks
@@ -173,7 +190,18 @@ jobs:
           # post-deploy (see PRODUCTION_DEPLOYMENT.md §5).
           for i in $(seq 1 12); do
             code=$(curl -s -o /tmp/smoke.json -w '%{http_code}' --max-time 30 "${url}/api/v1/health") || true
-            [[ "$code" == 2* ]] && { echo "smoke OK (HTTP ${code})"; cat /tmp/smoke.json; exit 0; }
+            [[ "$code" == 2* ]] && { echo "prod smoke OK (HTTP ${code})"; cat /tmp/smoke.json; exit 0; }
             echo "attempt $i: HTTP ${code}"; sleep 10
           done
           echo "::error::smoke test 未通过"; exit 1
+
+      - name: Smoke test (preview)
+        if: ${{ github.event.inputs.deploy_preview != 'false' }}
+        run: |
+          url=$(cat /tmp/preview-url.txt)
+          for i in $(seq 1 12); do
+            code=$(curl -s -o /tmp/preview-smoke.json -w '%{http_code}' --max-time 30 "${url}/api/v1/health") || true
+            [[ "$code" == 2* ]] && { echo "preview smoke OK (HTTP ${code})"; cat /tmp/preview-smoke.json; exit 0; }
+            echo "attempt $i: HTTP ${code}"; sleep 10
+          done
+          echo "::error::preview smoke test 未通过"; exit 1
