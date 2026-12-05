@@ -272,7 +272,6 @@ jobs:
               'projectSettings': {
                   'framework': None,
                   'installCommand': 'npm install',
-                  'buildCommand': None,
                   'nodeVersion': '22.x',
               },
           }
@@ -282,8 +281,12 @@ jobs:
               headers={'Authorization': f'Bearer {token}', 'Content-Type': 'application/json'},
               method='POST',
           )
-          with urllib.request.urlopen(req, timeout=60) as resp:
-              dep = json.loads(resp.read())
+          try:
+              with urllib.request.urlopen(req, timeout=60) as resp:
+                  dep = json.loads(resp.read())
+          except urllib.error.HTTPError as e:
+              print('::error::deployments API HTTP', e.code, e.read().decode()[:2000])
+              raise
           dep_id, url = dep['id'], dep['url']
           print(f'deployment {dep_id} -> https://{url}')
 
@@ -560,7 +563,6 @@ jobs:
               'projectSettings': {
                   'framework': None,
                   'installCommand': 'npm install',
-                  'buildCommand': None,
                   'nodeVersion': '22.x',
               },
           }
@@ -570,8 +572,12 @@ jobs:
               headers={'Authorization': f'Bearer {token}', 'Content-Type': 'application/json'},
               method='POST',
           )
-          with urllib.request.urlopen(req, timeout=60) as resp:
-              dep = json.loads(resp.read())
+          try:
+              with urllib.request.urlopen(req, timeout=60) as resp:
+                  dep = json.loads(resp.read())
+          except urllib.error.HTTPError as e:
+              print('::error::deployments API HTTP', e.code, e.read().decode()[:2000])
+              raise
           dep_id, url = dep['id'], dep['url']
           print(f'deployment {dep_id} -> https://{url}')
 
