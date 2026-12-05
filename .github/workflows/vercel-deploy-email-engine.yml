@@ -289,9 +289,20 @@ jobs:
           try:
               with urllib.request.urlopen(patch, timeout=60) as resp:
                   resp.read()
-              print('project framework reset to null')
           except urllib.error.HTTPError as e:
               print('::warning::project PATCH HTTP', e.code, e.read().decode()[:500])
+          with urllib.request.urlopen(
+              urllib.request.Request(
+                  f'https://api.vercel.com/v9/projects/{project}?{team_query}',
+                  headers={'Authorization': f'Bearer {token}'},
+              ),
+              timeout=60,
+          ) as resp:
+              proj = json.loads(resp.read())
+          print('project framework:', proj.get('framework'))
+          print('project buildCommand:', proj.get('buildCommand'))
+          print('project outputDirectory:', proj.get('outputDirectory'))
+          print('project installCommand:', proj.get('installCommand'))
 
           req = urllib.request.Request(
               f'https://api.vercel.com/v13/deployments?{team_query}skipAutoDetectionConfirmation=1',
@@ -327,6 +338,28 @@ jobs:
                   raise SystemExit(0)
               if ready in ('ERROR', 'CANCELED'):
                   print('::error::deployment 失败:', json.dumps(state.get('errorMessage') or state)[:2000])
+                  try:
+                      with urllib.request.urlopen(
+                          urllib.request.Request(
+                              f'https://api.vercel.com/v2/deployments/{dep_id}/events?limit=100&builds=1',
+                              headers={'Authorization': f'Bearer {token}'},
+                          ),
+                          timeout=60,
+                      ) as resp:
+                          events = json.loads(resp.read())
+                      lines = []
+                      for ev in events if isinstance(events, list) else events.get('events', []):
+                          payload = ev.get('payload', {}) if isinstance(ev, dict) else {}
+                          text = payload.get('text') or ''
+                          if isinstance(payload.get('created'), dict):
+                              text = payload['created'].get('text') or text
+                          for line in (text or '').splitlines():
+                              if line.strip():
+                                  lines.append(line)
+                      for line in lines[-60:]:
+                          print('BUILD>', line[:300])
+                  except Exception as e:
+                      print('::warning::无法拉取构建日志:', e)
                   raise SystemExit(1)
               time.sleep(15)
           print('::error::deployment 轮询超时（8 分钟）')
@@ -598,9 +631,20 @@ jobs:
           try:
               with urllib.request.urlopen(patch, timeout=60) as resp:
                   resp.read()
-              print('project framework reset to null')
           except urllib.error.HTTPError as e:
               print('::warning::project PATCH HTTP', e.code, e.read().decode()[:500])
+          with urllib.request.urlopen(
+              urllib.request.Request(
+                  f'https://api.vercel.com/v9/projects/{project}?{team_query}',
+                  headers={'Authorization': f'Bearer {token}'},
+              ),
+              timeout=60,
+          ) as resp:
+              proj = json.loads(resp.read())
+          print('project framework:', proj.get('framework'))
+          print('project buildCommand:', proj.get('buildCommand'))
+          print('project outputDirectory:', proj.get('outputDirectory'))
+          print('project installCommand:', proj.get('installCommand'))
 
           req = urllib.request.Request(
               f'https://api.vercel.com/v13/deployments?{team_query}skipAutoDetectionConfirmation=1',
@@ -636,6 +680,28 @@ jobs:
                   raise SystemExit(0)
               if ready in ('ERROR', 'CANCELED'):
                   print('::error::deployment 失败:', json.dumps(state.get('errorMessage') or state)[:2000])
+                  try:
+                      with urllib.request.urlopen(
+                          urllib.request.Request(
+                              f'https://api.vercel.com/v2/deployments/{dep_id}/events?limit=100&builds=1',
+                              headers={'Authorization': f'Bearer {token}'},
+                          ),
+                          timeout=60,
+                      ) as resp:
+                          events = json.loads(resp.read())
+                      lines = []
+                      for ev in events if isinstance(events, list) else events.get('events', []):
+                          payload = ev.get('payload', {}) if isinstance(ev, dict) else {}
+                          text = payload.get('text') or ''
+                          if isinstance(payload.get('created'), dict):
+                              text = payload['created'].get('text') or text
+                          for line in (text or '').splitlines():
+                              if line.strip():
+                                  lines.append(line)
+                      for line in lines[-60:]:
+                          print('BUILD>', line[:300])
+                  except Exception as e:
+                      print('::warning::无法拉取构建日志:', e)
                   raise SystemExit(1)
               time.sleep(15)
           print('::error::deployment 轮询超时（8 分钟）')
