@@ -244,7 +244,7 @@ jobs:
           fi
           export TEAM_QUERY
           python3 <<'PY'
-          import base64, json, os, pathlib, time, urllib.request
+          import json, os, pathlib, time, urllib.request
 
           token = os.environ['VERCEL_TOKEN']
           project = os.environ['PROJECT_NAME']
@@ -255,14 +255,14 @@ jobs:
           for name in ['package.json', 'package-lock.json', 'tsconfig.json', 'vercel.json']:
               p = pathlib.Path(name)
               if p.is_file():
-                  files.append({'file': name, 'data': base64.b64encode(p.read_bytes()).decode()})
+                  files.append({'file': name, 'data': p.read_bytes().decode('utf-8')})
           for root in ['api', 'src', 'public']:
               base = pathlib.Path(root)
               if not base.is_dir():
                   continue
               for path in sorted(base.rglob('*')):
                   if path.is_file() and 'node_modules' not in path.parts:
-                      files.append({'file': str(path), 'data': base64.b64encode(path.read_bytes()).decode()})
+                      files.append({'file': str(path), 'data': path.read_bytes().decode('utf-8')})
           print(f'uploading {len(files)} files')
 
           body = {
@@ -536,7 +536,7 @@ jobs:
           fi
           export TEAM_QUERY
           python3 <<'PY'
-          import base64, json, os, pathlib, time, urllib.request
+          import json, os, pathlib, time, urllib.request
 
           token = os.environ['VERCEL_TOKEN']
           project = os.environ['PROJECT_NAME']
@@ -547,14 +547,14 @@ jobs:
           for name in ['package.json', 'package-lock.json', 'tsconfig.json', 'vercel.json']:
               p = pathlib.Path(name)
               if p.is_file():
-                  files.append({'file': name, 'data': base64.b64encode(p.read_bytes()).decode()})
+                  files.append({'file': name, 'data': p.read_bytes().decode('utf-8')})
           for root in ['api', 'src', 'public']:
               base = pathlib.Path(root)
               if not base.is_dir():
                   continue
               for path in sorted(base.rglob('*')):
                   if path.is_file() and 'node_modules' not in path.parts:
-                      files.append({'file': str(path), 'data': base64.b64encode(path.read_bytes()).decode()})
+                      files.append({'file': str(path), 'data': path.read_bytes().decode('utf-8')})
           print(f'uploading {len(files)} files')
 
           body = {
