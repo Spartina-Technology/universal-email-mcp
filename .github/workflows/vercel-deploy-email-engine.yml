@@ -243,7 +243,8 @@ jobs:
             if [[ "$TEAM_SCOPE" == team_* ]]; then TEAM_QUERY="teamId=${TEAM_SCOPE}&"; else TEAM_QUERY="slug=${TEAM_SCOPE}&"; fi
           fi
           export TEAM_QUERY
-          # 构建 @vercel/node 兼容的自包含 lambda bundle（esbuild 由 npm ci 提供）
+          # 构建自包含 lambda bundle（esbuild 为 devDependency）
+          npm ci --no-audit --no-fund
           node scripts/build-serverless-bundle.mjs
           python3 <<'PY'
           import json, os, pathlib, time, urllib.request
@@ -597,7 +598,8 @@ jobs:
             if [[ "$TEAM_SCOPE" == team_* ]]; then TEAM_QUERY="teamId=${TEAM_SCOPE}&"; else TEAM_QUERY="slug=${TEAM_SCOPE}&"; fi
           fi
           export TEAM_QUERY
-          # 构建 @vercel/node 兼容的自包含 lambda bundle（esbuild 由 npm ci 提供）
+          # 构建自包含 lambda bundle（esbuild 为 devDependency）
+          npm ci --no-audit --no-fund
           node scripts/build-serverless-bundle.mjs
           python3 <<'PY'
           import json, os, pathlib, time, urllib.request
