@@ -318,6 +318,7 @@ jobs:
               raise
           dep_id, url = dep['id'], dep['url']
           print(f'deployment {dep_id} -> https://{url}')
+          open('/tmp/deployment-id.txt', 'w').write(dep_id)
 
           deadline = time.time() + 480
           while time.time() < deadline:
@@ -370,6 +371,7 @@ jobs:
       - name: Deep smoke test (preview)
         env:
           API_TOKEN: ${{ secrets.EMAIL_ENGINE_API_TOKEN }}
+          VERCEL_TOKEN: ${{ secrets.VERCEL_TOKEN }}
         run: |
           set -euo pipefail
           url=$(cat /tmp/preview-url.txt)
@@ -381,7 +383,18 @@ jobs:
             [[ "$code" == "200" ]] && { ok=1; break; }
             echo "attempt $i: HTTP ${code}"; [ -s /tmp/h.json ] && head -c 400 /tmp/h.json && echo; sleep 10
           done
-          [[ -n "$ok" ]] || { echo "::error::preview /api/v1/health 未通过"; exit 1; }
+          [[ -n "$ok" ]] || {
+            echo "::error::preview /api/v1/health 未通过"
+            dep_id=$(cat /tmp/deployment-id.txt 2>/dev/null || true)
+            if [ -n "$dep_id" ]; then
+              for ep in "v3/deployments/${dep_id}/runtime-logs?limit=100" "v2/deployments/${dep_id}/events?limit=100"; do
+                echo "--- runtime/build logs ($ep) ---"
+                curl -s --max-time 30 "https://api.vercel.com/${ep}" -H "Authorization: Bearer ${VERCEL_TOKEN}" | head -c 4000 || true
+                echo
+              done
+            fi
+            exit 1
+          }
           echo "1) health OK"
           # 2) system/health：数据库隔离 + 禁发证据
           code=$(curl -s -o /tmp/sys.json -w '%{http_code}' --max-time 60 \
@@ -661,6 +674,7 @@ jobs:
               raise
           dep_id, url = dep['id'], dep['url']
           print(f'deployment {dep_id} -> https://{url}')
+          open('/tmp/deployment-id.txt', 'w').write(dep_id)
 
           deadline = time.time() + 480
           while time.time() < deadline:
