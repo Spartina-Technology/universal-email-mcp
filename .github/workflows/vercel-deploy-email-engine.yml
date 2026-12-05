@@ -273,6 +273,9 @@ jobs:
               'projectSettings': {
                   'framework': None,
                   'installCommand': 'npm install',
+                  # 纯 Node serverless（api/**）无需构建；覆盖项目里残留的
+                  # npm run build（依赖未上传的 scripts/，会失败）
+                  'buildCommand': 'true',
                   'nodeVersion': '22.x',
               },
           }
@@ -579,6 +582,9 @@ jobs:
               'projectSettings': {
                   'framework': None,
                   'installCommand': 'npm install',
+                  # 纯 Node serverless（api/**）无需构建；覆盖项目里残留的
+                  # npm run build（依赖未上传的 scripts/，会失败）
+                  'buildCommand': 'true',
                   'nodeVersion': '22.x',
               },
           }
