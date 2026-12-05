@@ -1,7 +1,7 @@
 import type { Logger } from '../core/logger.js';
 import { ApprovalService } from '../core/approval.js';
 import { DraftStore } from '../core/draft-store.js';
-import { EngineDatabase, type EmailStore } from './db.js';
+import type { EmailStore } from './db.js';
 import { DbApprovalService, type DbApprovalServiceOptions } from './db-approvals.js';
 import { DbDraftStore } from './db-drafts.js';
 import { PgEngineDatabase } from './pg.js';
@@ -22,6 +22,11 @@ export async function createEngineDatabase(opts: { url: string; logger: Logger }
     await store.initialize();
     return store;
   }
+  // node:sqlite is only loadable on Node >= 22.13 (unflagged; older runtime
+  // generations crash at module load). Serverless deployments always use
+  // PostgreSQL, so the SQLite store is imported lazily to keep it entirely
+  // out of the serverless import graph.
+  const { EngineDatabase } = await import('./db.js');
   return new EngineDatabase(opts.url, opts.logger);
 }
 
