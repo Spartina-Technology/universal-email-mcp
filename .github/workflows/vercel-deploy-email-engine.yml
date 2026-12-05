@@ -122,16 +122,36 @@ jobs:
           curl -s --max-time 30 "https://api.vercel.com/v2/teams" \
             -H "Authorization: Bearer ${VERCEL_TOKEN}" > /tmp/vteams.json
           # Owner 指定 scope：slug = spartina-tech；否则若 token 只见一个 team 亦采用
-          team_id=$(jq -r '.teams[]? | select(.slug=="spartina-tech") | .id' /tmp/vteams.json | head -1)
-          if [ -z "$team_id" ]; then
+          team_ref=$(jq -r '.teams[]? | select(.slug=="spartina-tech") | .id' /tmp/vteams.json | head -1)
+          if [ -z "$team_ref" ]; then
             n=$(jq '.teams | length' /tmp/vteams.json 2>/dev/null || echo 0)
-            [ "$n" == "1" ] && team_id=$(jq -r '.teams[0].id' /tmp/vteams.json)
+            [ "$n" == "1" ] && team_ref=$(jq -r '.teams[0].id' /tmp/vteams.json)
           fi
-          if [ -n "$team_id" ]; then
-            echo "RESOLVED_TEAM_ID=${team_id}" >> "$GITHUB_ENV"
-            echo "vercel scope: team spartina-tech (${team_id})"
+          # 受限/team 绑定型 token 对 /v2/teams 可能返回空列表——
+          # 用 slug 直接探测目标项目是否可达
+          if [ -z "$team_ref" ]; then
+            slug_code=$(curl -s -o /dev/null -w '%{http_code}' --max-time 30 \
+              "https://api.vercel.com/v9/projects/${PROJECT_NAME}?slug=spartina-tech" \
+              -H "Authorization: Bearer ${VERCEL_TOKEN}")
+            if [[ "$slug_code" == 2* ]]; then
+              team_ref="spartina-tech"
+              echo "team-scoped token: project accessible via slug spartina-tech"
+            fi
+          fi
+          if [ -n "$team_ref" ]; then
+            echo "RESOLVED_TEAM_SCOPE=${team_ref}" >> "$GITHUB_ENV"
+            echo "vercel scope: spartina-tech (ref=${team_ref})"
           else
-            echo "vercel scope: personal account (no team visible to this token)"
+            # 最后尝试 personal scope 是否可达
+            personal_code=$(curl -s -o /dev/null -w '%{http_code}' --max-time 30 \
+              "https://api.vercel.com/v9/projects/${PROJECT_NAME}" \
+              -H "Authorization: Bearer ${VERCEL_TOKEN}")
+            if [[ "$personal_code" == 2* ]]; then
+              echo "vercel scope: personal account (project accessible)"
+            else
+              echo "::error::token 无法访问项目（team 列表为空、slug 与 personal 探测均失败：HTTP ${personal_code}）。请确认 token 属于 spartina-tech scope 且项目 spartina-email-engine 存在，或改用完整权限 token"
+              exit 1
+            fi
           fi
 
       - name: Sync preview environment variables
@@ -148,9 +168,11 @@ jobs:
           # 数据库 URL 派生在本步骤内完成 —— 不写 GITHUB_OUTPUT，
           # 连接串（含密码）不进入 Actions output / step 日志。
           preview_url=$(echo "$NEON_DATABASE_URL" | sed -E 's#/neondb(\?|$)#/email_engine_preview\1#')
-          TEAM_ID="${VERCEL_TEAM_ID:-${RESOLVED_TEAM_ID:-}}"
+          TEAM_SCOPE="${VERCEL_TEAM_ID:-${RESOLVED_TEAM_SCOPE:-}}"
           TEAM_QUERY=''
-          if [ -n "${TEAM_ID}" ]; then TEAM_QUERY="teamId=${TEAM_ID}&"; fi
+          if [ -n "${TEAM_SCOPE}" ]; then
+            if [[ "$TEAM_SCOPE" == team_* ]]; then TEAM_QUERY="teamId=${TEAM_SCOPE}&"; else TEAM_QUERY="slug=${TEAM_SCOPE}&"; fi
+          fi
           upsert_env() {
             local key="$1" value="$2"
             local code
@@ -203,9 +225,9 @@ jobs:
           VERCEL_TEAM_ID: ${{ secrets.VERCEL_TEAM_ID }}
         run: |
           # CLI 从环境变量读取 token（不出现在命令行参数中）
-          TEAM_ID="${VERCEL_TEAM_ID:-${RESOLVED_TEAM_ID:-}}"
+          TEAM_SCOPE="${VERCEL_TEAM_ID:-${RESOLVED_TEAM_SCOPE:-}}"
           SCOPE_ARGS=()
-          if [ -n "${TEAM_ID}" ]; then SCOPE_ARGS=(--scope "$TEAM_ID"); fi
+          if [ -n "${TEAM_SCOPE}" ]; then SCOPE_ARGS=(--scope "$TEAM_SCOPE"); fi
           npx --yes vercel@"$VERCEL_CLI_VERSION" link --yes --project "$PROJECT_NAME" "${SCOPE_ARGS[@]}"
 
       - name: Deploy preview (isolated test DB, send disabled)
@@ -213,9 +235,9 @@ jobs:
           VERCEL_TOKEN: ${{ secrets.VERCEL_TOKEN }}
           VERCEL_TEAM_ID: ${{ secrets.VERCEL_TEAM_ID }}
         run: |
-          TEAM_ID="${VERCEL_TEAM_ID:-${RESOLVED_TEAM_ID:-}}"
+          TEAM_SCOPE="${VERCEL_TEAM_ID:-${RESOLVED_TEAM_SCOPE:-}}"
           SCOPE_ARGS=()
-          if [ -n "${TEAM_ID}" ]; then SCOPE_ARGS=(--scope "$TEAM_ID"); fi
+          if [ -n "${TEAM_SCOPE}" ]; then SCOPE_ARGS=(--scope "$TEAM_SCOPE"); fi
           npx --yes vercel@"$VERCEL_CLI_VERSION" deploy --yes "${SCOPE_ARGS[@]}" > /tmp/preview-deploy-url.txt
           grep -oE 'https://[^[:space:]]+' /tmp/preview-deploy-url.txt | tail -1 | tee /tmp/preview-url.txt
           echo "PREVIEW_URL=$(cat /tmp/preview-url.txt)" >> "$GITHUB_STEP_SUMMARY"
@@ -313,16 +335,33 @@ jobs:
           fi
           curl -s --max-time 30 "https://api.vercel.com/v2/teams" \
             -H "Authorization: Bearer ${VERCEL_TOKEN}" > /tmp/vteams.json
-          team_id=$(jq -r '.teams[]? | select(.slug=="spartina-tech") | .id' /tmp/vteams.json | head -1)
-          if [ -z "$team_id" ]; then
+          team_ref=$(jq -r '.teams[]? | select(.slug=="spartina-tech") | .id' /tmp/vteams.json | head -1)
+          if [ -z "$team_ref" ]; then
             n=$(jq '.teams | length' /tmp/vteams.json 2>/dev/null || echo 0)
-            [ "$n" == "1" ] && team_id=$(jq -r '.teams[0].id' /tmp/vteams.json)
+            [ "$n" == "1" ] && team_ref=$(jq -r '.teams[0].id' /tmp/vteams.json)
           fi
-          if [ -n "$team_id" ]; then
-            echo "RESOLVED_TEAM_ID=${team_id}" >> "$GITHUB_ENV"
-            echo "vercel scope: team spartina-tech (${team_id})"
+          if [ -z "$team_ref" ]; then
+            slug_code=$(curl -s -o /dev/null -w '%{http_code}' --max-time 30 \
+              "https://api.vercel.com/v9/projects/${PROJECT_NAME}?slug=spartina-tech" \
+              -H "Authorization: Bearer ${VERCEL_TOKEN}")
+            if [[ "$slug_code" == 2* ]]; then
+              team_ref="spartina-tech"
+              echo "team-scoped token: project accessible via slug spartina-tech"
+            fi
+          fi
+          if [ -n "$team_ref" ]; then
+            echo "RESOLVED_TEAM_SCOPE=${team_ref}" >> "$GITHUB_ENV"
+            echo "vercel scope: spartina-tech (ref=${team_ref})"
           else
-            echo "vercel scope: personal account (no team visible to this token)"
+            personal_code=$(curl -s -o /dev/null -w '%{http_code}' --max-time 30 \
+              "https://api.vercel.com/v9/projects/${PROJECT_NAME}" \
+              -H "Authorization: Bearer ${VERCEL_TOKEN}")
+            if [[ "$personal_code" == 2* ]]; then
+              echo "vercel scope: personal account (project accessible)"
+            else
+              echo "::error::token 无法访问项目（team 列表为空、slug 与 personal 探测均失败：HTTP ${personal_code}）。请确认 token 属于 spartina-tech scope 且项目 spartina-email-engine 存在，或改用完整权限 token"
+              exit 1
+            fi
           fi
 
       - name: Sync production environment variables
@@ -340,9 +379,11 @@ jobs:
           set -euo pipefail
           # 数据库 URL 派生在本步骤内完成 —— 不写 GITHUB_OUTPUT（防泄漏）
           prod_url=$(echo "$NEON_DATABASE_URL" | sed -E 's#/neondb(\?|$)#/email_engine\1#')
-          TEAM_ID="${VERCEL_TEAM_ID:-${RESOLVED_TEAM_ID:-}}"
+          TEAM_SCOPE="${VERCEL_TEAM_ID:-${RESOLVED_TEAM_SCOPE:-}}"
           TEAM_QUERY=''
-          if [ -n "${TEAM_ID}" ]; then TEAM_QUERY="teamId=${TEAM_ID}&"; fi
+          if [ -n "${TEAM_SCOPE}" ]; then
+            if [[ "$TEAM_SCOPE" == team_* ]]; then TEAM_QUERY="teamId=${TEAM_SCOPE}&"; else TEAM_QUERY="slug=${TEAM_SCOPE}&"; fi
+          fi
           # Ensure project exists: GET first (team-scope tokens get 403 from
           # POST on an existing project), create only when missing.
           get_code=$(curl -s -o /tmp/project.json -w '%{http_code}' --max-time 30 \
@@ -407,9 +448,9 @@ jobs:
           VERCEL_TOKEN: ${{ secrets.VERCEL_TOKEN }}
           VERCEL_TEAM_ID: ${{ secrets.VERCEL_TEAM_ID }}
         run: |
-          TEAM_ID="${VERCEL_TEAM_ID:-${RESOLVED_TEAM_ID:-}}"
+          TEAM_SCOPE="${VERCEL_TEAM_ID:-${RESOLVED_TEAM_SCOPE:-}}"
           SCOPE_ARGS=()
-          if [ -n "${TEAM_ID}" ]; then SCOPE_ARGS=(--scope "$TEAM_ID"); fi
+          if [ -n "${TEAM_SCOPE}" ]; then SCOPE_ARGS=(--scope "$TEAM_SCOPE"); fi
           npx --yes vercel@"$VERCEL_CLI_VERSION" link --yes --project "$PROJECT_NAME" "${SCOPE_ARGS[@]}"
 
       - name: Deploy production
@@ -417,9 +458,9 @@ jobs:
           VERCEL_TOKEN: ${{ secrets.VERCEL_TOKEN }}
           VERCEL_TEAM_ID: ${{ secrets.VERCEL_TEAM_ID }}
         run: |
-          TEAM_ID="${VERCEL_TEAM_ID:-${RESOLVED_TEAM_ID:-}}"
+          TEAM_SCOPE="${VERCEL_TEAM_ID:-${RESOLVED_TEAM_SCOPE:-}}"
           SCOPE_ARGS=()
-          if [ -n "${TEAM_ID}" ]; then SCOPE_ARGS=(--scope "$TEAM_ID"); fi
+          if [ -n "${TEAM_SCOPE}" ]; then SCOPE_ARGS=(--scope "$TEAM_SCOPE"); fi
           npx --yes vercel@"$VERCEL_CLI_VERSION" deploy --prod --yes "${SCOPE_ARGS[@]}" > /tmp/deploy-url.txt
           grep -oE 'https://[^[:space:]]+' /tmp/deploy-url.txt | tail -1 | tee /tmp/prod-url.txt
           echo "PROD_URL=$(cat /tmp/prod-url.txt)" >> "$GITHUB_STEP_SUMMARY"
@@ -430,9 +471,11 @@ jobs:
           VERCEL_TOKEN: ${{ secrets.VERCEL_TOKEN }}
           VERCEL_TEAM_ID: ${{ secrets.VERCEL_TEAM_ID }}
         run: |
-          TEAM_ID="${VERCEL_TEAM_ID:-${RESOLVED_TEAM_ID:-}}"
+          TEAM_SCOPE="${VERCEL_TEAM_ID:-${RESOLVED_TEAM_SCOPE:-}}"
           TEAM_QUERY=''
-          if [ -n "${TEAM_ID}" ]; then TEAM_QUERY="teamId=${TEAM_ID}&"; fi
+          if [ -n "${TEAM_SCOPE}" ]; then
+            if [[ "$TEAM_SCOPE" == team_* ]]; then TEAM_QUERY="teamId=${TEAM_SCOPE}&"; else TEAM_QUERY="slug=${TEAM_SCOPE}&"; fi
+          fi
           code=$(curl -s -o /tmp/domain.json -w '%{http_code}' \
             -X POST "https://api.vercel.com/v9/projects/${PROJECT_NAME}/domains?${TEAM_QUERY}" \
             -H "Authorization: Bearer ${VERCEL_TOKEN}" \
