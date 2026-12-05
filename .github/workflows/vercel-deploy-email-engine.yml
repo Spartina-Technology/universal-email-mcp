@@ -255,7 +255,7 @@ jobs:
           target = os.environ['DEPLOY_TARGET']
 
           files = []
-          for name in ['package.json', 'vercel.json']:
+          for name in ['package.json', 'vercel.json', 'api/handler.cjs']:
               p = pathlib.Path(name)
               if p.is_file():
                   files.append({'file': name, 'data': p.read_bytes().decode('utf-8')})
@@ -610,7 +610,7 @@ jobs:
           target = os.environ['DEPLOY_TARGET']
 
           files = []
-          for name in ['package.json', 'vercel.json']:
+          for name in ['package.json', 'vercel.json', 'api/handler.cjs']:
               p = pathlib.Path(name)
               if p.is_file():
                   files.append({'file': name, 'data': p.read_bytes().decode('utf-8')})

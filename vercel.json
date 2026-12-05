@@ -3,12 +3,12 @@
   "version": 2,
   "builds": [
     {
-      "src": "api/serverless.cjs",
+      "src": "api/handler.cjs",
       "use": "@vercel/node",
       "config": { "maxDuration": 60, "memory": 1024 }
     }
   ],
   "routes": [
-    { "src": "/(.*)", "dest": "/api/serverless.cjs" }
+    { "src": "/(.*)", "dest": "/api/handler.cjs" }
   ]
 }
