@@ -6,7 +6,7 @@ import { nowIso } from '../engine/ids.js';
  * Transport-agnostic API router.
  *
  * The node:http server (src/http/server.ts) and the Vercel serverless
- * entry (api/[[...path]].ts) share this single routing implementation so
+ * entry (api/index.ts) share this single routing implementation so
  * the REST surface cannot drift between local and cloud runtimes.
  */
 

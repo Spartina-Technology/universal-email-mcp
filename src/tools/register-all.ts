@@ -15,7 +15,7 @@ import { wrap } from './wrap.js';
  * an explicit, required account_id.
  *
  * Used by BOTH the daemon's /mcp endpoint (src/http/mcp-http.ts) and the
- * serverless /mcp route (api/[[...path]].ts). The stdio entry
+ * serverless /mcp route (api/index.ts). The stdio entry
  * (src/tools/register.ts) intentionally keeps the classic classic-only tool
  * set — no duplicate tool names are registered anywhere.
  */
