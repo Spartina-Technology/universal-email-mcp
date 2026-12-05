@@ -64,7 +64,9 @@ on:
 permissions: {}
 
 env:
-  PROJECT_NAME: spartina-email-engine
+  # 项目名沿用 Owner 在 Vercel 已创建的受限 access token 绑定项目
+  # （spartina-tech；该 token 只能访问此项目，无法创建新项目）
+  PROJECT_NAME: spartina-tech
   REGION: iad1
   # 固定经过验证的 CLI 版本（V0.4.1 P0-04），浮动 tag 一律禁止
   VERCEL_CLI_VERSION: '68.6.0'
@@ -155,7 +157,7 @@ jobs:
               if [ -n "$visible" ]; then
                 echo "::error::token 可见的项目为: ${visible}。目标项目 ${PROJECT_NAME} 不在其中（HTTP 404）。请 Owner 在 Vercel 上创建名为 ${PROJECT_NAME} 的项目、或把该 Access Token 绑定到正确项目/团队后重新运行"
               else
-                echo "::error::token 无法访问项目（team 列表为空、slug 与 personal 探测均失败：HTTP ${personal_code}，项目列表也为空）。请确认 token 属于 spartina-tech scope 且项目 spartina-email-engine 存在，或改用完整权限 token"
+                echo "::error::token 无法访问项目（team 列表为空、slug 与 personal 探测均失败：HTTP ${personal_code}，项目列表也为空）。请确认 token 属于 spartina-tech scope 且项目 spartina-tech 存在，或改用完整权限 token"
               fi
               exit 1
             fi
@@ -370,7 +372,7 @@ jobs:
             if [ -n "$visible" ]; then
               echo "::error::token 可见的项目为: ${visible}。目标项目 ${PROJECT_NAME} 不在其中（HTTP 404）。请 Owner 在 Vercel 上创建名为 ${PROJECT_NAME} 的项目、或把该 Access Token 绑定到正确项目/团队后重新运行"
             else
-              echo "::error::token 无法访问项目（team 列表为空、slug 与 personal 探测均失败：HTTP ${personal_code}，项目列表也为空）。请确认 token 属于 spartina-tech scope 且项目 spartina-email-engine 存在，或改用完整权限 token"
+              echo "::error::token 无法访问项目（team 列表为空、slug 与 personal 探测均失败：HTTP ${personal_code}，项目列表也为空）。请确认 token 属于 spartina-tech scope 且项目 spartina-tech 存在，或改用完整权限 token"
             fi
             exit 1
           fi
