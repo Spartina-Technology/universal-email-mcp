@@ -139,6 +139,12 @@ describe('deploy workflow: hardening (V0.4.1 P0-04)', () => {
 
   it('supports an explicit team scope via optional VERCEL_TEAM_ID secret', () => {
     expect(workflow).toContain('VERCEL_TEAM_ID');
-    expect(workflow).toContain('--scope "$VERCEL_TEAM_ID"');
+    expect(workflow).toContain('--scope "$TEAM_ID"');
+  });
+
+  it('auto-resolves the spartina-tech team scope before syncing env', () => {
+    expect(workflow).toContain("select(.slug==\"spartina-tech\")");
+    expect(workflow).toContain('RESOLVED_TEAM_ID');
+    expect(workflow).toMatch(/VERCEL_TEAM_ID:-\$\{RESOLVED_TEAM_ID:-\}/);
   });
 });
