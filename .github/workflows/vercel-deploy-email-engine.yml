@@ -243,6 +243,8 @@ jobs:
             if [[ "$TEAM_SCOPE" == team_* ]]; then TEAM_QUERY="teamId=${TEAM_SCOPE}&"; else TEAM_QUERY="slug=${TEAM_SCOPE}&"; fi
           fi
           export TEAM_QUERY
+          # 构建 @vercel/node 兼容的自包含 lambda bundle（esbuild 由 npm ci 提供）
+          node scripts/build-serverless-bundle.mjs
           python3 <<'PY'
           import json, os, pathlib, time, urllib.request
 
@@ -252,18 +254,14 @@ jobs:
           target = os.environ['DEPLOY_TARGET']
 
           files = []
-          for name in ['package.json', 'package-lock.json', 'tsconfig.json', 'vercel.json']:
+          for name in ['package.json', 'vercel.json']:
               p = pathlib.Path(name)
               if p.is_file():
                   files.append({'file': name, 'data': p.read_bytes().decode('utf-8')})
-          for root in ['api', 'src', 'public']:
-              base = pathlib.Path(root)
-              if not base.is_dir():
-                  continue
-              for path in sorted(base.rglob('*')):
-                  if path.is_file() and 'node_modules' not in path.parts:
-                      files.append({'file': str(path), 'data': path.read_bytes().decode('utf-8')})
-          print(f'uploading {len(files)} files')
+          # 预构建的自包含 bundle：无外部依赖、无 nft 追踪
+          bundle = pathlib.Path('api/serverless.cjs')
+          files.append({'file': 'api/serverless.cjs', 'data': bundle.read_bytes().decode('utf-8')})
+          print(f'uploading {len(files)} files (bundle {bundle.stat().st_size} bytes)')
 
           body = {
               'name': project,
@@ -272,11 +270,9 @@ jobs:
               'files': files,
               'projectSettings': {
                   'framework': None,
-                  'installCommand': 'npm install',
-                  # 纯 Node serverless（api/**）无需构建；覆盖项目里残留的
-                  # npm run build（依赖未上传的 scripts/，会失败）
+                  # 自包含 bundle：无需 install / build
+                  'installCommand': 'true',
                   'buildCommand': 'true',
-                  'nodeVersion': '22.x',
               },
           }
           # 项目若带 Next.js 预设，构建会找不到 next 依赖而失败——先重置 framework
@@ -601,6 +597,8 @@ jobs:
             if [[ "$TEAM_SCOPE" == team_* ]]; then TEAM_QUERY="teamId=${TEAM_SCOPE}&"; else TEAM_QUERY="slug=${TEAM_SCOPE}&"; fi
           fi
           export TEAM_QUERY
+          # 构建 @vercel/node 兼容的自包含 lambda bundle（esbuild 由 npm ci 提供）
+          node scripts/build-serverless-bundle.mjs
           python3 <<'PY'
           import json, os, pathlib, time, urllib.request
 
@@ -610,18 +608,14 @@ jobs:
           target = os.environ['DEPLOY_TARGET']
 
           files = []
-          for name in ['package.json', 'package-lock.json', 'tsconfig.json', 'vercel.json']:
+          for name in ['package.json', 'vercel.json']:
               p = pathlib.Path(name)
               if p.is_file():
                   files.append({'file': name, 'data': p.read_bytes().decode('utf-8')})
-          for root in ['api', 'src', 'public']:
-              base = pathlib.Path(root)
-              if not base.is_dir():
-                  continue
-              for path in sorted(base.rglob('*')):
-                  if path.is_file() and 'node_modules' not in path.parts:
-                      files.append({'file': str(path), 'data': path.read_bytes().decode('utf-8')})
-          print(f'uploading {len(files)} files')
+          # 预构建的自包含 bundle：无外部依赖、无 nft 追踪
+          bundle = pathlib.Path('api/serverless.cjs')
+          files.append({'file': 'api/serverless.cjs', 'data': bundle.read_bytes().decode('utf-8')})
+          print(f'uploading {len(files)} files (bundle {bundle.stat().st_size} bytes)')
 
           body = {
               'name': project,
@@ -630,11 +624,9 @@ jobs:
               'files': files,
               'projectSettings': {
                   'framework': None,
-                  'installCommand': 'npm install',
-                  # 纯 Node serverless（api/**）无需构建；覆盖项目里残留的
-                  # npm run build（依赖未上传的 scripts/，会失败）
+                  # 自包含 bundle：无需 install / build
+                  'installCommand': 'true',
                   'buildCommand': 'true',
-                  'nodeVersion': '22.x',
               },
           }
           # 项目若带 Next.js 预设，构建会找不到 next 依赖而失败——先重置 framework

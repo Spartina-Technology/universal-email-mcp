@@ -10,3 +10,4 @@ coverage/
 test/.tmp/
 *.tsbuildinfo
 .DS_Store
+api/serverless.cjs

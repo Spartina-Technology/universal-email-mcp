@@ -3,12 +3,12 @@
   "version": 2,
   "builds": [
     {
-      "src": "api/index.ts",
+      "src": "api/serverless.cjs",
       "use": "@vercel/node",
-      "config": { "maxDuration": 60, "memory": 1024, "runtime": "nodejs22.x" }
+      "config": { "maxDuration": 60, "memory": 1024 }
     }
   ],
   "routes": [
-    { "src": "/(.*)", "dest": "/api/index.ts" }
+    { "src": "/(.*)", "dest": "/api/serverless.cjs" }
   ]
 }
