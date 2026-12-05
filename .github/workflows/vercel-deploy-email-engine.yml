@@ -379,7 +379,7 @@ jobs:
             code=$(curl -s -D /tmp/h.headers -o /tmp/h.json -w '%{http_code}' --max-time 30 "${url}/api/v1/health") || true
             grep -i '^location' /tmp/h.headers > /dev/null 2>&1 && echo "  redirect -> $(grep -i '^location' /tmp/h.headers | head -1 | cut -c1-120)" || true
             [[ "$code" == "200" ]] && { ok=1; break; }
-            echo "attempt $i: HTTP ${code}"; sleep 10
+            echo "attempt $i: HTTP ${code}"; [ -s /tmp/h.json ] && head -c 400 /tmp/h.json && echo; sleep 10
           done
           [[ -n "$ok" ]] || { echo "::error::preview /api/v1/health 未通过"; exit 1; }
           echo "1) health OK"
@@ -744,7 +744,7 @@ jobs:
             code=$(curl -s -D /tmp/h.headers -o /tmp/h.json -w '%{http_code}' --max-time 30 "${url}/api/v1/health") || true
             grep -i '^location' /tmp/h.headers > /dev/null 2>&1 && echo "  redirect -> $(grep -i '^location' /tmp/h.headers | head -1 | cut -c1-120)" || true
             [[ "$code" == "200" ]] && { ok=1; break; }
-            echo "attempt $i: HTTP ${code}"; sleep 10
+            echo "attempt $i: HTTP ${code}"; [ -s /tmp/h.json ] && head -c 400 /tmp/h.json && echo; sleep 10
           done
           [[ -n "$ok" ]] || { echo "::error::production /api/v1/health 未通过"; exit 1; }
           echo "1) health OK"
