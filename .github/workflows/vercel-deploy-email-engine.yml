@@ -279,7 +279,7 @@ jobs:
           # 项目若带 Next.js 预设，构建会找不到 next 依赖而失败——先重置 framework
           patch = urllib.request.Request(
               f'https://api.vercel.com/v9/projects/{project}?{team_query}',
-              data=json.dumps({'framework': None}).encode(),
+              data=json.dumps({'framework': None, 'buildCommand': None}).encode(),
               headers={'Authorization': f'Bearer {token}', 'Content-Type': 'application/json'},
               method='PATCH',
           )
@@ -585,7 +585,7 @@ jobs:
           # 项目若带 Next.js 预设，构建会找不到 next 依赖而失败——先重置 framework
           patch = urllib.request.Request(
               f'https://api.vercel.com/v9/projects/{project}?{team_query}',
-              data=json.dumps({'framework': None}).encode(),
+              data=json.dumps({'framework': None, 'buildCommand': None}).encode(),
               headers={'Authorization': f'Bearer {token}', 'Content-Type': 'application/json'},
               method='PATCH',
           )
