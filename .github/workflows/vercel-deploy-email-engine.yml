@@ -112,8 +112,13 @@ jobs:
           set -euo pipefail
           user_code=$(curl -s -o /tmp/vuser.json -w '%{http_code}' --max-time 30 \
             "https://api.vercel.com/v2/user" -H "Authorization: Bearer ${VERCEL_TOKEN}")
-          [[ "$user_code" == 2* ]] || { echo "::error::Vercel token 无法读取身份 (HTTP ${user_code})"; cat /tmp/vuser.json; exit 1; }
-          echo "vercel token user: $(jq -r '.user.username' /tmp/vuser.json)"
+          if [[ "$user_code" == 2* ]]; then
+            echo "vercel token user: $(jq -r '.user.username' /tmp/vuser.json)"
+          else
+            # team 绑定型 token 对 /v2/user 返回 404 "User not found"——非致命，
+            # 继续 team 解析，以项目实际可访问性为准
+            echo "::warning::/v2/user HTTP ${user_code}（team-scoped token 或受限 token，继续 team 解析）"
+          fi
           curl -s --max-time 30 "https://api.vercel.com/v2/teams" \
             -H "Authorization: Bearer ${VERCEL_TOKEN}" > /tmp/vteams.json
           # Owner 指定 scope：slug = spartina-tech；否则若 token 只见一个 team 亦采用
@@ -301,8 +306,11 @@ jobs:
           set -euo pipefail
           user_code=$(curl -s -o /tmp/vuser.json -w '%{http_code}' --max-time 30 \
             "https://api.vercel.com/v2/user" -H "Authorization: Bearer ${VERCEL_TOKEN}")
-          [[ "$user_code" == 2* ]] || { echo "::error::Vercel token 无法读取身份 (HTTP ${user_code})"; cat /tmp/vuser.json; exit 1; }
-          echo "vercel token user: $(jq -r '.user.username' /tmp/vuser.json)"
+          if [[ "$user_code" == 2* ]]; then
+            echo "vercel token user: $(jq -r '.user.username' /tmp/vuser.json)"
+          else
+            echo "::warning::/v2/user HTTP ${user_code}（team-scoped token 或受限 token，继续 team 解析）"
+          fi
           curl -s --max-time 30 "https://api.vercel.com/v2/teams" \
             -H "Authorization: Bearer ${VERCEL_TOKEN}" > /tmp/vteams.json
           team_id=$(jq -r '.teams[]? | select(.slug=="spartina-tech") | .id' /tmp/vteams.json | head -1)
