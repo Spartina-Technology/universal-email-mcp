@@ -381,7 +381,7 @@ jobs:
           ok=''
           for i in $(seq 1 12); do
             code=$(curl -s -D /tmp/h.headers -o /tmp/h.json -w '%{http_code}' --max-time 30 "${url}/api/v1/health") || true
-            grep -i '^location' /tmp/h.headers > /dev/null 2>&1 && echo "  redirect -> $(grep -i '^location' /tmp/h.headers | head -1 | cut -c1-120)" || true
+            grep -iE '^(x-vercel-error|x-vercel-id|x-vercel-cache|location)' /tmp/h.headers | head -4 || true
             [[ "$code" == "200" ]] && { ok=1; break; }
             echo "attempt $i: HTTP ${code}"; [ -s /tmp/h.json ] && head -c 400 /tmp/h.json && echo; sleep 10
           done
@@ -758,7 +758,7 @@ jobs:
           ok=''
           for i in $(seq 1 12); do
             code=$(curl -s -D /tmp/h.headers -o /tmp/h.json -w '%{http_code}' --max-time 30 "${url}/api/v1/health") || true
-            grep -i '^location' /tmp/h.headers > /dev/null 2>&1 && echo "  redirect -> $(grep -i '^location' /tmp/h.headers | head -1 | cut -c1-120)" || true
+            grep -iE '^(x-vercel-error|x-vercel-id|x-vercel-cache|location)' /tmp/h.headers | head -4 || true
             [[ "$code" == "200" ]] && { ok=1; break; }
             echo "attempt $i: HTTP ${code}"; [ -s /tmp/h.json ] && head -c 400 /tmp/h.json && echo; sleep 10
           done
