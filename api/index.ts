@@ -144,6 +144,25 @@ export default async function handler(request: Request): Promise<Response> {
   const path = url.pathname;
   const method = request.method.toUpperCase();
 
+  // Deployment diagnostic (no secrets): proves module load + env wiring
+  // BEFORE any runtime/database work. Deployment smoke uses /api/v1/health.
+  if (path === '/api/v1/boot' && method === 'GET') {
+    return jsonResponse(
+      {
+        module: 'loaded',
+        node: process.version,
+        env: {
+          has_production_db: Boolean(process.env.EMAIL_ENGINE_DB_URL),
+          has_preview_db: Boolean(process.env.EMAIL_PREVIEW_DB_URL),
+          has_api_token: Boolean(process.env.EMAIL_ENGINE_API_TOKEN),
+          has_cron_secret: Boolean(process.env.CRON_SECRET),
+        },
+        ts: nowIso(),
+      },
+      200,
+    );
+  }
+
   let runtimeInstance: ServerlessRuntime;
   try {
     runtimeInstance = await createServerlessRuntime();
@@ -151,7 +170,8 @@ export default async function handler(request: Request): Promise<Response> {
     if (error instanceof ServerlessConfigError) {
       return jsonResponse({ error: { code: 'CONFIG_MISSING', message: error.message } }, 503);
     }
-    return jsonResponse({ error: { code: 'BOOTSTRAP_FAILED', message: 'engine runtime failed to start; see function logs' } }, 500);
+    const message = error instanceof Error ? error.message : String(error);
+    return jsonResponse({ error: { code: 'BOOTSTRAP_FAILED', message: message.slice(0, 300) } }, 500);
   }
 
   try {

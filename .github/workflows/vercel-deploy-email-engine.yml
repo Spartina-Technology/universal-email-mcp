@@ -375,6 +375,8 @@ jobs:
         run: |
           set -euo pipefail
           url=$(cat /tmp/preview-url.txt)
+          # 0) boot diagnostic（模块加载 + 环境变量接线，无敏感值）
+          echo "0) boot: $(curl -s --max-time 30 "${url}/api/v1/boot" | head -c 500)"
           # 1) liveness
           ok=''
           for i in $(seq 1 12); do
