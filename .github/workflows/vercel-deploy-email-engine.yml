@@ -267,7 +267,8 @@ jobs:
 
           body = {
               'name': project,
-              'target': target,
+              # v13 API 只接受 production/staging/自定义环境；预览部署省略 target
+              **({'target': target} if target == 'production' else {}),
               'files': files,
               'projectSettings': {
                   'framework': None,
@@ -558,7 +559,8 @@ jobs:
 
           body = {
               'name': project,
-              'target': target,
+              # v13 API 只接受 production/staging/自定义环境；预览部署省略 target
+              **({'target': target} if target == 'production' else {}),
               'files': files,
               'projectSettings': {
                   'framework': None,
