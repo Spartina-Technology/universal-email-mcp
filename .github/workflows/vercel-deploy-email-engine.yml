@@ -118,7 +118,7 @@ jobs:
           set -euo pipefail
           # 数据库 URL 派生在本步骤内完成 —— 不写 GITHUB_OUTPUT，
           # 连接串（含密码）不进入 Actions output / step 日志。
-          preview_url=$(echo "$NEON_DATABASE_URL" | sed -E 's|/neondb(\?|$)|/email_engine_preview\1|')
+          preview_url=$(echo "$NEON_DATABASE_URL" | sed -E 's#/neondb(\?|$)#/email_engine_preview\1#')
           TEAM_QUERY=''
           if [ -n "${VERCEL_TEAM_ID:-}" ]; then TEAM_QUERY="teamId=${VERCEL_TEAM_ID}&"; fi
           upsert_env() {
@@ -262,7 +262,7 @@ jobs:
         run: |
           set -euo pipefail
           # 数据库 URL 派生在本步骤内完成 —— 不写 GITHUB_OUTPUT（防泄漏）
-          prod_url=$(echo "$NEON_DATABASE_URL" | sed -E 's|/neondb(\?|$)|/email_engine\1|')
+          prod_url=$(echo "$NEON_DATABASE_URL" | sed -E 's#/neondb(\?|$)#/email_engine\1#')
           TEAM_QUERY=''
           if [ -n "${VERCEL_TEAM_ID:-}" ]; then TEAM_QUERY="teamId=${VERCEL_TEAM_ID}&"; fi
           upsert_env() {
