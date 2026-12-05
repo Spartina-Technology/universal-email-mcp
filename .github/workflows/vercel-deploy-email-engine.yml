@@ -12,8 +12,9 @@
 #     reviewers 进一步收紧）。生产 Secrets 只在该 job 中被引用。
 #   - 数据库连接串不再写入 $GITHUB_OUTPUT（Actions output 对所有有读权限
 #     的人可见，会泄漏数据库密码）；派生逻辑内联在同步步骤里完成。
-#   - Vercel CLI 版本固定（VERCEL_CLI_VERSION），token 通过环境变量传递，
-#     不出现在命令行参数（进程列表/日志不可见）。
+#   - Owner 的受限 Access Token（vcp_）无法运行 vercel CLI（CLI 启动即调
+#     GET /v2/user → 404），因此部署直接走 REST API：POST /v13/deployments
+#     上传 api/ + src/ 源码，由 Vercel 云端构建；环境变量仍经 API 同步。
 #   - 可选 Secret VERCEL_TEAM_ID：设置后所有 API/CLI 调用显式指向该 Team。
 #
 # 数据库隔离（V0.4.1 P0-01）：
@@ -68,8 +69,6 @@ env:
   # （spartina-tech；该 token 只能访问此项目，无法创建新项目）
   PROJECT_NAME: spartina-tech
   REGION: iad1
-  # 固定经过验证的 CLI 版本（V0.4.1 P0-04），浮动 tag 一律禁止
-  VERCEL_CLI_VERSION: '68.6.0'
 
 jobs:
   # --------------------------------------------------------------- preview
@@ -228,27 +227,90 @@ jobs:
           upsert_env EMAIL_ENGINE_REGION "$REGION"
           # 发送开关与邮箱凭证在 preview 边界内永不存在（见文件头权限边界说明）
 
-      - name: Link Vercel project
+      # 受限 access token 无法让 vercel CLI 工作（CLI 启动即调用 /v2/user，
+      # 对该 token 返回 404），因此直接走 Vercel REST API 部署：
+      # 上传 api/ + src/ + 构建配置，由 Vercel 云端构建。
+      - name: Deploy preview (Vercel REST API)
         env:
           VERCEL_TOKEN: ${{ secrets.VERCEL_TOKEN }}
           VERCEL_TEAM_ID: ${{ secrets.VERCEL_TEAM_ID }}
+          DEPLOY_TARGET: preview
         run: |
-          # CLI 从环境变量读取 token（不出现在命令行参数中）
+          set -euo pipefail
           TEAM_SCOPE="${VERCEL_TEAM_ID:-${RESOLVED_TEAM_SCOPE:-}}"
-          SCOPE_ARGS=()
-          if [ -n "${TEAM_SCOPE}" ]; then SCOPE_ARGS=(--scope "$TEAM_SCOPE"); fi
-          npx --yes vercel@"$VERCEL_CLI_VERSION" link --yes --project "$PROJECT_NAME" "${SCOPE_ARGS[@]}"
+          TEAM_QUERY=''
+          if [ -n "${TEAM_SCOPE}" ]; then
+            if [[ "$TEAM_SCOPE" == team_* ]]; then TEAM_QUERY="teamId=${TEAM_SCOPE}&"; else TEAM_QUERY="slug=${TEAM_SCOPE}&"; fi
+          fi
+          export TEAM_QUERY
+          python3 <<'PY'
+          import base64, json, os, pathlib, time, urllib.request
 
-      - name: Deploy preview (isolated test DB, send disabled)
-        env:
-          VERCEL_TOKEN: ${{ secrets.VERCEL_TOKEN }}
-          VERCEL_TEAM_ID: ${{ secrets.VERCEL_TEAM_ID }}
-        run: |
-          TEAM_SCOPE="${VERCEL_TEAM_ID:-${RESOLVED_TEAM_SCOPE:-}}"
-          SCOPE_ARGS=()
-          if [ -n "${TEAM_SCOPE}" ]; then SCOPE_ARGS=(--scope "$TEAM_SCOPE"); fi
-          npx --yes vercel@"$VERCEL_CLI_VERSION" deploy --yes "${SCOPE_ARGS[@]}" > /tmp/preview-deploy-url.txt
-          grep -oE 'https://[^[:space:]]+' /tmp/preview-deploy-url.txt | tail -1 | tee /tmp/preview-url.txt
+          token = os.environ['VERCEL_TOKEN']
+          project = os.environ['PROJECT_NAME']
+          team_query = os.environ.get('TEAM_QUERY', '')
+          target = os.environ['DEPLOY_TARGET']
+
+          files = []
+          for name in ['package.json', 'package-lock.json', 'tsconfig.json', 'vercel.json']:
+              p = pathlib.Path(name)
+              if p.is_file():
+                  files.append({'file': name, 'data': base64.b64encode(p.read_bytes()).decode()})
+          for root in ['api', 'src', 'public']:
+              base = pathlib.Path(root)
+              if not base.is_dir():
+                  continue
+              for path in sorted(base.rglob('*')):
+                  if path.is_file() and 'node_modules' not in path.parts:
+                      files.append({'file': str(path), 'data': base64.b64encode(path.read_bytes()).decode()})
+          print(f'uploading {len(files)} files')
+
+          body = {
+              'name': project,
+              'target': target,
+              'files': files,
+              'projectSettings': {
+                  'framework': None,
+                  'installCommand': 'npm install',
+                  'buildCommand': None,
+                  'nodeVersion': '22.x',
+              },
+          }
+          req = urllib.request.Request(
+              f'https://api.vercel.com/v13/deployments?{team_query}skipAutoDetectionConfirmation=1',
+              data=json.dumps(body).encode(),
+              headers={'Authorization': f'Bearer {token}', 'Content-Type': 'application/json'},
+              method='POST',
+          )
+          with urllib.request.urlopen(req, timeout=60) as resp:
+              dep = json.loads(resp.read())
+          dep_id, url = dep['id'], dep['url']
+          print(f'deployment {dep_id} -> https://{url}')
+
+          deadline = time.time() + 480
+          while time.time() < deadline:
+              with urllib.request.urlopen(
+                  urllib.request.Request(
+                      f'https://api.vercel.com/v13/deployments/{dep_id}?{team_query}',
+                      headers={'Authorization': f'Bearer {token}'},
+                  ),
+                  timeout=60,
+              ) as resp:
+                  state = json.loads(resp.read())
+              ready = state.get('readyState')
+              print(f"status: {ready}")
+              if ready == 'READY':
+                  final_url = state.get('url') or url
+                  open('/tmp/preview-url.txt', 'w').write(f'https://{final_url}')
+                  print(f'PREVIEW_URL=https://{final_url}')
+                  raise SystemExit(0)
+              if ready in ('ERROR', 'CANCELED'):
+                  print('::error::deployment 失败:', json.dumps(state.get('errorMessage') or state)[:2000])
+                  raise SystemExit(1)
+              time.sleep(15)
+          print('::error::deployment 轮询超时（8 分钟）')
+          raise SystemExit(1)
+          PY
           echo "PREVIEW_URL=$(cat /tmp/preview-url.txt)" >> "$GITHUB_STEP_SUMMARY"
 
       - name: Deep smoke test (preview)
@@ -456,26 +518,87 @@ jobs:
             delete_env EMAIL_ENABLE_SEND
           fi
 
-      - name: Link Vercel project
+      - name: Deploy production (Vercel REST API)
         env:
           VERCEL_TOKEN: ${{ secrets.VERCEL_TOKEN }}
           VERCEL_TEAM_ID: ${{ secrets.VERCEL_TEAM_ID }}
+          DEPLOY_TARGET: production
         run: |
+          set -euo pipefail
           TEAM_SCOPE="${VERCEL_TEAM_ID:-${RESOLVED_TEAM_SCOPE:-}}"
-          SCOPE_ARGS=()
-          if [ -n "${TEAM_SCOPE}" ]; then SCOPE_ARGS=(--scope "$TEAM_SCOPE"); fi
-          npx --yes vercel@"$VERCEL_CLI_VERSION" link --yes --project "$PROJECT_NAME" "${SCOPE_ARGS[@]}"
+          TEAM_QUERY=''
+          if [ -n "${TEAM_SCOPE}" ]; then
+            if [[ "$TEAM_SCOPE" == team_* ]]; then TEAM_QUERY="teamId=${TEAM_SCOPE}&"; else TEAM_QUERY="slug=${TEAM_SCOPE}&"; fi
+          fi
+          export TEAM_QUERY
+          python3 <<'PY'
+          import base64, json, os, pathlib, time, urllib.request
 
-      - name: Deploy production
-        env:
-          VERCEL_TOKEN: ${{ secrets.VERCEL_TOKEN }}
-          VERCEL_TEAM_ID: ${{ secrets.VERCEL_TEAM_ID }}
-        run: |
-          TEAM_SCOPE="${VERCEL_TEAM_ID:-${RESOLVED_TEAM_SCOPE:-}}"
-          SCOPE_ARGS=()
-          if [ -n "${TEAM_SCOPE}" ]; then SCOPE_ARGS=(--scope "$TEAM_SCOPE"); fi
-          npx --yes vercel@"$VERCEL_CLI_VERSION" deploy --prod --yes "${SCOPE_ARGS[@]}" > /tmp/deploy-url.txt
-          grep -oE 'https://[^[:space:]]+' /tmp/deploy-url.txt | tail -1 | tee /tmp/prod-url.txt
+          token = os.environ['VERCEL_TOKEN']
+          project = os.environ['PROJECT_NAME']
+          team_query = os.environ.get('TEAM_QUERY', '')
+          target = os.environ['DEPLOY_TARGET']
+
+          files = []
+          for name in ['package.json', 'package-lock.json', 'tsconfig.json', 'vercel.json']:
+              p = pathlib.Path(name)
+              if p.is_file():
+                  files.append({'file': name, 'data': base64.b64encode(p.read_bytes()).decode()})
+          for root in ['api', 'src', 'public']:
+              base = pathlib.Path(root)
+              if not base.is_dir():
+                  continue
+              for path in sorted(base.rglob('*')):
+                  if path.is_file() and 'node_modules' not in path.parts:
+                      files.append({'file': str(path), 'data': base64.b64encode(path.read_bytes()).decode()})
+          print(f'uploading {len(files)} files')
+
+          body = {
+              'name': project,
+              'target': target,
+              'files': files,
+              'projectSettings': {
+                  'framework': None,
+                  'installCommand': 'npm install',
+                  'buildCommand': None,
+                  'nodeVersion': '22.x',
+              },
+          }
+          req = urllib.request.Request(
+              f'https://api.vercel.com/v13/deployments?{team_query}skipAutoDetectionConfirmation=1',
+              data=json.dumps(body).encode(),
+              headers={'Authorization': f'Bearer {token}', 'Content-Type': 'application/json'},
+              method='POST',
+          )
+          with urllib.request.urlopen(req, timeout=60) as resp:
+              dep = json.loads(resp.read())
+          dep_id, url = dep['id'], dep['url']
+          print(f'deployment {dep_id} -> https://{url}')
+
+          deadline = time.time() + 480
+          while time.time() < deadline:
+              with urllib.request.urlopen(
+                  urllib.request.Request(
+                      f'https://api.vercel.com/v13/deployments/{dep_id}?{team_query}',
+                      headers={'Authorization': f'Bearer {token}'},
+                  ),
+                  timeout=60,
+              ) as resp:
+                  state = json.loads(resp.read())
+              ready = state.get('readyState')
+              print(f"status: {ready}")
+              if ready == 'READY':
+                  final_url = state.get('url') or url
+                  open('/tmp/prod-url.txt', 'w').write(f'https://{final_url}')
+                  print(f'PROD_URL=https://{final_url}')
+                  raise SystemExit(0)
+              if ready in ('ERROR', 'CANCELED'):
+                  print('::error::deployment 失败:', json.dumps(state.get('errorMessage') or state)[:2000])
+                  raise SystemExit(1)
+              time.sleep(15)
+          print('::error::deployment 轮询超时（8 分钟）')
+          raise SystemExit(1)
+          PY
           echo "PROD_URL=$(cat /tmp/prod-url.txt)" >> "$GITHUB_STEP_SUMMARY"
 
       - name: Attach domain

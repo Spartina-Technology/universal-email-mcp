@@ -108,10 +108,13 @@ describe('deploy workflow: credential boundary (V0.4.1 P0-04/P0-05)', () => {
 });
 
 describe('deploy workflow: hardening (V0.4.1 P0-04)', () => {
-  it('pins the Vercel CLI version (no vercel@latest)', () => {
-    expect(workflow).not.toContain('vercel@latest');
-    expect(workflow).toMatch(/VERCEL_CLI_VERSION: '\d+\.\d+\.\d+'/);
-    expect(workflow).toContain('vercel@"$VERCEL_CLI_VERSION"');
+  it('deploys via the Vercel REST API (restricted tokens break the CLI)', () => {
+    // The scoped access token cannot serve vercel CLI commands (CLI loads
+    // /v2/user at startup → 404). Both jobs must deploy through
+    // POST /v13/deployments instead, and no CLI invocation may remain.
+    expect(workflow).not.toContain('vercel@');
+    expect(workflow).toContain('v13/deployments');
+    expect(workflow).not.toContain('--scope "$');
   });
 
   it('production job only runs on workflow_dispatch, never on pull_request', () => {
@@ -139,12 +142,6 @@ describe('deploy workflow: hardening (V0.4.1 P0-04)', () => {
 
   it('supports an explicit team scope via optional VERCEL_TEAM_ID secret', () => {
     expect(workflow).toContain('VERCEL_TEAM_ID');
-    expect(workflow).toContain('--scope "$TEAM_ID"');
-  });
-
-  it('auto-resolves the spartina-tech team scope before syncing env', () => {
-    expect(workflow).toContain("select(.slug==\"spartina-tech\")");
-    expect(workflow).toContain('RESOLVED_TEAM_SCOPE');
     expect(workflow).toMatch(/VERCEL_TEAM_ID:-\$\{RESOLVED_TEAM_SCOPE:-\}/);
     // slug-based access for restricted (team-scoped) tokens
     expect(workflow).toContain('slug=spartina-tech');
