@@ -142,14 +142,21 @@ jobs:
             echo "RESOLVED_TEAM_SCOPE=${team_ref}" >> "$GITHUB_ENV"
             echo "vercel scope: spartina-tech (ref=${team_ref})"
           else
-            # 最后尝试 personal scope 是否可达
             personal_code=$(curl -s -o /dev/null -w '%{http_code}' --max-time 30 \
               "https://api.vercel.com/v9/projects/${PROJECT_NAME}" \
               -H "Authorization: Bearer ${VERCEL_TOKEN}")
             if [[ "$personal_code" == 2* ]]; then
               echo "vercel scope: personal account (project accessible)"
             else
-              echo "::error::token 无法访问项目（team 列表为空、slug 与 personal 探测均失败：HTTP ${personal_code}）。请确认 token 属于 spartina-tech scope 且项目 spartina-email-engine 存在，或改用完整权限 token"
+              # 受限 token 诊断：列出它可见的项目（项目名不含凭证，可打印）
+              curl -s --max-time 30 "https://api.vercel.com/v9/projects?limit=20" \
+                -H "Authorization: Bearer ${VERCEL_TOKEN}" > /tmp/vprojects.json
+              visible=$(jq -r '.projects[]?.name' /tmp/vprojects.json 2>/dev/null | tr '\n' ' ' || true)
+              if [ -n "$visible" ]; then
+                echo "::error::token 可见的项目为: ${visible}。目标项目 ${PROJECT_NAME} 不在其中（HTTP 404）。请 Owner 在 Vercel 上创建名为 ${PROJECT_NAME} 的项目、或把该 Access Token 绑定到正确项目/团队后重新运行"
+              else
+                echo "::error::token 无法访问项目（team 列表为空、slug 与 personal 探测均失败：HTTP ${personal_code}，项目列表也为空）。请确认 token 属于 spartina-tech scope 且项目 spartina-email-engine 存在，或改用完整权限 token"
+              fi
               exit 1
             fi
           fi
