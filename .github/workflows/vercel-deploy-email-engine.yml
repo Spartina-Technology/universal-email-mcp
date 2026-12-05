@@ -376,7 +376,8 @@ jobs:
           # 1) liveness
           ok=''
           for i in $(seq 1 12); do
-            code=$(curl -s -o /tmp/h.json -w '%{http_code}' --max-time 30 "${url}/api/v1/health") || true
+            code=$(curl -s -L --max-redirs 4 -D /tmp/h.headers -o /tmp/h.json -w '%{http_code}' --max-time 30 "${url}/api/v1/health") || true
+            grep -i '^location' /tmp/h.headers > /dev/null 2>&1 && grep -i '^location' /tmp/h.headers || true
             [[ "$code" == "200" ]] && { ok=1; break; }
             echo "attempt $i: HTTP ${code}"; sleep 10
           done
@@ -740,7 +741,8 @@ jobs:
           url=$(cat /tmp/prod-url.txt)
           ok=''
           for i in $(seq 1 12); do
-            code=$(curl -s -o /tmp/h.json -w '%{http_code}' --max-time 30 "${url}/api/v1/health") || true
+            code=$(curl -s -L --max-redirs 4 -D /tmp/h.headers -o /tmp/h.json -w '%{http_code}' --max-time 30 "${url}/api/v1/health") || true
+            grep -i '^location' /tmp/h.headers > /dev/null 2>&1 && grep -i '^location' /tmp/h.headers || true
             [[ "$code" == "200" ]] && { ok=1; break; }
             echo "attempt $i: HTTP ${code}"; sleep 10
           done
