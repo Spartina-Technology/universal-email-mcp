@@ -29,13 +29,13 @@ record('N0 budget before negatives', 'PASS', JSON.stringify(budgetBefore));
     subject: `[V0.4.4 NEG] N1 allowlist ${Date.now()}`,
     text: 'This draft must never be sent: recipient is not on the allowlist.',
   });
-  const { matched } = await expectToolError(
+  const { result, matched } = await expectToolError(
     'email_send',
     { account_id: ACCOUNT_ID, draft_id: draft.json.draft.draft_id, approval_token: 'umat_9999999999_' + 'a'.repeat(48) },
     ['RECIPIENT_NOT_ALLOWED'],
   );
   record('N1 non-allowlisted recipient refused', matched.length === 1 ? 'PASS' : 'FAIL',
-    `error=${matched.join(',') || 'no match'}`);
+    `error=${matched.join(',') || result.error}`);
 }
 
 // N2 — missing approval token must be refused.
@@ -46,13 +46,13 @@ record('N0 budget before negatives', 'PASS', JSON.stringify(budgetBefore));
     subject: `[V0.4.4 NEG] N2 missing token ${Date.now()}`,
     text: 'Missing-token negative test. Must never be sent.',
   });
-  const { matched } = await expectToolError(
+  const { result, matched } = await expectToolError(
     'email_send',
     { account_id: ACCOUNT_ID, draft_id: draft.json.draft.draft_id, approval_token: 'umat_9999999999_' + 'b'.repeat(48) },
     ['APPROVAL_TOKEN_REJECTED:signature_mismatch'],
   );
   record('N2 forged token refused', matched.length === 1 ? 'PASS' : 'FAIL',
-    `error=${matched.join(',') || 'no match'}`);
+    `error=${matched.join(',') || result.error}`);
 }
 
 // N3 — content change after minting invalidates the old token.
@@ -71,13 +71,13 @@ record('N0 budget before negatives', 'PASS', JSON.stringify(budgetBefore));
     draft_id: draftId,
     text: 'Tampered body — the previously minted approval must no longer be valid.',
   });
-  const { matched } = await expectToolError(
+  const { result, matched } = await expectToolError(
     'email_send',
     { account_id: ACCOUNT_ID, draft_id: draftId, approval_token: token.token },
     ['APPROVAL_TOKEN_REJECTED:content_mismatch'],
   );
   record('N3 old token invalid after content change', matched.length === 1 ? 'PASS' : 'FAIL',
-    `error=${matched.join(',') || 'no match'}`);
+    `error=${matched.join(',') || result.error}`);
 }
 
 // N4 — recipient change after minting: the submit-time allowlist gate refuses
@@ -97,13 +97,13 @@ record('N0 budget before negatives', 'PASS', JSON.stringify(budgetBefore));
     draft_id: draftId,
     to: [BLOCKED],
   });
-  const { matched } = await expectToolError(
+  const { result, matched } = await expectToolError(
     'email_send',
     { account_id: ACCOUNT_ID, draft_id: draftId, approval_token: token.token },
     ['RECIPIENT_NOT_ALLOWED'],
   );
   record('N4 recipient swap refused at boundary', matched.length === 1 ? 'PASS' : 'FAIL',
-    `error=${matched.join(',') || 'no match'}`);
+    `error=${matched.join(',') || result.error}`);
 }
 
 const budgetAfter = await budgetSnapshot();
