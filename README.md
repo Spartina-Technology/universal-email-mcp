@@ -67,6 +67,44 @@ with `--method tools/call --tool-name email_list_accounts` to call a tool.
 
 `EMAIL_ENABLE_SEND` is intentionally shown as `false`. Read the sending workflow below before changing it.
 
+## Remote MCP (cloud deployment)
+
+A production deployment of this engine runs at **https://spartina-tech.vercel.app** (Vercel serverless + Neon, send disabled by default). Any MCP client that supports Streamable HTTP + a static Bearer header can connect:
+
+| Surface | URL |
+|---------|-----|
+| Remote MCP | `https://spartina-tech.vercel.app/mcp` |
+| REST API | `https://spartina-tech.vercel.app/api/v1/*` |
+| Admin console | `https://spartina-tech.vercel.app/console/login` |
+| Health probe (no auth) | `https://spartina-tech.vercel.app/api/v1/health` |
+
+Authentication: `Authorization: Bearer <EMAIL_ENGINE_API_TOKEN>` (the console uses its own password login instead).
+
+**Codex** (`~/.codex/config.toml`):
+
+```toml
+[mcp_servers.universal-email-engine]
+url = "https://spartina-tech.vercel.app/mcp"
+experimental_use_rmcp_client = true
+
+[mcp_servers.universal-email-engine.http_headers]
+Authorization = "Bearer <EMAIL_ENGINE_API_TOKEN>"
+```
+
+**TRAE-CN** — MCP → Add → Streamable HTTP: same URL and header.
+
+**OpenCode** (`opencode.json`):
+
+```json
+{ "mcp": { "universal-email-engine": { "type": "remote",
+  "url": "https://spartina-tech.vercel.app/mcp",
+  "headers": { "Authorization": "Bearer <EMAIL_ENGINE_API_TOKEN>" } } } }
+```
+
+**ChatGPT custom connectors**: requires an OAuth 2.1 layer in front of the remote MCP (not implemented yet); the protocol surface itself (Streamable HTTP, JSON-RPC 2.0, standard `tools/list` with 27 `email_*` tools) is compatible. See `docs/OWNER_HANDOVER_CN.md` for the full matrix.
+
+After connecting, `email_accounts_list` returns the registered accounts; `email_folders_list` / `email_mailbox_list` / `email_mailbox_read` hit the live mailbox provider directly.
+
 ## Configuration
 
 Configuration is read from `EMAIL_MCP_CONFIG`, defaulting to `~/.config/universal-email-mcp/accounts.json`. Use [examples/accounts.example.json](examples/accounts.example.json) as a template.

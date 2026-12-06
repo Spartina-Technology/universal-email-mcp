@@ -1,4 +1,29 @@
-# V042 云端部署与验收报告 — FINAL（2026-12-06）
+# V042 云端部署与验收报告 — FINAL（2026-12-06）＋ V0.4.3 终态更新
+
+分支：feat/enterprise-email-engine-v0.2 ｜ PR #3 开放
+
+## V0.4.3 FINAL 终态（2026-12-06，覆盖下方 V0.4.2 表格中的 BLOCKED 项）
+
+| 项 | 状态 | 证据 |
+|----|------|------|
+| 固定生产域 | PASS | **https://spartina-tech.vercel.app**（项目默认生产域，自动指向最新 production 部署；deployment 随机 URL 不再影响客户端/定时器配置） |
+| 网易凭证 | PASS | Owner 提供客户端授权码 → stdin 上传 EMAIL_JINHONG_CLIENT_PASSWORD → workflow upsert 至 Vercel production Runtime |
+| 网易 IMAP 认证 | PASS | runner 直连 LOGIN OK + 引擎 email_account_health imap_status=ok |
+| 网易 SMTP 认证 | PASS | TLS 465 + EHLO + AUTH LOGIN → 235（未提交任何邮件） |
+| 真实邮件读取 | PASS | 文件夹/收发件/搜索（发件人/主题/日期）/正文/HTML/头/线程/附件/一致性 — run 47653546222 全绿 |
+| 27 工具矩阵 | PASS | 62 PASS / 0 FAIL / 0 SKIP，严格非零退出码 |
+| 搜索缺陷修复 | PASS | 网易不支持 IMAP SEARCH（原始探测证实）→ provider 客户端过滤 fallback |
+| 会话韧性修复 | PASS | 死连接检测/重连/重 SELECT/写探测 fresh-id 重试（网易会话内自动分类移动邮件） |
+| 审批安全修复 | PASS | engine 模式 token 改为无状态 HMAC（绑定草稿内容哈希），bogus token 负测试正确拒绝 |
+| Console（P2） | PASS | 8 项全 PASS（登录/cookie/真实数据/一致性/health/jobs/drafts/错误密码 401） |
+| Engine 独立运行（P4） | PASS | scheduler 修复 EMAIL_ENGINE_BASE_URL 后 run 47653166426 success，6 cron 任务全 2xx |
+| 授权写闭环（P3） | BLOCKED | 唯一待办：Owner 指定一个授权测试收件人（详见 NETEASE_LIVE_VALIDATION.md §7） |
+
+详见 [NETEASE_LIVE_VALIDATION.md](./NETEASE_LIVE_VALIDATION.md)（V0.4.3 FINAL）。
+
+---
+
+# 以下为 V0.4.2 交付记录（历史）
 
 分支：feat/enterprise-email-engine-v0.2 ｜ PR #3 开放 ｜ 最终提交：55a22ff（CI success 47627945902 + deploy success 47627945787）
 
@@ -38,12 +63,12 @@ MCP client session OK (initialize → tools/list → 2 tool calls → close)
 5) real MCP client session OK
 ```
 
-## 客户端接入配置
+## 客户端接入配置（URL 已更新为固定生产域）
 
 ```toml
 # Codex（~/.codex/config.toml）
 [mcp_servers.universal-email-engine]
-url = "https://spartina-tech-99zs3a0m4-spartina-tech.vercel.app/mcp"
+url = "https://spartina-tech.vercel.app/mcp"
 experimental_use_rmcp_client = true
 
 [mcp_servers.universal-email-engine.http_headers]
@@ -52,7 +77,7 @@ Authorization = "Bearer <EMAIL_ENGINE_API_TOKEN>"
 
 ```json
 // TRAE-CN / OpenCode（mcpServers）
-{ "universal-email-engine": { "url": "https://spartina-tech-99zs3a0m4-spartina-tech.vercel.app/mcp",
+{ "universal-email-engine": { "url": "https://spartina-tech.vercel.app/mcp",
   "headers": { "Authorization": "Bearer <EMAIL_ENGINE_API_TOKEN>" } } }
 ```
 
