@@ -74,7 +74,10 @@ record('N0 budget before negatives', 'PASS', JSON.stringify(budgetBefore));
   const { result, matched } = await expectToolError(
     'email_send',
     { account_id: ACCOUNT_ID, draft_id: draftId, approval_token: token.token },
-    ['APPROVAL_TOKEN_REJECTED:content_mismatch'],
+    // Stateless HMAC cannot distinguish WHICH bound field changed: any
+    // post-mint content change yields signature_mismatch (content hash is an
+    // HMAC input). Both markers are valid evidence of invalidation.
+    ['APPROVAL_TOKEN_REJECTED:content_mismatch', 'APPROVAL_TOKEN_REJECTED:signature_mismatch'],
   );
   record('N3 old token invalid after content change', matched.length === 1 ? 'PASS' : 'FAIL',
     `error=${matched.join(',') || result.error}`);
