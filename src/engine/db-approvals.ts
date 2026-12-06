@@ -71,6 +71,60 @@ function rowToRecord(row: PendingActionRow): ApprovalRecord {
 }
 
 /**
+ * V0.4.4: standalone atomic consume against the shared engine-database
+ * ledger. Used directly by the engine worker as a fallback when the
+ * configured ApprovalService is a different backend (daemon: file ledger)
+ * and the token was registered in the DB ledger by jobSubmitDraft (engine
+ * mode stateless HMAC). Same semantics as consumeByHash above.
+ */
+export async function consumeApprovalByHashFromDb(
+  db: EmailStore,
+  input: { tokenHash: string; accountId: string; draftId: string; contentHash: string },
+): Promise<ApprovalRecord> {
+  if (!TOKEN_HASH_PATTERN.test(input.tokenHash)) {
+    throw new EmailMcpError('APPROVAL_INVALID', 'Approval token is not valid');
+  }
+  if (!ACCOUNT_ID_PATTERN.test(input.accountId) || !DRAFT_ID_PATTERN.test(input.draftId)) {
+    throw new EmailMcpError('INVALID_ARGUMENT', 'Invalid account or draft identifier');
+  }
+  return await db.transaction(async () => {
+    const row = (await db.get(
+      `SELECT token_hash, account_id, draft_id, content_hash, created_at, expires_at, approved_by, used_at
+       FROM pending_actions WHERE token_hash = ?`,
+      input.tokenHash,
+    )) as PendingActionRow | undefined;
+    if (row === undefined) {
+      throw new EmailMcpError('APPROVAL_INVALID', 'Approval token is not valid');
+    }
+    if (row.used_at !== null) {
+      throw new EmailMcpError('APPROVAL_ALREADY_USED', 'Approval token has already been used');
+    }
+    if (Date.parse(row.expires_at) <= Date.now()) {
+      throw new EmailMcpError('APPROVAL_EXPIRED', 'Approval token has expired');
+    }
+    if (
+      row.account_id !== input.accountId ||
+      row.draft_id !== input.draftId ||
+      !constantTimeEqualHex(row.content_hash, input.contentHash)
+    ) {
+      throw new EmailMcpError('APPROVAL_INVALID', 'Approval token is not valid for this draft');
+    }
+    const usedAt = new Date().toISOString();
+    const result = await db.run(
+      `UPDATE pending_actions SET used_at = ? WHERE token_hash = ? AND used_at IS NULL`,
+      usedAt,
+      input.tokenHash,
+    );
+    if (result.affected !== 1) {
+      throw new EmailMcpError('APPROVAL_ALREADY_USED', 'Approval token has already been used');
+    }
+    const record = rowToRecord(row);
+    record.usedAt = usedAt;
+    return record;
+  });
+}
+
+/**
  * Approval ledger in the engine database. Structurally compatible with the
  * file-based ApprovalService (same mint/consume/consumeByHash contract).
  */

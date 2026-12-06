@@ -3,6 +3,8 @@ import type { AccountRegistry, RegistryAccountView } from './registry.js';
 import { verifyApprovalToken } from './approval-token.js';
 import type { GrantService } from './grants.js';
 import type { JobQueue, JobView, JobPayload } from './jobs.js';
+import { hashToken } from './jobs.js';
+import { nowIso } from './ids.js';
 import type { EventService } from './events.js';
 import type { InboxSyncService, SyncPassResult } from './sync.js';
 import type { ReportService, SnapshotStats } from './reports.js';
@@ -263,6 +265,35 @@ export class EngineCore {
     const verification = verifyApprovalToken(secret, input.approval_token, input.account_id, draft.id, draft.contentHash);
     if (!verification.ok) {
       throw new Error(`APPROVAL_TOKEN_REJECTED:${verification.reason}`);
+    }
+    // V0.4.4 fix: stateless HMAC tokens were never registered in the
+    // approval ledger, so the worker's consumeByHash could not find them and
+    // every draft send FAILED with "Approval token is not valid". Register
+    // the token hash HERE (post-verification) so the worker's atomic
+    // consumeByHash both finds it and enforces single use. A duplicate
+    // submit with the same token violates the PRIMARY KEY and is rejected.
+    const tokenExpiryPart = input.approval_token.slice('umat_'.length);
+    const expirySeconds = Number.parseInt(tokenExpiryPart.slice(0, tokenExpiryPart.indexOf('_')), 10);
+    const contentHashHex = draft.contentHash;
+    try {
+      await this.db.run(
+        `INSERT INTO pending_actions (token_hash, account_id, draft_id, content_hash, created_at, expires_at, approved_by, used_at)
+         VALUES (?, ?, ?, ?, ?, ?, 'approval-cli-hmac', NULL)`,
+        hashToken(input.approval_token),
+        input.account_id,
+        draft.id,
+        contentHashHex,
+        nowIso(),
+        Number.isSafeInteger(expirySeconds) && expirySeconds > 0
+          ? new Date(expirySeconds * 1000).toISOString()
+          : new Date(Date.now() + 15 * 60 * 1000).toISOString(),
+      );
+    } catch (error) {
+      const message = error instanceof Error ? error.message : String(error);
+      if (/duplicate key|unique constraint|UNIQUE constraint|PRIMARY KEY/i.test(message)) {
+        throw new Error('APPROVAL_TOKEN_REJECTED:already_bound_to_a_job');
+      }
+      throw error;
     }
     return await this.jobs.create({
       projectId: input.project_id ?? (await this.registry.get(input.account_id)).project_id,

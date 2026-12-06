@@ -393,3 +393,63 @@ describe('reports and health', () => {
     expect(typeof health.pendingJobs).toBe('number');
   });
 });
+
+describe('engine-mode HMAC send (V0.4.4 P1-03)', () => {
+  const SECRET = 'test-approval-secret';
+  const originalSecret = process.env.APPROVAL_TOKEN_SECRET;
+
+  it('jobSubmitDraft registers the stateless HMAC in the DB ledger and the worker consumes it exactly once', async () => {
+    process.env.APPROVAL_TOKEN_SECRET = SECRET;
+    try {
+      const draft = await core.drafts.create({
+        accountId: 'sales',
+        to: [{ name: 'Dest', address: 'dest@example.tech' }],
+        cc: [],
+        bcc: [],
+        subject: 'Engine HMAC send test',
+        text: 'Body for the HMAC-bound send.',
+        html: null,
+        inReplyTo: null,
+        references: [],
+        replyToMessageId: null,
+      });
+      const { mintApprovalToken } = await import('../../src/engine/approval-token.js');
+      const minted = mintApprovalToken(SECRET, 'sales', draft.id, draft.contentHash);
+
+      const view = await core.jobSubmitDraft({
+        account_id: 'sales',
+        draft_id: draft.id,
+        approval_token: minted.token,
+      });
+      expect(view.status).toBe('QUEUED');
+      // The token hash is now registered in the shared DB ledger, unconsumed.
+      const { hashToken } = await import('../../src/engine/jobs.js');
+      const ledgerRow = await db.get('SELECT used_at, approved_by FROM pending_actions WHERE token_hash = ?', hashToken(minted.token));
+      expect(ledgerRow).toBeDefined();
+      expect(ledgerRow?.used_at).toBeNull();
+      expect(String(ledgerRow?.approved_by)).toBe('approval-cli-hmac');
+
+      // Duplicate submit with the SAME token (before the worker consumed it)
+      // hits the PRIMARY KEY binding and is refused — one token, one job.
+      await expect(core.jobSubmitDraft({
+        account_id: 'sales',
+        draft_id: draft.id,
+        approval_token: minted.token,
+      })).rejects.toThrow(/already_bound_to_a_job/);
+
+      // Worker claims and sends; the fallback DB-ledger consume succeeds once.
+      const processed = await worker.tick();
+      expect(processed).toBe(1);
+      const sentJob = await jobs.get(view.job_id);
+      expect(sentJob.status).toBe('SENT');
+      const consumed = await db.get('SELECT used_at FROM pending_actions WHERE token_hash = ?', hashToken(minted.token));
+      expect(consumed?.used_at).not.toBeNull();
+      // The draft is marked sent for replay protection.
+      const sentDraft = await core.drafts.get('sales', draft.id);
+      expect(sentDraft.status).toBe('sent');
+    } finally {
+      if (originalSecret === undefined) delete process.env.APPROVAL_TOKEN_SECRET;
+      else process.env.APPROVAL_TOKEN_SECRET = originalSecret;
+    }
+  });
+});

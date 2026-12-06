@@ -11,6 +11,7 @@ import type { Logger } from '../core/logger.js';
 import type { SendPolicy } from '../core/policy.js';
 import type { OutgoingMessage, SendReceipt } from '../core/types.js';
 import type { SendBudget } from './send-budget.js';
+import { consumeApprovalByHashFromDb } from './db-approvals.js';
 
 /**
  * Engine worker — the ONLY component that performs SMTP sends.
@@ -154,6 +155,24 @@ export class EngineWorker {
     switch (outcome.kind) {
       case 'sent': {
         await this.jobs.markSent(job.jobId, outcome.providerMessageId ?? null, nowIso());
+        // V0.4.4: mark the draft sent so replay protection (DRAFT_ALREADY_SENT)
+        // holds even if the approval ledger row is consumed separately.
+        if (job.draftId !== null) {
+          try {
+            await this.drafts.markSent(job.accountId, job.draftId, {
+              providerMessageId: outcome.providerMessageId ?? null,
+              accepted: [],
+              rejected: [],
+              response: '250 OK (engine send)',
+              partial: false,
+              sentAt: nowIso(),
+            });
+          } catch (markError) {
+            // A draft already marked sent by a concurrent path is fine; anything
+            // else is logged but must not fail the completed SMTP send.
+            this.logger.warn('draft_mark_sent_failed', { job_id: job.jobId, error: String(markError).slice(0, 200) });
+          }
+        }
         await this.registry.recordSendSuccess(job.accountId);
         await this.recordOutboundMessage(job, outcome.providerMessageId ?? null);
         this.logger.info('job_sent', {
@@ -232,14 +251,30 @@ export class EngineWorker {
         references: draft.references,
         ...(draft.attachments === undefined ? {} : { attachments: draft.attachments }),
       };
-      // Consume the human approval token bound to this draft.
+      // Consume the human approval token bound to this draft. V0.4.4: when
+      // the configured approval service is a different backend (daemon file
+      // ledger) and the token was registered in the shared DB ledger by
+      // jobSubmitDraft (stateless engine HMAC), fall back to the DB ledger.
       if (job.approvalTokenHash !== null) {
-        await this.approvals.consumeByHash({
-          accountId: job.accountId,
-          draftId: job.draftId,
-          contentHash: draft.contentHash,
-          tokenHash: job.approvalTokenHash,
-        });
+        try {
+          await this.approvals.consumeByHash({
+            accountId: job.accountId,
+            draftId: job.draftId,
+            contentHash: draft.contentHash,
+            tokenHash: job.approvalTokenHash,
+          });
+        } catch (error) {
+          if (isEmailMcpError(error) && error.code === 'APPROVAL_INVALID') {
+            await consumeApprovalByHashFromDb(this.db, {
+              accountId: job.accountId,
+              draftId: job.draftId,
+              contentHash: draft.contentHash,
+              tokenHash: job.approvalTokenHash,
+            });
+          } else {
+            throw error;
+          }
+        }
       } else {
         return { kind: 'failed', errorCode: 'APPROVAL_REQUIRED', message: 'draft send requires an approval token' };
       }
