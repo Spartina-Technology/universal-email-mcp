@@ -3,7 +3,7 @@
  * refused with SEND_DISABLED, no budget/allowlist env remains visible, and
  * read-only capabilities (IMAP sync, MCP, Console) keep working.
  */
-import { ACCOUNT_ID, callTool, expectToolError, record, maskAddress, finish } from './lib.mjs';
+import { ACCOUNT_ID, callTool, expectToolError, record, finish } from './lib.mjs';
 
 // 1. policy state
 const accounts = await callTool('email_accounts_list', {});
