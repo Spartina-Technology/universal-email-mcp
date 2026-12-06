@@ -1,0 +1,54 @@
+# V0.4.4 — 受控发送闭环运维通道（GitHub runner 公网客户端）。
+# 校园网无法直连 *.vercel.app，所有远程 MCP / REST 操作在 runner 上执行。
+#
+# 与 email-live-acceptance 的区别：该 workflow 只跑只读验收；本 workflow 通过
+# `script` 入参执行 scripts/v044/ 下的具体闭环脚本（状态核验、恢复滞留邮件、
+# 发送边界负测试、TEST-01..04 真实发送、状态管理、禁发验证）。
+#
+# 安全边界（全部由部署环境注入的 env + 数据库持久化计数强制）：
+#   - EMAIL_ENABLE_SEND / EMAIL_RECIPIENT_ALLOWLIST / EMAIL_SEND_SUBMISSION_LIMIT
+#     / EMAIL_SEND_WINDOW_KEY / EMAIL_SEND_AUTHORIZATION_EXPIRES_AT 仅在生产
+#     Runtime 中生效，本 workflow 不注入任何发送开关。
+#   - CONSOLE_SESSION_SECRET 仅用于在 runner 上 mint HMAC 审批 Token
+#     （等效于 Owner 的 approve CLI），不回显、不落日志。
+name: email-mcp-ops
+
+on:
+  workflow_dispatch:
+    inputs:
+      script:
+        description: 'scripts/v044/ 下要执行的脚本文件名（不含路径），如 status.mjs'
+        required: true
+        type: string
+      base_url:
+        description: '目标部署 Base URL（默认固定生产域）'
+        default: 'https://spartina-tech.vercel.app'
+      run_id:
+        description: '本轮测试 Run ID（写入测试邮件 Subject / idempotency key，避免重复）'
+        default: 'v044'
+
+permissions: {}
+
+jobs:
+  ops:
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+
+      - name: Install and build (approve token minting needs the engine modules)
+        run: npm ci --no-audit --no-fund && npm run build
+
+      - name: Run ops script
+        env:
+          BASE_URL: ${{ github.event.inputs.base_url }}
+          RUN_ID: ${{ github.event.inputs.run_id }}
+          API_TOKEN: ${{ secrets.EMAIL_ENGINE_API_TOKEN }}
+          CONSOLE_SESSION_SECRET: ${{ secrets.CONSOLE_SESSION_SECRET }}
+          ACCOUNT_ID: jinhong-sales
+          EMAIL_ADDR: jinhong.sales@spartina.tech
+        run: node "scripts/v044/${{ github.event.inputs.script }}"
