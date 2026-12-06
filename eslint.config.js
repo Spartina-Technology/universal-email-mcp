@@ -31,6 +31,8 @@ export default tseslint.config(
     languageOptions: { sourceType: 'commonjs', globals: globals.node },
     rules: {
       'no-console': 'off',
+      // CommonJS 文件按定义使用 require，TS 推荐规则集不适用
+      '@typescript-eslint/no-require-imports': 'off',
     },
   },
   {
