@@ -1,6 +1,6 @@
 # V042 云端部署与验收报告 — FINAL（2026-12-06）
 
-分支：feat/enterprise-email-engine-v0.2 ｜ PR #3 开放 ｜ 最终提交：fbddae7（CI 链 799abba→fbddae7）
+分支：feat/enterprise-email-engine-v0.2 ｜ PR #3 开放 ｜ 最终提交：55a22ff（CI success 47627945902 + deploy success 47627945787）
 
 ## 结论一览
 
@@ -8,11 +8,11 @@
 |----|------|------|
 | Vercel Token | PASS | 受限 Access Token（vcp_）；Scope 确认 spartina-tech（slug 探测 RESOLVED_TEAM_SCOPE） |
 | GitHub Secrets | PASS（5/7 有效） | VERCEL_TOKEN、EMAIL_ENGINE_API_TOKEN、CRON_SECRET、CONSOLE_SESSION_SECRET、CONSOLE_PASSWORD 有效；NEON_DATABASE_URL 已从未脱敏的 backend/.env 副本修复；EMAIL_JINHONG_CLIENT_PASSWORD 仍损坏（唯一来源被环境脱敏，见阻塞） |
-| Preview Deployment | PASS | run 47627048365（NEON 修复后）+ run fbddae7（MCP client 验证）全绿 |
-| Preview URL | PASS | https://spartina-tech-3hz2186jt-spartina-tech.vercel.app（每次部署生成新 URL） |
-| MCP URL | PASS | https://spartina-tech-3hz2186jt-spartina-tech.vercel.app/mcp（Bearer EMAIL_ENGINE_API_TOKEN） |
-| REST API | PASS | https://spartina-tech-3hz2186jt-spartina-tech.vercel.app/api/v1/* |
-| Console | PASS | https://spartina-tech-3hz2186jt-spartina-tech.vercel.app/console/login（CONSOLE_PASSWORD） |
+| Preview Deployment | PASS | run 47627945787 全绿（boot/health/隔离/禁发/MCP/MCP-client 全部通过）|
+| Preview URL | PASS | https://spartina-tech-99zs3a0m4-spartina-tech.vercel.app（每次部署生成新 URL） |
+| MCP URL | PASS | https://spartina-tech-99zs3a0m4-spartina-tech.vercel.app/mcp（Bearer EMAIL_ENGINE_API_TOKEN） |
+| REST API | PASS | https://spartina-tech-99zs3a0m4-spartina-tech.vercel.app/api/v1/* |
+| Console | PASS | https://spartina-tech-99zs3a0m4-spartina-tech.vercel.app/console/login（CONSOLE_PASSWORD） |
 | 数据库隔离 | PASS | `system/health` 实测 `database = email_engine_preview@ep-spring-smoke-b709pg2j-pooler.c-13.us-east-1.aws.neon.tech`；boot 显示 `has_production_db: false` |
 | 禁用发送 | PASS | `policy.global_send_enabled = false`（云端实测）；preview 环境无 EMAIL_ENABLE_SEND |
 | MCP initialize | PASS | serverInfo.name = universal-email-mcp（云端实测） |
@@ -43,7 +43,7 @@ MCP client session OK (initialize → tools/list → 2 tool calls → close)
 ```toml
 # Codex（~/.codex/config.toml）
 [mcp_servers.universal-email-engine]
-url = "https://spartina-tech-3hz2186jt-spartina-tech.vercel.app/mcp"
+url = "https://spartina-tech-99zs3a0m4-spartina-tech.vercel.app/mcp"
 experimental_use_rmcp_client = true
 
 [mcp_servers.universal-email-engine.http_headers]
@@ -52,7 +52,7 @@ Authorization = "Bearer <EMAIL_ENGINE_API_TOKEN>"
 
 ```json
 // TRAE-CN / OpenCode（mcpServers）
-{ "universal-email-engine": { "url": "https://spartina-tech-3hz2186jt-spartina-tech.vercel.app/mcp",
+{ "universal-email-engine": { "url": "https://spartina-tech-99zs3a0m4-spartina-tech.vercel.app/mcp",
   "headers": { "Authorization": "Bearer <EMAIL_ENGINE_API_TOKEN>" } } }
 ```
 
