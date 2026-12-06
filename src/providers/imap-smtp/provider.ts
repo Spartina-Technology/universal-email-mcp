@@ -396,15 +396,22 @@ export class ImapSmtpProvider implements EmailProvider {
       const verified = !stillInSource;
 
       // Best-effort: locate the message's new UID in the destination mailbox via
-      // its original Message-ID header.
+      // its original Message-ID header. NetEase SEARCH is unavailable (always
+      // empty), so scan the newest UID window instead.
       let destinationUid: number | null = null;
       let destinationUidValidity: string | null = null;
       try {
         const state = await this.imap.openMailbox(destinationFolder);
         destinationUidValidity = state.uidValidity;
         if (originalMessageIdHeader !== null) {
-          const uids = await this.imap.searchUids({ query: originalMessageIdHeader, limit: 1 });
-          destinationUid = uids[0] ?? null;
+          const windowUids = await this.imap.listUids({ limit: 25 });
+          const raws = await this.imap.fetchMessages(windowUids);
+          for (const candidate of raws) {
+            if (ImapSmtpProvider.extractMessageIdHeader(candidate.source) === originalMessageIdHeader) {
+              destinationUid = candidate.uid;
+              break;
+            }
+          }
         }
       } catch {
         destinationUid = null;

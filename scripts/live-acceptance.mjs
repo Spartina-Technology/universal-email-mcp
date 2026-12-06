@@ -628,9 +628,19 @@ mrow('email_mailbox_reply (prepare draft, never sends)', 'Neon draft',
 const mforward = freshId
   ? await callTool('email_mailbox_forward', { account_id: ACCOUNT_ID, message_id: freshId, to: [EMAIL_ADDR], text: 'acceptance prep forward draft - not sent' })
   : { ok: false, error: 'no message' };
+// NetEase auto-sort may invalidate the reference between reply and forward;
+// one safe retry with a freshly listed message (forward prepares a draft only).
+const mforwardFinal = !mforward.ok && /no valid|stale|no longer/i.test(String(mforward.error))
+  ? await (async () => {
+      const retryId = (await freshInboxId())?.id ?? null;
+      return retryId
+        ? await callTool('email_mailbox_forward', { account_id: ACCOUNT_ID, message_id: retryId, to: [EMAIL_ADDR], text: 'acceptance prep forward draft - not sent' })
+        : mforward;
+    })()
+  : mforward;
 mrow('email_mailbox_forward (prepare draft, never sends)', 'Neon draft',
-  freshId ? (mforward.ok ? 'PASS' : 'FAIL') : 'SKIP',
-  mforward.ok ? `draft_id=${sanitizeText(String(mforward.json.draft_id || mforward.json.draft?.draft_id || ''), 40)}` : sanitizeText(mforward.error || 'no message', 100));
+  freshId ? (mforwardFinal.ok ? 'PASS' : 'FAIL') : 'SKIP',
+  mforwardFinal.ok ? `draft_id=${sanitizeText(String(mforwardFinal.json.draft_id || mforwardFinal.json.draft?.draft_id || ''), 40)}` : sanitizeText(mforwardFinal.error || 'no message', 100));
 
 // --- live write tools: flag set + revert, move + move back ----------------------
 // NetEase auto-sorts mail (INBOX -> 垃圾邮件/广告邮件) mid-session, invalidating
