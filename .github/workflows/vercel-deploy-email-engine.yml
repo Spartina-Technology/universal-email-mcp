@@ -317,6 +317,9 @@ jobs:
           [[ "$count" == "27" ]] || { echo "::error::tools/list 返回 ${count} 个工具（应为 27）"; cat /tmp/tools.json; exit 1; }
           jq -r '.result.tools[].name' /tmp/tools.json | sed 's/^/   - /'
           echo "4) MCP tools/list OK (27 tools)"
+          # 5) 真实 MCP 客户端会话（@modelcontextprotocol/sdk）：完整握手 + 工具调用
+          MCP_URL="${url}/mcp" node scripts/mcp-client-validate.mjs
+          echo "5) real MCP client session OK"
 
   # ------------------------------------------------------------- production
   production:
