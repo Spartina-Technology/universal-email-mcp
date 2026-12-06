@@ -10,7 +10,6 @@
  * regardless of which signature the runtime picks.
  */
 
-// eslint-disable-next-line @typescript-eslint/no-require-imports
 let bundleModule;
 try {
   bundleModule = require('./serverless.cjs');
