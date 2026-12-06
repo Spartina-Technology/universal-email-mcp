@@ -93,6 +93,24 @@ export async function rest(method, path, body) {
 }
 
 /**
+ * Drive the engine job queue directly (same call the 5-minute scheduler
+ * makes). GitHub schedule ticks are heavily delayed, so send scripts invoke
+ * this after job submission. One call processes a finite batch (max 10 jobs,
+ * 55s deadline server-side).
+ */
+export async function cronDispatch() {
+  const secret = process.env.CRON_SECRET || '';
+  if (secret.trim().length === 0) throw new Error('CRON_SECRET missing on the runner');
+  const resp = await fetch(`${BASE_URL}/api/v1/cron/dispatch`, {
+    method: 'POST',
+    headers: { Authorization: `Bearer ${secret}`, 'Content-Type': 'application/json' },
+    body: '{}',
+  });
+  const json = await resp.json().catch(() => ({}));
+  return { status: resp.status, json };
+}
+
+/**
  * Mint a stateless engine approval token (umanual HMAC) — identical format to
  * src/engine/approval-token.ts mintApprovalToken(). Executed on the runner,
  * out-of-band from the AI agent, with the Owner-authorized secret.
@@ -126,7 +144,8 @@ export async function createApprovedDraft(draftArgs) {
   return { draftId, contentHash, draft };
 }
 
-/** Submit an approved draft for sending and poll the job to a terminal state. */
+/** Submit an approved draft for sending and poll the job to a terminal state,
+ * driving the queue with cronDispatch while waiting. */
 export async function sendAndWait(accountId, draftId, token, idempotencyKey, { timeoutMs = 240_000 } = {}) {
   const sent = await callTool('email_send', {
     account_id: accountId,
@@ -138,8 +157,18 @@ export async function sendAndWait(accountId, draftId, token, idempotencyKey, { t
   if (!jobId) throw new Error(`email_send returned no job id: ${sent.text.slice(0, 300)}`);
   const deadline = Date.now() + timeoutMs;
   let job = null;
+  let lastDispatchAt = 0;
   while (Date.now() < deadline) {
-    await new Promise((resolve) => setTimeout(resolve, 8000));
+    if (Date.now() - lastDispatchAt > 25_000) {
+      try {
+        const d = await cronDispatch();
+        console.log(`[dispatch] HTTP ${d.status} processed=${JSON.stringify(d.json?.stats ?? d.json).slice(0, 120)}`);
+      } catch (error) {
+        console.log(`[dispatch] failed: ${String(error).slice(0, 120)}`);
+      }
+      lastDispatchAt = Date.now();
+    }
+    await new Promise((resolve) => setTimeout(resolve, 6000));
     const status = await callTool('email_job_status', { job_id: jobId });
     job = status.json.job ?? status.json;
     const state = String(job.status ?? '');
