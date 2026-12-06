@@ -604,16 +604,32 @@ mrow('email_job_cancel (unknown id => NOT_FOUND)', 'Neon', !jcancel.ok ? 'PASS' 
 // changed (synced flags, UID churn) since the read-only section ran.
 const freshList = await callTool('email_mailbox_list', { account_id: ACCOUNT_ID, limit: 5 });
 const freshMessages = Array.isArray(freshList.json.messages) ? freshList.json.messages : [];
-const freshId = freshMessages[0]?.message_id ?? readMessageId;
+let freshId = freshMessages[0]?.message_id ?? readMessageId;
 record('C-write fresh INBOX re-list', freshList.ok && freshMessages.length > 0 ? 'PASS' : 'FAIL',
   `count=${freshMessages.length} uid_ref=${sanitizeText(String(freshId), 30)}`);
 
 if (freshId) {
-  const reread1 = await callTool('email_mailbox_read', { account_id: ACCOUNT_ID, message_id: freshId });
-  const reread2 = await callTool('email_mailbox_read', { account_id: ACCOUNT_ID, message_id: freshId });
-  const fp1 = bodyFingerprint(reread1.json.message?.text);
-  const fp2 = bodyFingerprint(reread2.json.message?.text);
-  record('B18b fresh-id re-read consistency', reread1.ok && reread2.ok && fp1 === fp2 ? 'PASS' : 'FAIL', fp1);
+  let consistent = false;
+  let detail = '';
+  let currentId = freshId;
+  for (let attempt = 0; attempt < 2 && !consistent; attempt += 1) {
+    const reread1 = await callTool('email_mailbox_read', { account_id: ACCOUNT_ID, message_id: currentId });
+    const reread2 = await callTool('email_mailbox_read', { account_id: ACCOUNT_ID, message_id: currentId });
+    const fp1 = bodyFingerprint(reread1.json.message?.text);
+    const fp2 = bodyFingerprint(reread2.json.message?.text);
+    if (reread1.ok && reread2.ok && fp1 === fp2) {
+      consistent = true;
+      detail = fp1;
+    } else if (attempt === 0) {
+      const retry = (await freshInboxId())?.id;
+      if (!retry) { detail = 'INBOX empty on retry'; break; }
+      currentId = retry;
+      if (retry !== freshId) freshId = retry;
+    } else {
+      detail = `attempt2: ${fp1}`;
+    }
+  }
+  record('B18b fresh-id re-read consistency', consistent ? 'PASS' : 'FAIL', detail);
 } else {
   record('B18b fresh-id re-read consistency', 'SKIP', 'no fresh message');
 }
@@ -621,9 +637,19 @@ if (freshId) {
 const mreply = freshId
   ? await callTool('email_mailbox_reply', { account_id: ACCOUNT_ID, message_id: freshId, text: 'acceptance prep reply draft - not sent' })
   : { ok: false, error: 'no message' };
+// Same auto-sort race: one safe retry with a freshly listed message.
+const mreplyFinal = !mreply.ok && /no valid|stale|no longer/i.test(String(mreply.error))
+  ? await (async () => {
+      const retryId = (await freshInboxId())?.id ?? null;
+      if (retryId) freshId = retryId;
+      return retryId
+        ? await callTool('email_mailbox_reply', { account_id: ACCOUNT_ID, message_id: retryId, text: 'acceptance prep reply draft - not sent' })
+        : mreply;
+    })()
+  : mreply;
 mrow('email_mailbox_reply (prepare draft, never sends)', 'Neon draft',
-  readMessageId ? (mreply.ok ? 'PASS' : 'FAIL') : 'SKIP',
-  mreply.ok ? `draft_id=${sanitizeText(String(mreply.json.draft_id || mreply.json.draft?.draft_id || ''), 40)}` : sanitizeText(mreply.error || 'no message', 100));
+  freshId ? (mreplyFinal.ok ? 'PASS' : 'FAIL') : 'SKIP',
+  mreplyFinal.ok ? `draft_id=${sanitizeText(String(mreplyFinal.json.draft_id || mreplyFinal.json.draft?.draft_id || ''), 40)}` : sanitizeText(mreplyFinal.error || 'no message', 100));
 
 const mforward = freshId
   ? await callTool('email_mailbox_forward', { account_id: ACCOUNT_ID, message_id: freshId, to: [EMAIL_ADDR], text: 'acceptance prep forward draft - not sent' })
