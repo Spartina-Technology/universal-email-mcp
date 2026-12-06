@@ -1,0 +1,34 @@
+# V0.4.3 — 网易真实邮箱接入验收（GitHub runner 公网客户端）。
+# 校园网无法直连 *.vercel.app，所有远程验收在 runner 上执行。
+# 仅使用已授权的只读操作；发送闭环需 Owner 指定授权测试收件人后另行授权。
+name: email-live-acceptance
+
+on:
+  workflow_dispatch:
+    inputs:
+      base_url:
+        description: '目标部署 Base URL（默认最近一次 production 部署）'
+        default: 'https://spartina-tech-gc30m197u-spartina-tech.vercel.app'
+
+permissions: {}
+
+jobs:
+  live-acceptance:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+
+      - name: Install dependencies
+        run: npm ci --no-audit --no-fund
+
+      - name: Live mailbox acceptance (sanitized evidence)
+        env:
+          BASE_URL: ${{ github.event.inputs.base_url }}
+          API_TOKEN: ${{ secrets.EMAIL_ENGINE_API_TOKEN }}
+        run: node scripts/live-acceptance.mjs
