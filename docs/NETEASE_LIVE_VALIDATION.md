@@ -1,10 +1,38 @@
-# NETEASE_LIVE_VALIDATION.md — 网易真实邮箱接入验收（V0.4.3 FINAL）
+# NETEASE_LIVE_VALIDATION.md — 网易真实邮箱接入验收（V0.4.4 FINAL）
 
 日期：2026-12-06 ｜ 分支：feat/enterprise-email-engine-v0.2 ｜ PR #3 开放
 生产验收环境：**https://spartina-tech.vercel.app**（项目固定生产域，自动指向最新 production 部署；
 `global_send_enabled=false`，独立库 `email_engine`）
 验收执行环境：GitHub-hosted runner（校园网对 *.vercel.app 做 TLS 拦截，本机无法直连）
-**最终验收记录：run 47653546222 —— 62 PASS / 0 FAIL / 0 SKIP，退出码 0**
+
+## V0.4.4 增量（受控真实发送闭环）
+
+完整报告见 [V044_FINAL_ACCEPTANCE.md](V044_FINAL_ACCEPTANCE.md)。摘要：
+
+- **受控真实发送 3/5 次提交全部 SENT**（TEST-01 正文 / TEST-03 转发 / TEST-04 附件），
+  Message-ID 与 Sent 文件夹 IMAP 复核一致；附件 SHA256 回读一致（`f7f50df4a9faab3e…`）。
+- **发送边界负测试全 PASS**（run 47661778158）：非 Allowlist 收件人拒绝、伪造 Token 拒绝、
+  内容变更失效、收件人交换拒绝，0 预算消耗。
+- **持久化提交预算**（send_budget + send_submissions 表，schema v4）：重试计入、并发安全、
+  窗口 key 重置、60 分钟授权自动过期——已由真实环境验证（禁发负测试 `SEND_DISABLED`）。
+- **修复**：engine 模式无状态 HMAC 审批 token 现已原子登记 DB 账本（首次真实发送暴露的缺陷，
+  否则 worker 永远 FAILED）；worker 补齐 cc/bcc Allowlist 检查；发送成功后 draft 标记 sent。
+- **部署 workflow 修复**：Vercel env 删除按 env ID 执行（key-based DELETE 曾静默失败，
+  导致禁发部署残留发送开关——现已 5 个 env 全部 HTTP 200 删除并经 runtime 验证）。
+- **邮箱恢复（P0）**：V0.4.3 遗留在「已删除」的系统退信邮件（2026-12-03T18:32:03Z）已确认
+  回到 INBOX（run 47660108000）；其他邮件一律未动。
+- **最终状态**：`global_send_enabled=false`（runtime 实测），pendingJobs=0，sentTotal=3，
+  预算窗口已过期失效，无遗留测试任务；PR #3 保持 OPEN。
+- **待 Owner 输入**：Gmail 确认实际收件 + 回复 `V044 REPLY CONFIRMED`（TEST-02 回复闭环，
+  剩余额度 2 次，需按手册重开受控窗口）。
+
+**历史基线：V0.4.3 run 47653546222 —— 62 PASS / 0 FAIL / 0 SKIP**
+
+---
+
+# 附录：V0.4.3 验收原文
+
+
 
 ## 1. 账号注册（P0-03）— PASS
 

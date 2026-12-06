@@ -1,34 +1,47 @@
-# OWNER_HANDOVER_CN.md — Universal Email MCP Owner 交接手册（V0.4.3 FINAL）
+# OWNER_HANDOVER_CN.md — Universal Email MCP Owner 交接手册（V0.4.4 FINAL）
 
 更新：2026-12-06 ｜ 分支：feat/enterprise-email-engine-v0.2 ｜ PR #3 开放（勿合并）
+
+> V0.4.4 增量摘要：受控真实发送闭环已完成（3 封测试邮件 SENT + Sent 文件夹复核 +
+> 附件 SHA256 回读一致 + 发送边界负测试全 PASS）；发送授权窗口已到期并恢复默认禁发
+> （runtime 实测 `SEND_DISABLED`）。完整证据见 [V044_FINAL_ACCEPTANCE.md](V044_FINAL_ACCEPTANCE.md)。
+> **当前唯一待办**见下方「Owner 待办」。
 
 ## 一、当前系统状态
 
 | 组件 | 状态 | 说明 |
 |------|------|------|
-| Production 部署 | ✅ 运行中 | 独立库 `email_engine`，`global_send_enabled=false`（默认禁发） |
+| Production 部署 | ✅ 运行中 | 独立库 `email_engine`，`global_send_enabled=false`（默认禁发，最终部署 `dpl_FK6oRrx3cPiLzBaHht2Cti4s7K2k`） |
 | **固定生产域** | ✅ | **https://spartina-tech.vercel.app**（自动指向最新 production 部署，无需再追随机 URL） |
 | Remote MCP | ✅ | `https://spartina-tech.vercel.app/mcp`，Bearer `EMAIL_ENGINE_API_TOKEN`，27 个工具 |
 | REST API | ✅ | `https://spartina-tech.vercel.app/api/v1/*`（Bearer） |
 | Console | ✅ | https://spartina-tech.vercel.app/console/login（密码 = `engine-runtime-secrets.txt` 的 CONSOLE_PASSWORD） |
 | 真实邮箱账号 | ✅ 已注册 | `jinhong-sales`（jinhong 项目，netease-enterprise 预设） |
 | **网易 IMAP** | ✅ **认证成功** | runner 直连 LOGIN OK；真实文件夹/收发件/搜索/正文/附件/线程全部可读 |
-| **网易 SMTP** | ✅ **认证成功** | TLS 465 + EHLO + AUTH → 235（未提交任何邮件） |
-| 最终验收 | ✅ 全绿 | run 47653546222：**62 PASS / 0 FAIL / 0 SKIP**（含 Console 8 项） |
-| Engine 独立运行 | ✅ | scheduler 每 5 分钟 cron（run 47653166426 success，6 任务全 2xx）+ 每日报告 |
+| **网易 SMTP** | ✅ **认证成功** | TLS 465 + AUTH；V0.4.4 已完成 3 封受控真实发送（250 Accepted + Sent 文件夹复核） |
+| **受控发送护栏** | ✅ 已验证 | Allowlist（提交+worker 双重、含 cc/bcc）+ 持久化提交预算 + 60min 自动过期 |
+| 最终验收 | ✅ 全绿 | V0.4.3 基线 run 47653546222（62 PASS）；V0.4.4 增量与最终回归 run 47671993322（59 PASS / 0 FAIL / 3 SKIP） |
+| Engine 独立运行 | ✅ | scheduler 每 5 分钟 cron + 每日报告；测试后无遗留发送任务（pendingJobs=0） |
 
 Preview 部署同体系运行（独立库 `email_engine_preview`，无真实邮箱凭证）。
 
 ## 二、Owner 待办（1 项）
 
-**指定一个授权测试收件人邮箱**（P0-06/P3 唯一剩余项）：
+**在 Gmail（yuyingda76@gmail.com）确认 TEST-01 收件并回复**（TEST-02 回复闭环的唯一剩余项）：
+
+1. 打开 Gmail，找到主题 **`[Universal Email MCP V0.4.4 TEST] 01 — SMTP Delivery (v044-01t2)`**（发件人 jinhong.sales@spartina.tech，约 14:58 UTC 到达）。
+2. 确认收到后**回复**该邮件，正文写 **`V044 REPLY CONFIRMED`**。
+3. （可选）回复时附上邮件中的 `universal-email-mcp-v044-test.txt`，可同时补齐真实 INBOX 附件读取验收。
+4. 回复后通知 Agent：按 [V044_FINAL_ACCEPTANCE.md §F](V044_FINAL_ACCEPTANCE.md) 重开受控窗口（剩余额度 2 次 SMTP 提交，60 分钟自动过期，结束自动恢复禁发）并执行 `email-mcp-ops` workflow（script=test02-reply.mjs）。
 
 告知该邮箱后，Agent 将：
 1. 以 `EMAIL_RECIPIENT_ALLOWLIST=<该地址>` + `enable_production_send=true` 部署一次；
 2. 执行草稿 → approve CLI（engine HMAC 模式）→ 真实发送 → 送达确认 → 回复/转发/附件 → Sent 同步核对；
 3. 测试完成后立即恢复默认禁发。
 
-> 若验收期移入"已删除"的 1 封 INBOX 邮件需要恢复：用 `email_message_move`（destination=INBOX）即可。
+> 上述流程已在 V0.4.4 完成首轮执行（收件人 yuyingda76@gmail.com，3/5 次提交，窗口已自动过期）；
+> 剩余 TEST-02 回复闭环按「Owner 待办」重开窗口即可。历史上移入「已删除」的 INBOX 邮件
+> 已确认恢复（详见 V044_FINAL_ACCEPTANCE.md §C）。
 
 ## 三、概念区分（防止误操作）
 

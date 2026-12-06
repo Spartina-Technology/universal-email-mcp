@@ -142,6 +142,9 @@ Environment variables:
 | `EMAIL_MCP_DATA_DIR` | `~/.universal-email-mcp` | Local drafts and approval ledger |
 | `EMAIL_ENABLE_SEND` | `false` | Global send switch; must be `true` together with the per-account flag |
 | `EMAIL_RECIPIENT_ALLOWLIST` | unset | Comma-separated exact addresses and/or `@domain` entries |
+| `EMAIL_SEND_SUBMISSION_LIMIT` | unset | V0.4.4: hard cap of SMTP submissions per authorization window (durable counter in the engine DB, retries included, concurrency-safe) |
+| `EMAIL_SEND_WINDOW_KEY` | unset | V0.4.4: identifies the current submission window; a new key resets the counter (e.g. a fresh test authorization) |
+| `EMAIL_SEND_AUTHORIZATION_EXPIRES_AT` | unset | V0.4.4: ISO timestamp; after it every send path (submit + worker) refuses with `SEND_AUTHORIZATION_EXPIRED` until redeployed |
 | `EMAIL_SEND_RATE_LIMIT_PER_MINUTE` | `10` | Per-account send attempts per minute |
 | `EMAIL_SEND_MAX_RECIPIENTS` | `20` | Maximum recipients across To/Cc/Bcc |
 | `EMAIL_APPROVAL_TTL_SECONDS` | `900` | Approval lifetime (max 3600) |
