@@ -726,6 +726,68 @@ mrow('email_mailbox_search', 'live IMAP',
   results.some((r) => r.step.startsWith('B8') && r.status === 'PASS') || results.some((r) => r.step.startsWith('B9') && r.status === 'PASS') ? 'PASS' : 'FAIL',
   'see B8/B9/B10 searches');
 
+// ===========================================================================
+// Section D — P2 Console acceptance (real password login, server-rendered data)
+// ===========================================================================
+console.log('=== Section D: console acceptance (P2) ===');
+const CONSOLE_PASSWORD = process.env.CONSOLE_PASSWORD || '';
+if (CONSOLE_PASSWORD.length === 0) {
+  record('D1 console login', 'SKIP', 'CONSOLE_PASSWORD not injected into the workflow');
+} else {
+  const anon = await fetch(`${BASE_URL}/console`, { redirect: 'manual' });
+  record('D0 console unauthenticated shows login page',
+    anon.status === 200 && /login|密码/i.test(await anon.text()) ? 'PASS' : 'FAIL',
+    `HTTP ${anon.status}`);
+
+  const login = await fetch(`${BASE_URL}/console/login`, {
+    method: 'POST',
+    redirect: 'manual',
+    headers: { 'Content-Type': 'application/x-www-form-urlencoded' },
+    body: new URLSearchParams({ password: CONSOLE_PASSWORD }).toString(),
+  });
+  const setCookie = login.headers.get('set-cookie') ?? '';
+  const cookie = setCookie.split(';')[0];
+  record('D1 console password login issues session cookie',
+    login.status === 302 && cookie.length > 0 ? 'PASS' : 'FAIL',
+    `HTTP ${login.status} cookie=${cookie.length > 0 ? `${cookie.split('=')[0]}=…(${cookie.length} chars)` : 'missing'}`);
+
+  if (cookie.length > 0) {
+    const overview = await fetch(`${BASE_URL}/console/overview`, { headers: { cookie } });
+    const overviewText = await overview.text();
+    record('D2 console overview renders real account data',
+      overview.status === 200 && overviewText.includes(ACCOUNT_ID) ? 'PASS' : 'FAIL',
+      `HTTP ${overview.status} contains jinhong-sales=${overviewText.includes(ACCOUNT_ID)} global_send=${/disabled/.test(overviewText) ? 'disabled' : 'unknown'}`);
+
+    const accountsPage = await fetch(`${BASE_URL}/console/accounts`, { headers: { cookie } });
+    const accountsText = await accountsPage.text();
+    record('D3 console accounts page consistent with REST accounts_list',
+      accountsPage.status === 200 && accountsText.includes(ACCOUNT_ID) && accountsText.includes('jinhong') ? 'PASS' : 'FAIL',
+      `HTTP ${accountsPage.status} account_id+project_id present`);
+
+    const healthPage = await fetch(`${BASE_URL}/console/health`, { headers: { cookie } });
+    const healthText = await healthPage.text();
+    record('D4 console health page (db identity + send policy)',
+      healthPage.status === 200 ? 'PASS' : 'FAIL',
+      `HTTP ${healthPage.status} db_email_engine=${healthText.includes('email_engine')} send_disabled=${/disabled/i.test(healthText)}`);
+
+    const jobsPage = await fetch(`${BASE_URL}/console/jobs`, { headers: { cookie } });
+    record('D5 console jobs/queue page', jobsPage.status === 200 ? 'PASS' : 'FAIL', `HTTP ${jobsPage.status}`);
+
+    const draftsPage = await fetch(`${BASE_URL}/console/drafts`, { headers: { cookie } });
+    record('D6 console drafts page', draftsPage.status === 200 ? 'PASS' : 'FAIL', `HTTP ${draftsPage.status}`);
+
+    const wrongLogin = await fetch(`${BASE_URL}/console/login`, {
+      method: 'POST',
+      redirect: 'manual',
+      headers: { 'Content-Type': 'application/x-www-form-urlencoded' },
+      body: new URLSearchParams({ password: 'definitely-wrong-password' }).toString(),
+    });
+    record('D7 console rejects wrong password (401 + no cookie)',
+      wrongLogin.status === 401 && (wrongLogin.headers.get('set-cookie') ?? '').length === 0 ? 'PASS' : 'FAIL',
+      `HTTP ${wrongLogin.status}`);
+  }
+}
+
 // --- matrix summary -------------------------------------------------------------
 console.log('\n=== 27-tool capability matrix ===');
 for (const row of matrix) console.log(`${row.status.padEnd(5)} ${row.tool.padEnd(26)} [${row.layer}] ${row.evidence.slice(0, 110)}`);
