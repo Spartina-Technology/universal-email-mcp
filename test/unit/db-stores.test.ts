@@ -314,12 +314,14 @@ describe('cross-instance semantics (shared SQLite database)', () => {
 });
 
 describe('schema readiness', () => {
-  it('creates pending_actions and records schema_version 3', async () => {
-    const db = await makeDb('schema-v3.db');
+  it('creates pending_actions and records schema_version 4', async () => {
+    const db = await makeDb('schema-v4.db');
     const row = await db.get(`SELECT name FROM sqlite_master WHERE type = 'table' AND name = 'pending_actions'`);
     expect(row).toBeDefined();
+    const budgetRow = await db.get(`SELECT name FROM sqlite_master WHERE type = 'table' AND name = 'send_budget'`);
+    expect(budgetRow).toBeDefined();
     const version = await db.get(`SELECT value FROM engine_meta WHERE key = 'schema_version'`);
-    expect(String(version?.value)).toBe('3');
+    expect(String(version?.value)).toBe('4');
     db.close();
   });
 });

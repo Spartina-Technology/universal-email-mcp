@@ -11,6 +11,7 @@ import { EngineWorker } from './worker.js';
 import { InboxSyncService } from './sync.js';
 import { ReportService } from './reports.js';
 import { EngineCore } from './core.js';
+import { SendBudget } from './send-budget.js';
 import { createHttpServer, type HttpServerHandle } from '../http/server.js';
 import { parseBooleanEnv, parsePositiveIntEnv } from './env.js';
 import { createLogger } from '../core/logger.js';
@@ -74,6 +75,8 @@ export async function startEngine(options: {
   const grants = new GrantService(db);
   const jobs = new JobQueue(db, grants);
   const events = new EventService(db);
+  // V0.4.4 P1-02: durable submission budget / authorization expiry (env-driven).
+  const budget = SendBudget.fromEnv(env);
 
   const worker = new EngineWorker({
     db,
@@ -82,6 +85,7 @@ export async function startEngine(options: {
     drafts: services.drafts,
     approvals: services.approvals,
     policy: services.policy,
+    budget,
     events,
     logger,
     options: {
@@ -125,6 +129,7 @@ export async function startEngine(options: {
     drafts: services.drafts,
     approvals: services.approvals,
     policy: services.policy,
+    budget,
     logger,
   });
 

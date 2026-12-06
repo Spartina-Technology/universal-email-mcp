@@ -13,6 +13,7 @@ import type { Draft } from '../core/draft-store.js';
 import type { DraftStore } from '../core/draft-store.js';
 import type { ApprovalService } from '../core/approval.js';
 import type { SendPolicy } from '../core/policy.js';
+import type { SendBudget, SendBudgetUsage } from './send-budget.js';
 import type { Logger } from '../core/logger.js';
 import { dedupeAddresses, wireAddress, wireSummary, wireDetail } from '../core/wire.js';
 import {
@@ -42,6 +43,7 @@ export interface EngineCoreDeps {
   drafts: DraftStore;
   approvals: ApprovalService;
   policy: SendPolicy;
+  budget?: SendBudget | null;
   logger: Logger;
 }
 
@@ -74,6 +76,7 @@ export class EngineCore {
   readonly drafts: DraftStore;
   readonly approvals: ApprovalService;
   readonly policy: SendPolicy;
+  readonly budget: SendBudget | null;
   readonly logger: Logger;
 
   constructor(deps: EngineCoreDeps) {
@@ -87,6 +90,7 @@ export class EngineCore {
     this.drafts = deps.drafts;
     this.approvals = deps.approvals;
     this.policy = deps.policy;
+    this.budget = deps.budget ?? null;
     this.logger = deps.logger;
   }
 
@@ -94,9 +98,10 @@ export class EngineCore {
 
   async accountsList(projectId?: string): Promise<Array<Record<string, unknown>>> {
     const accounts = await this.registry.list(projectId);
+    const budgetUsage: SendBudgetUsage | null = this.budget === null ? null : await this.budget.usage(this.db);
     return accounts.map((account) => ({
       ...account,
-      send_policy: this.policy.status(),
+      send_policy: { ...this.policy.status(), ...(budgetUsage === null ? {} : { send_budget: budgetUsage }) },
     }));
   }
 
@@ -229,6 +234,19 @@ export class EngineCore {
     // Gate 1: global + account send switches (SEND_DISABLED when off).
     const resolved = await this.registry.resolvedConfigFor(input.account_id);
     this.policy.assertSendEnabled(resolved);
+    // V0.4.4 P1-02: expired temporary authorization / exhausted submission
+    // budget are refused HERE for immediate feedback; the worker re-checks
+    // both at the actual SMTP boundary.
+    this.budget?.assertWithinAuthorizationWindow();
+    if (this.budget !== null) {
+      const usage = await this.budget.usage(this.db);
+      if (usage.remaining !== null && usage.remaining <= 0) {
+        throw new EmailMcpError(
+          'SEND_BUDGET_EXHAUSTED',
+          `SMTP submission budget exhausted for this window (limit=${usage.limit}, used=${usage.used})`,
+        );
+      }
+    }
     this.policy.assertRecipients([
       ...draft.to.map((address: MailAddress) => address.address),
       ...draft.cc.map((address: MailAddress) => address.address),

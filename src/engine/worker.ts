@@ -10,6 +10,7 @@ import { isEmailMcpError } from '../core/errors.js';
 import type { Logger } from '../core/logger.js';
 import type { SendPolicy } from '../core/policy.js';
 import type { OutgoingMessage, SendReceipt } from '../core/types.js';
+import type { SendBudget } from './send-budget.js';
 
 /**
  * Engine worker — the ONLY component that performs SMTP sends.
@@ -46,6 +47,7 @@ export class EngineWorker {
   private readonly drafts: DraftStore;
   private readonly approvals: ApprovalService;
   private readonly policy: SendPolicy;
+  private readonly budget: SendBudget | null;
   private readonly events: EventService;
   private readonly logger: Logger;
   private readonly options: WorkerOptions;
@@ -60,6 +62,7 @@ export class EngineWorker {
     drafts: DraftStore;
     approvals: ApprovalService;
     policy: SendPolicy;
+    budget?: SendBudget | null;
     events: EventService;
     logger: Logger;
     options: WorkerOptions;
@@ -70,6 +73,7 @@ export class EngineWorker {
     this.drafts = deps.drafts;
     this.approvals = deps.approvals;
     this.policy = deps.policy;
+    this.budget = deps.budget ?? null;
     this.events = deps.events;
     this.logger = deps.logger;
     this.options = deps.options;
@@ -199,8 +203,17 @@ export class EngineWorker {
       return this.defer(job, 'DAILY_LIMIT_REACHED', 'account daily send limit reached');
     }
     // Policy gates still apply (global EMAIL_ENABLE_SEND, recipient allowlist).
+    // V0.4.4 P1-02: the temporary authorization expiry is a hard gate on the
+    // SMTP boundary too — a lapsed test window can never dispatch a job.
     this.policy.assertSendEnabled(await this.registry.resolvedConfigFor(job.accountId));
-    this.policy.assertRecipients(job.payload.to);
+    this.budget?.assertWithinAuthorizationWindow();
+    // V0.4.4 P1-01: the allowlist check must cover EVERY envelope recipient —
+    // cc and bcc included — not just the primary To list.
+    this.policy.assertRecipients([
+      ...job.payload.to,
+      ...(job.payload.cc ?? []),
+      ...(job.payload.bcc ?? []),
+    ]);
 
     let outgoing: OutgoingMessage;
     if (job.draftId !== null) {
@@ -243,6 +256,21 @@ export class EngineWorker {
       };
     }
     this.policy.consumeRateLimit(job.accountId);
+    // V0.4.4 P1-02: atomically consume the durable submission budget BEFORE
+    // talking to SMTP. Retries re-enter sendWithProvider, so every actual
+    // submission counts toward the limit and cannot exceed it under
+    // concurrency (transactional counter in the database).
+    await this.budget?.consumeSubmission(this.db, {
+      jobId: job.jobId,
+      accountId: job.accountId,
+      attempt: job.attempts,
+      subject: outgoing.subject,
+      recipients: [
+        ...outgoing.to.map((address) => address.address),
+        ...outgoing.cc.map((address) => address.address),
+        ...outgoing.bcc.map((address) => address.address),
+      ],
+    });
     const receipt: SendReceipt = await provider.send(outgoing);
     return {
       kind: 'sent',

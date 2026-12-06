@@ -10,6 +10,7 @@ import { EngineCore } from '../engine/core.js';
 import { computeSnapshot } from '../engine/reports.js';
 import { classifyReply } from '../engine/classifier.js';
 import { SendPolicy } from '../core/policy.js';
+import { SendBudget } from '../engine/send-budget.js';
 import { createDbApprovalService, createDbDraftStore } from '../engine/store-factory.js';
 import { createLogger, type Logger } from '../core/logger.js';
 import { nowIso } from '../engine/ids.js';
@@ -74,6 +75,9 @@ async function buildRuntime(env: NodeJS.ProcessEnv, logger: Logger): Promise<Ser
   const jobs = new JobQueue(db, grants);
   const events = new EventService(db);
   const policy = SendPolicy.fromEnv(env);
+  // V0.4.4 P1-02: durable SMTP submission budget + authorization expiry
+  // (env-configured; unset in normal production operation => unlimited/no expiry).
+  const budget = SendBudget.fromEnv(env);
 
   // P0-03: drafts and approval tokens persist in the engine database, not
   // /tmp. Multiple warm instances / concurrent cron invocations observe the
@@ -98,6 +102,7 @@ async function buildRuntime(env: NodeJS.ProcessEnv, logger: Logger): Promise<Ser
     drafts,
     approvals,
     policy,
+    budget,
     events,
     logger,
     options: {
@@ -119,6 +124,7 @@ async function buildRuntime(env: NodeJS.ProcessEnv, logger: Logger): Promise<Ser
     drafts,
     approvals,
     policy,
+    budget,
     logger,
   });
 

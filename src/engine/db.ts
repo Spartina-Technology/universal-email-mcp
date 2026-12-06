@@ -19,7 +19,7 @@ import type { Logger } from '../core/logger.js';
  * is identical to the previous synchronous API.
  */
 
-export const SCHEMA_VERSION = 3;
+export const SCHEMA_VERSION = 4;
 
 const SCHEMA_SQL = `
 CREATE TABLE IF NOT EXISTS engine_meta (
@@ -236,6 +236,31 @@ CREATE TABLE IF NOT EXISTS reports (
   content TEXT NOT NULL,
   created_at TEXT NOT NULL,
   UNIQUE(kind, day)
+);
+
+-- V0.4.4 P1-02: durable SMTP submission counter. One row (budget_key='global')
+-- holds the count of SMTP submissions inside the current authorization window.
+-- Consumption is atomic (transaction + row lock on PostgreSQL) so concurrent
+-- serverless instances can never exceed the configured limit, and the count
+-- survives instance restarts because it lives in the database.
+CREATE TABLE IF NOT EXISTS send_budget (
+  budget_key TEXT PRIMARY KEY,
+  used INTEGER NOT NULL DEFAULT 0,
+  window_key TEXT NOT NULL DEFAULT '',
+  updated_at TEXT NOT NULL
+);
+
+-- V0.4.4 P1-02: audit trail with one row per actual SMTP submission attempt
+-- (retries included). Written in the same transaction as the counter
+-- increment, immediately before provider.send().
+CREATE TABLE IF NOT EXISTS send_submissions (
+  submission_id INTEGER PRIMARY KEY AUTOINCREMENT,
+  job_id TEXT NOT NULL,
+  account_id TEXT NOT NULL,
+  attempt INTEGER NOT NULL,
+  subject TEXT NOT NULL,
+  recipients TEXT NOT NULL,
+  submitted_at TEXT NOT NULL
 );
 `;
 

@@ -245,7 +245,24 @@ export const PG_DDL_STATEMENTS: string[] = [
     created_at TEXT NOT NULL,
     UNIQUE(kind, day)
   )`,
-  `INSERT INTO engine_meta (key, value) VALUES ('schema_version', '3')
+  // V0.4.4 P1-02: durable SMTP submission budget + audit trail (mirror of the
+  // SQLite schema in db.ts; production runs PostgreSQL).
+  `CREATE TABLE IF NOT EXISTS send_budget (
+    budget_key TEXT PRIMARY KEY,
+    used INTEGER NOT NULL DEFAULT 0,
+    window_key TEXT NOT NULL DEFAULT '',
+    updated_at TEXT NOT NULL
+  )`,
+  `CREATE TABLE IF NOT EXISTS send_submissions (
+    submission_id BIGSERIAL PRIMARY KEY,
+    job_id TEXT NOT NULL,
+    account_id TEXT NOT NULL,
+    attempt INTEGER NOT NULL,
+    subject TEXT NOT NULL,
+    recipients TEXT NOT NULL,
+    submitted_at TEXT NOT NULL
+  )`,
+  `INSERT INTO engine_meta (key, value) VALUES ('schema_version', '4')
    ON CONFLICT(key) DO UPDATE SET value = excluded.value`,
 ];
 

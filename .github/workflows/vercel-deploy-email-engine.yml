@@ -44,6 +44,22 @@ on:
         description: '显式授权后生产才注入 EMAIL_ENABLE_SEND=true（默认禁发，P0-02）'
         type: boolean
         default: false
+      recipient_allowlist:
+        description: 'V0.4.4 P1-01：仅在 enable_production_send=true 时注入的收件人 Allowlist（逗号分隔完整地址或 @domain；留空则清除）'
+        required: false
+        default: ''
+      send_submission_limit:
+        description: 'V0.4.4 P1-02：本轮 SMTP 提交总上限（持久化计数；留空则不限制）'
+        required: false
+        default: ''
+      send_window_key:
+        description: 'V0.4.4 P1-02：发送预算窗口标识（如 v044-<runid>；新窗口重置计数）'
+        required: false
+        default: ''
+      send_expires_at:
+        description: 'V0.4.4 P1-02：临时发送授权到期时间（ISO 8601；到期后所有发送路径拒绝）'
+        required: false
+        default: ''
   pull_request:
     types: [opened, synchronize, reopened]
 
@@ -402,6 +418,10 @@ jobs:
           CONSOLE_PASSWORD: ${{ secrets.CONSOLE_PASSWORD }}
           EMAIL_JINHONG_CLIENT_PASSWORD: ${{ secrets.EMAIL_JINHONG_CLIENT_PASSWORD }}
           ENABLE_PRODUCTION_SEND: ${{ github.event.inputs.enable_production_send }}
+          RECIPIENT_ALLOWLIST: ${{ github.event.inputs.recipient_allowlist }}
+          SEND_SUBMISSION_LIMIT: ${{ github.event.inputs.send_submission_limit }}
+          SEND_WINDOW_KEY: ${{ github.event.inputs.send_window_key }}
+          SEND_EXPIRES_AT: ${{ github.event.inputs.send_expires_at }}
         run: |
           set -euo pipefail
           prod_url=$(echo "$NEON_DATABASE_URL" | sed -E 's#^postgres(ql)?\+asyncpg://#postgresql://#; s#/neondb(\?|$)#/email_engine\1#')
@@ -453,8 +473,17 @@ jobs:
           # P0-02：仅当 Owner 显式勾选 enable_production_send 才注入；否则主动删除
           if [ "${ENABLE_PRODUCTION_SEND:-false}" == "true" ]; then
             upsert_env EMAIL_ENABLE_SEND "true"
+            # V0.4.4 P1-01/P1-02：受控测试窗口（Allowlist / 提交预算 / 窗口标识 / 到期时间）
+            if [ -n "${RECIPIENT_ALLOWLIST:-}" ]; then upsert_env EMAIL_RECIPIENT_ALLOWLIST "$RECIPIENT_ALLOWLIST"; else delete_env EMAIL_RECIPIENT_ALLOWLIST; fi
+            if [ -n "${SEND_SUBMISSION_LIMIT:-}" ]; then upsert_env EMAIL_SEND_SUBMISSION_LIMIT "$SEND_SUBMISSION_LIMIT"; else delete_env EMAIL_SEND_SUBMISSION_LIMIT; fi
+            if [ -n "${SEND_WINDOW_KEY:-}" ]; then upsert_env EMAIL_SEND_WINDOW_KEY "$SEND_WINDOW_KEY"; else delete_env EMAIL_SEND_WINDOW_KEY; fi
+            if [ -n "${SEND_EXPIRES_AT:-}" ]; then upsert_env EMAIL_SEND_AUTHORIZATION_EXPIRES_AT "$SEND_EXPIRES_AT"; else delete_env EMAIL_SEND_AUTHORIZATION_EXPIRES_AT; fi
           else
             delete_env EMAIL_ENABLE_SEND
+            delete_env EMAIL_RECIPIENT_ALLOWLIST
+            delete_env EMAIL_SEND_SUBMISSION_LIMIT
+            delete_env EMAIL_SEND_WINDOW_KEY
+            delete_env EMAIL_SEND_AUTHORIZATION_EXPIRES_AT
           fi
 
       - name: Build serverless bundle
