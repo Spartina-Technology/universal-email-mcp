@@ -46,20 +46,20 @@ record('T4-4 Sent folder record', sentMsg ? 'PASS' : 'FAIL', sentMsg ? `msg_id=$
 if (!sentMsg) process.exit(1);
 
 const read = await callTool('email_mailbox_read', { account_id: ACCOUNT_ID, message_id: sentMsg.message_id });
-const atts = read.json.attachments ?? [];
+const atts = (read.json.message ?? {}).attachments ?? [];
 const att = atts.find((a) => String(a.filename ?? '').includes('v044-test')) ?? atts[0];
 record('T4-5 attachment metadata', att ? 'PASS' : 'FAIL',
   att ? `filename=${att.filename} content_type=${att.content_type ?? att.contentType} size=${att.size ?? att.bytes ?? 'n/a'}` : `attachments=${atts.length}`);
 
 // 4. download via MCP and compare SHA256
 const got = await callTool('email_attachment_get', { account_id: ACCOUNT_ID, message_id: sentMsg.message_id, index: 0 });
-const returnedBase64 = got.json.content_base64 ?? got.json.contentBase64 ?? got.json.content ?? null;
+const returnedBase64 = got.json.attachment?.content_base64 ?? got.json.content_base64 ?? null;
 if (!returnedBase64) {
   record('T4-6 attachment download', 'FAIL', `no base64 content in response: ${got.text.slice(0, 200)}`);
 } else {
   const decoded = Buffer.from(returnedBase64, 'base64');
   const shaAfter = createHash('sha256').update(decoded).digest('hex');
-  const meta = got.json.filename ?? got.json.attachments?.[0]?.filename ?? '?';
+  const meta = got.json.attachment?.filename ?? '?';
   record('T4-6 round-trip SHA256 match', shaAfter === shaBefore ? 'PASS' : 'FAIL',
     `decoded_bytes=${decoded.length} sha256=${shaAfter.slice(0, 16)}… filename=${meta}`);
 }

@@ -53,7 +53,7 @@ record('T1-4 Sent folder record', sentHit ? 'PASS' : 'FAIL',
 let messageHeader = 'n/a';
 if (sentHit) {
   const read = await callTool('email_mailbox_read', { account_id: ACCOUNT_ID, message_id: sentHit.message_id, include_headers: true });
-  messageHeader = read.json.message_id_header ?? 'n/a';
+  messageHeader = (read.json.message?.message_id_header ?? 'n/a');
   record('T1-5 RFC Message-ID', messageHeader !== 'n/a' ? 'PASS' : 'FAIL', messageHeader.slice(0, 120));
 }
 

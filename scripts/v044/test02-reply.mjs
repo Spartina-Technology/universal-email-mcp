@@ -30,10 +30,11 @@ const read = await callTool('email_mailbox_read', {
   message_id: reply.message_id,
   include_headers: true,
 });
-const ownerMessageId = read.json.message_id_header ?? null;
-const inReplyTo = read.json.in_reply_to ?? null;
-const references = read.json.references ?? [];
-const bodyLen = String(read.json.text ?? '').length;
+const detail = read.json.message ?? {};
+const ownerMessageId = detail.message_id_header ?? null;
+const inReplyTo = detail.in_reply_to ?? null;
+const references = detail.references ?? [];
+const bodyLen = String(detail.text ?? '').length;
 record('T2-2 reply headers', ownerMessageId ? 'PASS' : 'FAIL',
   `message_id=${ownerMessageId} in_reply_to=${String(inReplyTo).slice(0, 60)} references=${references.length} body_len=${bodyLen}`);
 record('T2-3 threading linkage', inReplyTo && String(inReplyTo).length > 0 ? 'PASS' : 'WARN',
