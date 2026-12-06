@@ -166,6 +166,10 @@ jobs:
               -d '{"name":"'"$PROJECT_NAME"'","framework":null}')
             [[ "$code" == 2* || "$code" == "409" ]] || { echo "::error::project 确认失败 HTTP ${code}"; cat /tmp/project.json; exit 1; }
           fi
+          case "$preview_url" in
+            postgresql://*neon.tech*) echo "preview URL 形态校验通过（neon 连接串，目标库名前缀已确认，值不打印）" ;;
+            *) echo "::error::NEON_DATABASE_URL Secret 的值不是有效 Neon 连接串（疑似仍为占位符）。请在 Owner 自己的普通终端运行 set-actions-secrets.sh 修复后再触发部署"; exit 1 ;;
+          esac
           upsert_env EMAIL_PREVIEW_DB_URL "$preview_url"
           upsert_env EMAIL_ENGINE_API_TOKEN "$EMAIL_ENGINE_API_TOKEN"
           if [ -n "${CRON_SECRET:-}" ]; then upsert_env CRON_SECRET "$CRON_SECRET"; fi
@@ -431,6 +435,10 @@ jobs:
               -d '{"name":"'"$PROJECT_NAME"'","framework":null}')
             [[ "$code" == 2* || "$code" == "409" ]] || { echo "::error::project 确认失败 HTTP ${code}"; cat /tmp/project.json; exit 1; }
           fi
+          case "$prod_url" in
+            postgresql://*neon.tech*) echo "prod URL 形态校验通过" ;;
+            *) echo "::error::NEON_DATABASE_URL Secret 的值不是有效 Neon 连接串（疑似仍为占位符）。请在 Owner 自己的普通终端运行 set-actions-secrets.sh 修复"; exit 1 ;;
+          esac
           upsert_env EMAIL_ENGINE_DB_URL "$prod_url"
           upsert_env EMAIL_ENGINE_API_TOKEN "$EMAIL_ENGINE_API_TOKEN"
           upsert_env CRON_SECRET "$CRON_SECRET"
