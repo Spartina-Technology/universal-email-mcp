@@ -9,6 +9,7 @@ import { InMemoryTransport } from '@modelcontextprotocol/sdk/inMemory.js';
 
 import { createEngineDatabase } from '../../src/engine/store-factory.js';
 import { AccountRegistry } from '../../src/engine/registry.js';
+import { mintApprovalToken } from '../../src/engine/approval-token.js';
 import { GrantService } from '../../src/engine/grants.js';
 import { JobQueue } from '../../src/engine/jobs.js';
 import { EventService } from '../../src/engine/events.js';
@@ -324,17 +325,29 @@ describe('provider-direct mailbox operations (core level)', () => {
       text: 'body for draft-id regression',
     });
     const draftId = (reply.draft as { draft_id: string }).draft_id;
-    // Mint + consume approval like the daemon send flow does.
-    const minted = await core.approvals.mint({
-      accountId: 't1',
-      draftId,
-      contentHash: (reply.draft as { content_hash: string }).content_hash,
-      approvedBy: 'regression',
-    });
-    await core.jobSubmitDraft({ account_id: 't1', draft_id: draftId, approval_token: minted.token });
-    const claimed = await core.jobs.claimNext(new Date());
-    expect(claimed).not.toBeNull();
-    expect(claimed!.draftId).toBe(draftId);
+    const contentHash = (reply.draft as { content_hash: string }).content_hash;
+    // Send gates: with the global switch off, submission must be rejected.
+    await expect(
+      core.jobSubmitDraft({ account_id: 't1', draft_id: draftId, approval_token: 'umat_1_2' }),
+    ).rejects.toMatchObject({ code: 'SEND_DISABLED' });
+    // With sending enabled, only a valid stateless HMAC minted over the exact
+    // draft content hash passes; bogus tokens cannot queue a send job.
+    const enabledCore = core as unknown as { policy: { globalSendEnabled: boolean } };
+    enabledCore.policy.globalSendEnabled = true;
+    process.env.APPROVAL_TOKEN_SECRET = 'regression-secret';
+    try {
+      await expect(
+        core.jobSubmitDraft({ account_id: 't1', draft_id: draftId, approval_token: 'x'.repeat(24) }),
+      ).rejects.toThrow(/APPROVAL_TOKEN_REJECTED/);
+      const minted = mintApprovalToken('regression-secret', 't1', draftId, contentHash);
+      await core.jobSubmitDraft({ account_id: 't1', draft_id: draftId, approval_token: minted.token });
+      const claimed = await core.jobs.claimNext(new Date());
+      expect(claimed).not.toBeNull();
+      expect(claimed!.draftId).toBe(draftId);
+    } finally {
+      delete process.env.APPROVAL_TOKEN_SECRET;
+      enabledCore.policy.globalSendEnabled = false;
+    }
     db.close();
   });
 });

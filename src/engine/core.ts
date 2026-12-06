@@ -1,5 +1,6 @@
 import type { EmailStore } from './db.js';
 import type { AccountRegistry, RegistryAccountView } from './registry.js';
+import { verifyApprovalToken } from './approval-token.js';
 import type { GrantService } from './grants.js';
 import type { JobQueue, JobView, JobPayload } from './jobs.js';
 import type { EventService } from './events.js';
@@ -224,6 +225,26 @@ export class EngineCore {
     const draft = await this.drafts.get(input.account_id, input.draft_id);
     if (draft.status === 'sent') {
       throw new Error('DRAFT_ALREADY_SENT');
+    }
+    // Gate 1: global + account send switches (SEND_DISABLED when off).
+    const resolved = await this.registry.resolvedConfigFor(input.account_id);
+    this.policy.assertSendEnabled(resolved);
+    this.policy.assertRecipients([
+      ...draft.to.map((address: MailAddress) => address.address),
+      ...draft.cc.map((address: MailAddress) => address.address),
+      ...draft.bcc.map((address: MailAddress) => address.address),
+    ]);
+    // Gate 2: the token must be a stateless HMAC minted by the human approve
+    // CLI over (account, draft, content-hash, expiry). The engine has no
+    // shared filesystem, so tokens are verified cryptographically instead of
+    // against a ledger. Without a secret nothing can ever be approved.
+    const secret = process.env.APPROVAL_TOKEN_SECRET ?? process.env.CONSOLE_SESSION_SECRET ?? '';
+    if (secret.trim().length === 0) {
+      throw new Error('APPROVAL_UNCONFIGURED:set APPROVAL_TOKEN_SECRET to enable send approval');
+    }
+    const verification = verifyApprovalToken(secret, input.approval_token, input.account_id, draft.id, draft.contentHash);
+    if (!verification.ok) {
+      throw new Error(`APPROVAL_TOKEN_REJECTED:${verification.reason}`);
     }
     return await this.jobs.create({
       projectId: input.project_id ?? (await this.registry.get(input.account_id)).project_id,
