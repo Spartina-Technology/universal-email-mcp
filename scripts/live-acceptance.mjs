@@ -595,27 +595,35 @@ mrow('email_job_cancel (unknown id => NOT_FOUND)', 'Neon', !jcancel.ok ? 'PASS' 
   jcancel.ok ? 'unexpectedly cancelled' : `correctly rejected: ${sanitizeText(jcancel.error, 100)}`);
 
 // --- live write tools: reply/forward drafts, flag set + revert, move + move back ---
-const mreply = readMessageId
-  ? await callTool('email_mailbox_reply', { account_id: ACCOUNT_ID, message_id: readMessageId, text: 'acceptance prep reply draft - not sent' })
+// Re-list INBOX for a fresh message reference: server-side state may have
+// changed (synced flags, UID churn) since the read-only section ran.
+const freshList = await callTool('email_mailbox_list', { account_id: ACCOUNT_ID, limit: 5 });
+const freshMessages = Array.isArray(freshList.json.messages) ? freshList.json.messages : [];
+const freshId = freshMessages[0]?.message_id ?? readMessageId;
+record('C-write fresh INBOX re-list', freshList.ok && freshMessages.length > 0 ? 'PASS' : 'FAIL',
+  `count=${freshMessages.length} uid_ref=${sanitizeText(String(freshId), 30)}`);
+
+const mreply = freshId
+  ? await callTool('email_mailbox_reply', { account_id: ACCOUNT_ID, message_id: freshId, text: 'acceptance prep reply draft - not sent' })
   : { ok: false, error: 'no message' };
 mrow('email_mailbox_reply (prepare draft, never sends)', 'Neon draft',
   readMessageId ? (mreply.ok ? 'PASS' : 'FAIL') : 'SKIP',
   mreply.ok ? `draft_id=${sanitizeText(String(mreply.json.draft_id || mreply.json.draft?.draft_id || ''), 40)}` : sanitizeText(mreply.error || 'no message', 100));
 
-const mforward = readMessageId
-  ? await callTool('email_mailbox_forward', { account_id: ACCOUNT_ID, message_id: readMessageId, to: [EMAIL_ADDR], text: 'acceptance prep forward draft - not sent' })
+const mforward = freshId
+  ? await callTool('email_mailbox_forward', { account_id: ACCOUNT_ID, message_id: freshId, to: [EMAIL_ADDR], text: 'acceptance prep forward draft - not sent' })
   : { ok: false, error: 'no message' };
 mrow('email_mailbox_forward (prepare draft, never sends)', 'Neon draft',
-  readMessageId ? (mforward.ok ? 'PASS' : 'FAIL') : 'SKIP',
+  freshId ? (mforward.ok ? 'PASS' : 'FAIL') : 'SKIP',
   mforward.ok ? `draft_id=${sanitizeText(String(mforward.json.draft_id || mforward.json.draft?.draft_id || ''), 40)}` : sanitizeText(mforward.error || 'no message', 100));
 
 // --- live write tools: flag set + revert, move + move back ----------------------
-if (readMessageId) {
-  const beforeFlag = await callTool('email_mailbox_read', { account_id: ACCOUNT_ID, message_id: readMessageId });
+if (freshId) {
+  const beforeFlag = await callTool('email_mailbox_read', { account_id: ACCOUNT_ID, message_id: freshId });
   const wasUnread = beforeFlag.json.message?.unread === true;
-  const set1 = await callTool('email_flag_set', { account_id: ACCOUNT_ID, message_id: readMessageId, action: wasUnread ? 'mark_read' : 'mark_unread' });
-  const set2 = await callTool('email_flag_set', { account_id: ACCOUNT_ID, message_id: readMessageId, action: wasUnread ? 'mark_unread' : 'mark_read' });
-  const afterFlag = await callTool('email_mailbox_read', { account_id: ACCOUNT_ID, message_id: readMessageId });
+  const set1 = await callTool('email_flag_set', { account_id: ACCOUNT_ID, message_id: freshId, action: wasUnread ? 'mark_read' : 'mark_unread' });
+  const set2 = await callTool('email_flag_set', { account_id: ACCOUNT_ID, message_id: freshId, action: wasUnread ? 'mark_unread' : 'mark_read' });
+  const afterFlag = await callTool('email_mailbox_read', { account_id: ACCOUNT_ID, message_id: freshId });
   const restored = afterFlag.json.message?.unread === wasUnread;
   mrow('email_flag_set (set + revert, final state unchanged)', 'live IMAP write',
     set1.ok && set2.ok && restored ? 'PASS' : 'FAIL',
@@ -624,20 +632,20 @@ if (readMessageId) {
   mrow('email_flag_set', 'live IMAP write', 'SKIP', 'no message');
 }
 
-if (readMessageId && messages[0]) {
-  const move = await callTool('email_message_move', { account_id: ACCOUNT_ID, message_id: readMessageId, destination: 'trash' });
+if (freshId && freshMessages[0]) {
+  const move = await callTool('email_message_move', { account_id: ACCOUNT_ID, message_id: freshId, destination: 'trash' });
   let moveBack = { ok: false, json: {} };
   let restored = false;
   if (move.ok) {
-    const newId = move.json.result?.message_id || move.json.message?.message_id || move.json.message_id || readMessageId;
-    moveBack = await callTool('email_message_move', { account_id: ACCOUNT_ID, message_id: newId, destination: messages[0].folder || 'INBOX' });
+    const newId = move.json.result?.message_id || move.json.message?.message_id || move.json.message_id || freshId;
+    moveBack = await callTool('email_message_move', { account_id: ACCOUNT_ID, message_id: newId, destination: freshMessages[0].folder || 'INBOX' });
     restored = moveBack.ok;
   }
   mrow('email_message_move (move to trash + move back)', 'live IMAP write',
     move.ok && restored ? 'PASS' : 'FAIL',
     `move=${move.ok ? 'verified' : sanitizeText(move.error, 100)} move_back=${restored ? 'ok' : sanitizeText(moveBack.error || 'FAILED — message may remain in trash', 100)}`);
   if (move.ok && !restored) {
-    record('B19 MOVE-BACK FAILURE', 'FAIL', `message ${sanitizeText(readMessageId, 40)} may still be in trash — manual restore needed`);
+    record('B19 MOVE-BACK FAILURE', 'FAIL', `message ${sanitizeText(String(freshId), 40)} may still be in trash — manual restore needed`);
   }
 } else {
   mrow('email_message_move', 'live IMAP write', 'SKIP', 'no message (destructive, only exercised with a real target present)');

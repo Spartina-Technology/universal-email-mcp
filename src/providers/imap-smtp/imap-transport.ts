@@ -252,6 +252,32 @@ export class ImapFlowTransport implements ImapTransport {
     return uids;
   }
 
+  /**
+   * Run one IMAP command with a single reconnect-and-retry. NetEase throttles
+   * sessions after heavy FETCH bursts with a server-side `NO` (e.g.
+   * "FETCH no valid message") even though the connection is still open; a
+   * fresh session clears it. Safe for idempotent reads and for writes whose
+   * first attempt was rejected by the server (nothing was applied).
+   */
+  private async withSessionRetry<T>(operation: (client: ImapFlow) => Promise<T>): Promise<T> {
+    const first = await this.connect();
+    try {
+      return await operation(first);
+    } catch (error) {
+      const candidate = error as { responseText?: string; message?: string };
+      const text = `${candidate.message ?? ''} ${candidate.responseText ?? ''}`;
+      const serverRejected = /\bNO\b/i.test(text) || /no valid message/i.test(text);
+      if (!serverRejected) {
+        throw mapImapError(error);
+      }
+      // Force a fresh session for the retry.
+      this.client = null;
+      try { first.close(); } catch { /* ignore */ }
+      const second = await this.connect();
+      return await operation(second);
+    }
+  }
+
   async listUids(options: ImapListUidsOptions): Promise<number[]> {
     const client = await this.connect();
     const mailbox = client.mailbox;
@@ -281,24 +307,25 @@ export class ImapFlowTransport implements ImapTransport {
     if (uids.length === 0) {
       return [];
     }
-    const client = await this.connect();
     const messages: ImapRawMessage[] = [];
     try {
-      for await (const message of client.fetch(
-        uids.join(','),
-        { uid: true, source: true, flags: true, size: true },
-        { uid: true },
-      )) {
-        if (message.source === undefined) {
-          continue;
+      await this.withSessionRetry(async (client) => {
+        for await (const message of client.fetch(
+          uids.join(','),
+          { uid: true, source: true, flags: true, size: true },
+          { uid: true },
+        )) {
+          if (message.source === undefined) {
+            continue;
+          }
+          messages.push({
+            uid: message.uid,
+            source: message.source,
+            flags: [...(message.flags ?? new Set<string>())],
+            size: message.size ?? message.source.length,
+          });
         }
-        messages.push({
-          uid: message.uid,
-          source: message.source,
-          flags: [...(message.flags ?? new Set<string>())],
-          size: message.size ?? message.source.length,
-        });
-      }
+      });
     } catch (error) {
       throw mapImapError(error);
     }
@@ -349,14 +376,15 @@ export class ImapFlowTransport implements ImapTransport {
     if (uids.length === 0) {
       return;
     }
-    const client = await this.connect();
     const range = [...uids];
     try {
-      if (add) {
-        await client.messageFlagsAdd(range, [flag], { uid: true });
-      } else {
-        await client.messageFlagsRemove(range, [flag], { uid: true });
-      }
+      await this.withSessionRetry(async (client) => {
+        if (add) {
+          await client.messageFlagsAdd(range, [flag], { uid: true });
+        } else {
+          await client.messageFlagsRemove(range, [flag], { uid: true });
+        }
+      });
     } catch (error) {
       throw mapImapError(error);
     }
@@ -366,9 +394,10 @@ export class ImapFlowTransport implements ImapTransport {
     if (uids.length === 0) {
       return;
     }
-    const client = await this.connect();
     try {
-      await client.messageMove([...uids], destination, { uid: true });
+      await this.withSessionRetry(async (client) => {
+        await client.messageMove([...uids], destination, { uid: true });
+      });
     } catch (error) {
       throw mapImapError(error);
     }
