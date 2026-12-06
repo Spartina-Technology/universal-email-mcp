@@ -3,7 +3,22 @@
  * Neon store holds the outbound test messages exactly once each, sync cursor
  * advanced, no duplicate jobs, budget accounting consistent.
  */
-import { ACCOUNT_ID, RUN_ID, callTool, rest, record, finish } from './lib.mjs';
+import { ACCOUNT_ID, RUN_ID, callTool, cronDispatch, record, finish } from './lib.mjs';
+
+async function cronTask(path) {
+  const secret = process.env.CRON_SECRET || '';
+  if (secret.trim().length === 0) throw new Error('CRON_SECRET missing on the runner');
+  const resp = await fetch(`${BASE_URL()}${path}`, {
+    method: 'POST',
+    headers: { Authorization: `Bearer ${secret}`, 'Content-Type': 'application/json' },
+    body: '{}',
+  });
+  const json = await resp.json().catch(() => ({}));
+  return { status: resp.status, json };
+}
+function BASE_URL() {
+  return (process.env.BASE_URL || '').replace(/\/$/, '');
+}
 
 // 1. engine store search (Neon `messages` table) — each test mail exactly once
 for (const [label, token] of [
@@ -40,12 +55,12 @@ record('P4-5 budget used=3/5', budget && Number(budget.used) === 3 ? 'PASS' : 'F
 const sys = await callTool('email_system_health', {});
 record('P4-6 system health snapshot', 'PASS', JSON.stringify(sys.json).slice(0, 300));
 
-const syncStatus = await rest('POST', '/api/v1/cron/sync');
+const syncStatus = await cronTask('/api/v1/cron/sync');
 record('P4-7 cron sync (independent run)', String(syncStatus.status).startsWith('2') ? 'PASS' : 'FAIL',
   `HTTP ${syncStatus.status} ${JSON.stringify(syncStatus.json?.stats ?? {}).slice(0, 250)}`);
 
 // 5. replay safety: dispatch again — no due jobs, nothing re-sent
-const dispatch = await rest('POST', '/api/v1/cron/dispatch');
+const dispatch = await cronDispatch();
 record('P4-8 replay dispatch is a no-op', String(dispatch.status).startsWith('2') ? 'PASS' : 'FAIL',
   `HTTP ${dispatch.status} processed=${JSON.stringify(dispatch.json?.stats ?? {})}`);
 
