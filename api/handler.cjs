@@ -11,7 +11,24 @@
  */
 
 // eslint-disable-next-line @typescript-eslint/no-require-imports
-const bundleModule = require('./serverless.cjs');
+let bundleModule;
+try {
+  bundleModule = require('./serverless.cjs');
+} catch (bundleError) {
+  // 表面化模块级失败：FUNCTION_INVOCATION_FAILED 之外给出具体原因
+  bundleModule = {
+    default: () =>
+      new Response(
+        JSON.stringify({
+          error: {
+            code: 'BUNDLE_LOAD_FAILED',
+            message: String(bundleError && bundleError.message).slice(0, 500),
+          },
+        }),
+        { status: 500, headers: { 'content-type': 'application/json' } },
+      ),
+  };
+}
 const webHandler = bundleModule.default || bundleModule.handler || bundleModule;
 
 async function toWebRequest(req) {

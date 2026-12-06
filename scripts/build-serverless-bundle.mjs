@@ -19,7 +19,7 @@ await build({
   platform: 'node',
   format: 'cjs',
   target: 'node22',
-  minify: false,
+  minify: true,
   sourcemap: false,
   keepNames: true,
   logLevel: 'info',
