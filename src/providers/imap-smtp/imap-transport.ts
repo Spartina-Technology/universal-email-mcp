@@ -76,9 +76,12 @@ export function mapImapError(error: unknown): EmailMcpError {
     message?: string;
     responseText?: string;
   };
-  const message = redactString(
-    truncateForError(candidate.message ?? candidate.responseText ?? 'IMAP operation failed'),
-  );
+  const rawMessage = candidate.message ?? candidate.responseText ?? 'IMAP operation failed';
+  // imapflow's generic "Command failed" carries the server reason in responseText.
+  const detail = /command failed/i.test(rawMessage) && candidate.responseText
+    ? `${rawMessage}: ${candidate.responseText}`
+    : rawMessage;
+  const message = redactString(truncateForError(detail));
   if (candidate.authenticationFailed === true) {
     return new EmailMcpError('AUTHENTICATION_FAILED', 'IMAP authentication failed', { cause: error });
   }
@@ -142,8 +145,15 @@ export class ImapFlowTransport implements ImapTransport {
   }
 
   private async connect(): Promise<ImapFlow> {
-    if (this.client !== null) {
+    // A previously healthy connection that the server dropped (NetEase closes
+    // sessions after heavy fetch bursts) must not be reused: its commands all
+    // fail with PROVIDER_ERROR. Reconnect on unusable clients.
+    if (this.client !== null && this.client.usable !== false) {
       return this.client;
+    }
+    if (this.client !== null) {
+      try { this.client.close(); } catch { /* already dead */ }
+      this.client = null;
     }
     if (this.connectPromise !== null) {
       return this.connectPromise;
@@ -170,6 +180,13 @@ export class ImapFlowTransport implements ImapTransport {
         greetingTimeout: this.options.greetingTimeoutMs ?? 10_000,
         socketTimeout: this.options.socketTimeoutMs ?? 30_000,
         clientInfo: { name: 'universal-email-mcp', version: VERSION },
+      });
+      client.on('close', () => {
+        // Drop the cached client so the next operation reconnects instead of
+        // replaying commands into a dead socket.
+        if (this.client === client) {
+          this.client = null;
+        }
       });
       try {
         await client.connect();

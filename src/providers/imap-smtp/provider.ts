@@ -40,6 +40,9 @@ function summarizeWarnings(warnings: readonly string[]): string | undefined {
   return relevant.length === 0 ? undefined : relevant.join('; ');
 }
 
+/** Newest-first UID window scanned when the server-side SEARCH returns nothing. */
+const SEARCH_FALLBACK_WINDOW = 200;
+
 export interface ImapSmtpProviderOptions {
   config: ResolvedAccountConfig;
   imap: ImapTransport;
@@ -183,11 +186,54 @@ export class ImapSmtpProvider implements EmailProvider {
         beforeUid,
         limit: options.limit,
       });
-      const items = await this.summariesForUids(folder, state.uidValidity, uids);
-      const lastUid = uids.at(-1);
+      if (uids.length > 0) {
+        const items = await this.summariesForUids(folder, state.uidValidity, uids);
+        const lastUid = uids.at(-1);
+        return {
+          items,
+          nextCursor: uids.length === options.limit && lastUid !== undefined ? encodeUidCursor(lastUid) : null,
+        };
+      }
+      // Server-side SEARCH unavailable: NetEase enterprise IMAP answers every
+      // SEARCH key with an empty result even when matches exist. Fall back to
+      // client-side matching over a bounded newest-first UID window. Body text
+      // is not matched in this mode (envelope fields only).
+      const windowUids = await this.imap.listUids({ limit: SEARCH_FALLBACK_WINDOW, ...(beforeUid === undefined ? {} : { beforeUid }) });
+      const raws = await this.imap.fetchMessages(windowUids);
+      const needle = query.toLowerCase();
+      const items: MessageSummary[] = [];
+      for (const raw of raws) {
+        if (items.length >= options.limit) {
+          break;
+        }
+        if (raw.source.length > this.maxMessageBytes) {
+          continue;
+        }
+        const summary = await this.summaryFromRaw(folder, state.uidValidity, raw);
+        if (since !== undefined && (summary.date === null || new Date(summary.date) < since)) {
+          continue;
+        }
+        if (before !== undefined && (summary.date === null || new Date(summary.date) >= before)) {
+          continue;
+        }
+        if (needle.length > 0) {
+          const haystack = [
+            summary.subject,
+            ...summary.from.map((address) => `${address.name ?? ''} ${address.address}`),
+            ...summary.to.map((address) => `${address.name ?? ''} ${address.address}`),
+          ]
+            .join('\n')
+            .toLowerCase();
+          if (!haystack.includes(needle)) {
+            continue;
+          }
+        }
+        items.push(summary);
+      }
+      const lastUid = items.at(-1)?.uid;
       return {
         items,
-        nextCursor: uids.length === options.limit && lastUid !== undefined ? encodeUidCursor(lastUid) : null,
+        nextCursor: items.length === options.limit && lastUid !== undefined ? encodeUidCursor(lastUid) : null,
       };
     });
   }
