@@ -1,21 +1,32 @@
-# 一键部署到 Vercel（P0-02 / P0-12）
+# 部署到 Vercel（P0-02 / P0-12 / V0.4.1 P0-01/P0-04/P0-05 / V0.4.2 恢复）
 #
-# 校园网无法访问 api.vercel.com / *.vercel.app（见 docs/VERCEL_MIGRATION.md §1.3），
-# 因此所有 Vercel 管理与部署动作都在 GitHub 云端 runner 上执行。
+# 校园网无法访问 api.vercel.com / *.vercel.app，所有 Vercel 管理与部署动作
+# 都在 GitHub 云端 runner 上执行。
 #
-# 需要的仓库 Secrets：
-#   VERCEL_TOKEN          — Owner 的 Vercel token（scope: 个人账户，含 jinhong team 可见性）
-#   NEON_DATABASE_URL     — Neon 池化连接串（neondb_owner，指向基础库 neondb）
-#   CRON_SECRET           — cron 端点 Bearer 令牌（与 scheduler workflow 一致）
-#   EMAIL_ENGINE_API_TOKEN— REST/MCP 访问令牌
-#   CONSOLE_SESSION_SECRET— 管理后台会话签名密钥
-#   CONSOLE_PASSWORD      — 管理后台登录密码（?token= URL 登录已在生产移除）
-#   EMAIL_JINHONG_CLIENT_PASSWORD — 网易企业邮箱客户端授权密码
+# 关键实现（V0.4.2）：
+#   - Owner 的受限 Access Token（vcp_）无法运行 vercel CLI（CLI 启动即调
+#     GET /v2/user → 404），部署直接走 REST API：POST /v13/deployments。
+#   - 项目名 = spartina-tech（Owner 已创建；受限 token 不能创建项目）。
+#   - framework=null 不做函数探测 → vercel.json legacy builds。
+#   - lambda = esbuild 自包含 bundle（api/serverless.cjs，runner 上构建）
+#     + api/handler.cjs 双协议适配器（legacy req/res → Web Request）。
+#   - SSO Deployment Protection 已通过 API 关闭（服务自带 Bearer 认证）。
 #
-# 数据库隔离：本 workflow 从 NEON_DATABASE_URL 派生两个独立 database：
-#   production → email_engine
-#   preview    → email_engine_preview
-# （两个 database 已于 2026-12-02 创建；严禁写入 CRM 的 neondb 主库）
+# 权限边界（V0.4.1 P0-04）：
+#   - preview job（pull_request 自动触发）只同步 preview target 变量：
+#     独立测试库 email_engine_preview、无 EMAIL_ENABLE_SEND、无网易邮箱凭证。
+#   - production job 仅 workflow_dispatch，绑定 GitHub environment
+#     "production"；生产 Secrets 只在该 job 中被引用。
+#   - 数据库连接串不写 GITHUB_OUTPUT；派生逻辑内联（含 +asyncpg 方言归一化）。
+#   - 可选 Secret VERCEL_TEAM_ID；默认自动解析 slug=spartina-tech。
+#
+# 深度 Smoke：health → boot → system/health（email_engine_preview 前缀 +
+# global_send_enabled==false）→ MCP initialize → tools/list == 27。
+#
+# Secrets 分层（V0.4.1 P0-05）：
+#   A/B. Preview 部署 + 远程 MCP：VERCEL_TOKEN, NEON_DATABASE_URL, EMAIL_ENGINE_API_TOKEN
+#   C.   网易真实邮箱：EMAIL_JINHONG_CLIENT_PASSWORD（仅生产）
+#   D.   生产运营：CRON_SECRET, CONSOLE_SESSION_SECRET, CONSOLE_PASSWORD
 name: vercel-deploy-email-engine
 
 on:
@@ -29,17 +40,43 @@ on:
         description: '同时部署 Preview（独立测试库 email_engine_preview，禁真实发送）'
         type: boolean
         default: true
+      enable_production_send:
+        description: '显式授权后生产才注入 EMAIL_ENABLE_SEND=true（默认禁发，P0-02）'
+        type: boolean
+        default: false
+      recipient_allowlist:
+        description: 'V0.4.4 P1-01：仅在 enable_production_send=true 时注入的收件人 Allowlist（逗号分隔完整地址或 @domain；留空则清除）'
+        required: false
+        default: ''
+      send_submission_limit:
+        description: 'V0.4.4 P1-02：本轮 SMTP 提交总上限（持久化计数；留空则不限制）'
+        required: false
+        default: ''
+      send_window_key:
+        description: 'V0.4.4 P1-02：发送预算窗口标识（如 v044-<runid>；新窗口重置计数）'
+        required: false
+        default: ''
+      send_expires_at:
+        description: 'V0.4.4 P1-02：临时发送授权到期时间（ISO 8601；到期后所有发送路径拒绝）'
+        required: false
+        default: ''
+  pull_request:
+    types: [opened, synchronize, reopened]
 
 permissions: {}
 
 env:
-  PROJECT_NAME: spartina-email-engine
+  PROJECT_NAME: spartina-tech
   REGION: iad1
 
 jobs:
-  deploy:
+  # --------------------------------------------------------------- preview
+  preview:
+    name: Deploy preview (isolated DB, send disabled)
     runs-on: ubuntu-latest
     timeout-minutes: 20
+    environment: preview
+    if: ${{ github.event_name == 'pull_request' || github.event.inputs.deploy_preview == 'true' }}
     steps:
       - uses: actions/checkout@v4
 
@@ -48,7 +85,274 @@ jobs:
           node-version: 22
           cache: npm
 
-      - name: Preflight
+      - name: Preflight (preview minimum)
+        env:
+          VERCEL_TOKEN: ${{ secrets.VERCEL_TOKEN }}
+          NEON_DATABASE_URL: ${{ secrets.NEON_DATABASE_URL }}
+          EMAIL_ENGINE_API_TOKEN: ${{ secrets.EMAIL_ENGINE_API_TOKEN }}
+          CRON_SECRET: ${{ secrets.CRON_SECRET }}
+          CONSOLE_SESSION_SECRET: ${{ secrets.CONSOLE_SESSION_SECRET }}
+          CONSOLE_PASSWORD: ${{ secrets.CONSOLE_PASSWORD }}
+        run: |
+          missing=0
+          for name in VERCEL_TOKEN NEON_DATABASE_URL EMAIL_ENGINE_API_TOKEN; do
+            if [ -z "${!name:-}" ]; then echo "::error::缺少仓库 Secret: ${name}"; missing=1; fi
+          done
+          for name in CRON_SECRET CONSOLE_SESSION_SECRET CONSOLE_PASSWORD; do
+            if [ -z "${!name:-}" ]; then echo "::warning::preview 缺少 Secret ${name}（能力降级，不阻塞）"; fi
+          done
+          exit $missing
+
+      - name: Resolve Vercel team scope (spartina-tech)
+        env:
+          VERCEL_TOKEN: ${{ secrets.VERCEL_TOKEN }}
+        run: |
+          set -euo pipefail
+          user_code=$(curl -s -o /tmp/vuser.json -w '%{http_code}' --max-time 30 \
+            "https://api.vercel.com/v2/user" -H "Authorization: Bearer ${VERCEL_TOKEN}")
+          if [[ "$user_code" == 2* ]]; then
+            echo "vercel token user: $(jq -r '.user.username' /tmp/vuser.json)"
+          else
+            echo "::warning::/v2/user HTTP ${user_code}（受限 token，继续项目级探测）"
+          fi
+          curl -s --max-time 30 "https://api.vercel.com/v2/teams" \
+            -H "Authorization: Bearer ${VERCEL_TOKEN}" > /tmp/vteams.json
+          team_ref=$(jq -r '.teams[]? | select(.slug=="spartina-tech") | .id' /tmp/vteams.json | head -1)
+          if [ -z "$team_ref" ]; then
+            n=$(jq '.teams | length' /tmp/vteams.json 2>/dev/null || echo 0)
+            [ "$n" == "1" ] && team_ref=$(jq -r '.teams[0].id' /tmp/vteams.json)
+          fi
+          if [ -z "$team_ref" ]; then
+            slug_code=$(curl -s -o /dev/null -w '%{http_code}' --max-time 30 \
+              "https://api.vercel.com/v9/projects/${PROJECT_NAME}?slug=spartina-tech" \
+              -H "Authorization: Bearer ${VERCEL_TOKEN}")
+            if [[ "$slug_code" == 2* ]]; then
+              team_ref="spartina-tech"
+              echo "team-scoped token: project accessible via slug spartina-tech"
+            fi
+          fi
+          if [ -n "$team_ref" ]; then
+            echo "RESOLVED_TEAM_SCOPE=${team_ref}" >> "$GITHUB_ENV"
+            echo "vercel scope: spartina-tech (ref=${team_ref})"
+          else
+            personal_code=$(curl -s -o /dev/null -w '%{http_code}' --max-time 30 \
+              "https://api.vercel.com/v9/projects/${PROJECT_NAME}" \
+              -H "Authorization: Bearer ${VERCEL_TOKEN}")
+            [[ "$personal_code" == 2* ]] && echo "vercel scope: personal account" \
+              || { echo "::error::token 无法访问项目 ${PROJECT_NAME}"; exit 1; }
+          fi
+
+      - name: Sync preview environment variables
+        env:
+          VERCEL_TOKEN: ${{ secrets.VERCEL_TOKEN }}
+          VERCEL_TEAM_ID: ${{ secrets.VERCEL_TEAM_ID }}
+          NEON_DATABASE_URL: ${{ secrets.NEON_DATABASE_URL }}
+          CRON_SECRET: ${{ secrets.CRON_SECRET }}
+          EMAIL_ENGINE_API_TOKEN: ${{ secrets.EMAIL_ENGINE_API_TOKEN }}
+          CONSOLE_SESSION_SECRET: ${{ secrets.CONSOLE_SESSION_SECRET }}
+          CONSOLE_PASSWORD: ${{ secrets.CONSOLE_PASSWORD }}
+        run: |
+          set -euo pipefail
+          # URL 派生内联完成（不写 GITHUB_OUTPUT）；归一化 SQLAlchemy 方言前缀
+          preview_url=$(echo "$NEON_DATABASE_URL" | sed -E 's#^postgres(ql)?\+asyncpg://#postgresql://#; s#/neondb(\?|$)#/email_engine_preview\1#')
+          TEAM_SCOPE="${VERCEL_TEAM_ID:-${RESOLVED_TEAM_SCOPE:-}}"
+          TEAM_QUERY=''
+          if [ -n "${TEAM_SCOPE}" ]; then
+            if [[ "$TEAM_SCOPE" == team_* ]]; then TEAM_QUERY="teamId=${TEAM_SCOPE}&"; else TEAM_QUERY="slug=${TEAM_SCOPE}&"; fi
+          fi
+          upsert_env() {
+            local key="$1" value="$2"
+            local code
+            code=$(curl -s -o /tmp/env.json -w '%{http_code}' \
+              -X POST "https://api.vercel.com/v10/projects/${PROJECT_NAME}/env?${TEAM_QUERY}upsert=true" \
+              -H "Authorization: Bearer ${VERCEL_TOKEN}" \
+              -H "Content-Type: application/json" \
+              -d '{"key":"'"$key"'","value":'"$(python3 -c 'import json,sys; print(json.dumps(sys.argv[1]))' "$value")"',"type":"encrypted","target":["preview"]}')
+            [[ "$code" == 2* ]] || { echo "::error::env ${key} 设置失败 HTTP ${code}"; exit 1; }
+            echo "env ${key} -> preview"
+          }
+          get_code=$(curl -s -o /tmp/project.json -w '%{http_code}' --max-time 30 \
+            "https://api.vercel.com/v9/projects/${PROJECT_NAME}?${TEAM_QUERY}" \
+            -H "Authorization: Bearer ${VERCEL_TOKEN}")
+          if [[ "$get_code" != 2* ]]; then
+            code=$(curl -s -o /tmp/project.json -w '%{http_code}' --max-time 30 \
+              -X POST "https://api.vercel.com/v2/projects?${TEAM_QUERY}upsert=true" \
+              -H "Authorization: Bearer ${VERCEL_TOKEN}" \
+              -H "Content-Type: application/json" \
+              -d '{"name":"'"$PROJECT_NAME"'","framework":null}')
+            [[ "$code" == 2* || "$code" == "409" ]] || { echo "::error::project 确认失败 HTTP ${code}"; cat /tmp/project.json; exit 1; }
+          fi
+          case "$preview_url" in
+            postgresql://*neon.tech*) echo "preview URL 形态校验通过（neon 连接串，目标库名前缀已确认，值不打印）" ;;
+            *) echo "::error::NEON_DATABASE_URL Secret 的值不是有效 Neon 连接串（疑似仍为占位符）。请在 Owner 自己的普通终端运行 set-actions-secrets.sh 修复后再触发部署"; exit 1 ;;
+          esac
+          upsert_env EMAIL_PREVIEW_DB_URL "$preview_url"
+          upsert_env EMAIL_ENGINE_API_TOKEN "$EMAIL_ENGINE_API_TOKEN"
+          if [ -n "${CRON_SECRET:-}" ]; then upsert_env CRON_SECRET "$CRON_SECRET"; fi
+          if [ -n "${CONSOLE_SESSION_SECRET:-}" ]; then upsert_env CONSOLE_SESSION_SECRET "$CONSOLE_SESSION_SECRET"; fi
+          if [ -n "${CONSOLE_PASSWORD:-}" ]; then upsert_env CONSOLE_PASSWORD "$CONSOLE_PASSWORD"; fi
+          upsert_env EMAIL_ENGINE_REGION "$REGION"
+          # 发送开关与邮箱凭证在 preview 边界内永不存在
+
+      - name: Build serverless bundle
+        run: |
+          npm ci --no-audit --no-fund
+          node scripts/build-serverless-bundle.mjs
+          ls -la api/serverless.cjs
+
+      - name: Deploy preview (Vercel REST API)
+        env:
+          VERCEL_TOKEN: ${{ secrets.VERCEL_TOKEN }}
+          VERCEL_TEAM_ID: ${{ secrets.VERCEL_TEAM_ID }}
+          DEPLOY_TARGET: preview
+        run: |
+          set -euo pipefail
+          TEAM_SCOPE="${VERCEL_TEAM_ID:-${RESOLVED_TEAM_SCOPE:-}}"
+          TEAM_QUERY=''
+          if [ -n "${TEAM_SCOPE}" ]; then
+            if [[ "$TEAM_SCOPE" == team_* ]]; then TEAM_QUERY="teamId=${TEAM_SCOPE}&"; else TEAM_QUERY="slug=${TEAM_SCOPE}&"; fi
+          fi
+          export TEAM_QUERY
+          python3 <<'PY'
+          import json, os, pathlib, time, urllib.request
+
+          token = os.environ['VERCEL_TOKEN']
+          project = os.environ['PROJECT_NAME']
+          team_query = os.environ.get('TEAM_QUERY', '')
+          target = os.environ['DEPLOY_TARGET']
+
+          files = []
+          for name in ['package.json', 'vercel.json', 'api/handler.cjs']:
+              p = pathlib.Path(name)
+              if p.is_file():
+                  files.append({'file': name, 'data': p.read_bytes().decode('utf-8')})
+          # 预构建自包含 bundle：无外部依赖、无 nft 追踪
+          bundle = pathlib.Path('api/serverless.cjs')
+          files.append({'file': 'api/serverless.cjs', 'data': bundle.read_bytes().decode('utf-8')})
+          print(f'uploading {len(files)} files (bundle {bundle.stat().st_size} bytes)')
+
+          body = {
+              'name': project,
+              # v13 API 只接受 production/staging；预览部署省略 target
+              **({'target': target} if target == 'production' else {}),
+              'files': files,
+              'projectSettings': {
+                  'framework': None,
+                  'installCommand': 'true',
+                  'buildCommand': 'true',
+              },
+          }
+          req = urllib.request.Request(
+              f'https://api.vercel.com/v13/deployments?{team_query}skipAutoDetectionConfirmation=1',
+              data=json.dumps(body).encode(),
+              headers={'Authorization': f'Bearer {token}', 'Content-Type': 'application/json'},
+              method='POST',
+          )
+          try:
+              with urllib.request.urlopen(req, timeout=60) as resp:
+                  dep = json.loads(resp.read())
+          except urllib.error.HTTPError as e:
+              print('::error::deployments API HTTP', e.code, e.read().decode()[:2000])
+              raise
+          dep_id, url = dep['id'], dep['url']
+          print(f'deployment {dep_id} -> https://{url}')
+          open('/tmp/deployment-id.txt', 'w').write(dep_id)
+
+          deadline = time.time() + 480
+          while time.time() < deadline:
+              with urllib.request.urlopen(
+                  urllib.request.Request(
+                      f'https://api.vercel.com/v13/deployments/{dep_id}?{team_query}',
+                      headers={'Authorization': f'Bearer {token}'},
+                  ),
+                  timeout=60,
+              ) as resp:
+                  state = json.loads(resp.read())
+              ready = state.get('readyState')
+              print(f"status: {ready}")
+              if ready == 'READY':
+                  final_url = state.get('url') or url
+                  open('/tmp/preview-url.txt', 'w').write(f'https://{final_url}')
+                  print(f'PREVIEW_URL=https://{final_url}')
+                  raise SystemExit(0)
+              if ready in ('ERROR', 'CANCELED'):
+                  print('::error::deployment 失败:', json.dumps(state.get('errorMessage') or state)[:2000])
+                  raise SystemExit(1)
+              time.sleep(15)
+          print('::error::deployment 轮询超时（8 分钟）')
+          raise SystemExit(1)
+          PY
+          echo "PREVIEW_URL=$(cat /tmp/preview-url.txt)" >> "$GITHUB_STEP_SUMMARY"
+
+      - name: Deep smoke test (preview)
+        env:
+          API_TOKEN: ${{ secrets.EMAIL_ENGINE_API_TOKEN }}
+        run: |
+          set -euo pipefail
+          url=$(cat /tmp/preview-url.txt)
+          # 0) boot diagnostic（模块加载 + 环境变量接线，无敏感值）
+          echo "0) boot: $(curl -s --max-time 30 "${url}/api/v1/boot" | head -c 400)"
+          # 1) liveness
+          ok=''
+          for i in $(seq 1 12); do
+            code=$(curl -s -D /tmp/h.headers -o /tmp/h.json -w '%{http_code}' --max-time 30 "${url}/api/v1/health") || true
+            [[ "$code" == "200" ]] && { ok=1; break; }
+            echo "attempt $i: HTTP ${code}"; grep -iE '^(x-vercel-error|location)' /tmp/h.headers 2>/dev/null | head -2 || true
+            [ -s /tmp/h.json ] && head -c 300 /tmp/h.json && echo
+            sleep 10
+          done
+          [[ -n "$ok" ]] || { echo "::error::preview /api/v1/health 未通过"; exit 1; }
+          echo "1) health OK"
+          # 2) system/health：数据库隔离 + 禁发证据
+          code=$(curl -s -o /tmp/sys.json -w '%{http_code}' --max-time 60 \
+            -H "Authorization: Bearer ${API_TOKEN}" "${url}/api/v1/system/health")
+          [[ "$code" == "200" ]] || { echo "::error::system/health HTTP ${code}"; head -c 400 /tmp/sys.json; exit 1; }
+          jq -e '.database | startswith("email_engine_preview")' /tmp/sys.json > /dev/null \
+            || { echo "::error::隔离证据失败：preview 未使用 email_engine_preview"; cat /tmp/sys.json; exit 1; }
+          jq -e '.policy.global_send_enabled == false' /tmp/sys.json > /dev/null \
+            || { echo "::error::禁发证据失败：preview global_send_enabled != false"; cat /tmp/sys.json; exit 1; }
+          echo "2) DB isolation OK ($(jq -r .database /tmp/sys.json)), send disabled OK"
+          # 3) MCP initialize
+          curl -s --max-time 60 -X POST "${url}/mcp" \
+            -H "Authorization: Bearer ${API_TOKEN}" \
+            -H 'content-type: application/json' \
+            -H 'accept: application/json, text/event-stream' \
+            -d '{"jsonrpc":"2.0","id":1,"method":"initialize","params":{"protocolVersion":"2025-03-26","capabilities":{},"clientInfo":{"name":"deploy-smoke","version":"0.0.0"}}}' \
+            > /tmp/init.json
+          jq -e '.result.serverInfo.name == "universal-email-mcp"' /tmp/init.json > /dev/null \
+            || { echo "::error::MCP initialize 失败"; cat /tmp/init.json; exit 1; }
+          echo "3) MCP initialize OK"
+          # 4) tools/list 必须返回全部 27 个真实注册工具
+          curl -s --max-time 60 -X POST "${url}/mcp" \
+            -H "Authorization: Bearer ${API_TOKEN}" \
+            -H 'content-type: application/json' \
+            -H 'accept: application/json, text/event-stream' \
+            -d '{"jsonrpc":"2.0","id":2,"method":"tools/list"}' \
+            > /tmp/tools.json
+          count=$(jq '.result.tools | length' /tmp/tools.json)
+          [[ "$count" == "27" ]] || { echo "::error::tools/list 返回 ${count} 个工具（应为 27）"; cat /tmp/tools.json; exit 1; }
+          jq -r '.result.tools[].name' /tmp/tools.json | sed 's/^/   - /'
+          echo "4) MCP tools/list OK (27 tools)"
+          # 5) 真实 MCP 客户端会话（@modelcontextprotocol/sdk）：完整握手 + 工具调用
+          MCP_URL="${url}/mcp" node scripts/mcp-client-validate.mjs
+          echo "5) real MCP client session OK"
+
+  # ------------------------------------------------------------- production
+  production:
+    name: Deploy production
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    environment: production
+    if: ${{ github.event_name == 'workflow_dispatch' }}
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+
+      - name: Preflight (production full)
         env:
           VERCEL_TOKEN: ${{ secrets.VERCEL_TOKEN }}
           NEON_DATABASE_URL: ${{ secrets.NEON_DATABASE_URL }}
@@ -64,144 +368,275 @@ jobs:
           done
           exit $missing
 
-      - name: Derive database URLs
-        id: db
-        env:
-          NEON_DATABASE_URL: ${{ secrets.NEON_DATABASE_URL }}
-        run: |
-          # /neondb?... → /email_engine?... 与 /email_engine_preview?...
-          prod=$(echo "$NEON_DATABASE_URL" | sed -E 's|/neondb(\?|$)|/email_engine\1|')
-          preview=$(echo "$NEON_DATABASE_URL" | sed -E 's|/neondb(\?|$)|/email_engine_preview\1|')
-          echo "prod_url=$prod" >> "$GITHUB_OUTPUT"
-          echo "preview_url=$preview" >> "$GITHUB_OUTPUT"
-
-      - name: Ensure Vercel project exists
+      - name: Resolve Vercel team scope (spartina-tech)
         env:
           VERCEL_TOKEN: ${{ secrets.VERCEL_TOKEN }}
         run: |
-          code=$(curl -s -o /tmp/project.json -w '%{http_code}' \
-            -X POST "https://api.vercel.com/v2/projects" \
-            -H "Authorization: Bearer ${VERCEL_TOKEN}" \
-            -H "Content-Type: application/json" \
-            -d '{"name":"'"$PROJECT_NAME"'","framework":null}')
-          if [[ "$code" == 409 || "$code" == 2* ]]; then
-            echo "project ready (HTTP ${code})"
-          elif [[ "$code" == 403 ]]; then
-            # 已存在但 token 属于 team scope 时返回 403，尝试 GET
-            get_code=$(curl -s -o /dev/null -w '%{http_code}' \
-              "https://api.vercel.com/v2/projects/${PROJECT_NAME}" \
-              -H "Authorization: Bearer ${VERCEL_TOKEN}")
-            [[ "$get_code" == 2* ]] || { echo "::error::project 创建失败 HTTP ${code}"; exit 1; }
-            echo "project exists (HTTP ${get_code})"
+          set -euo pipefail
+          user_code=$(curl -s -o /tmp/vuser.json -w '%{http_code}' --max-time 30 \
+            "https://api.vercel.com/v2/user" -H "Authorization: Bearer ${VERCEL_TOKEN}")
+          if [[ "$user_code" == 2* ]]; then
+            echo "vercel token user: $(jq -r '.user.username' /tmp/vuser.json)"
           else
-            echo "::error::project 创建失败 HTTP ${code}"; cat /tmp/project.json; exit 1
+            echo "::warning::/v2/user HTTP ${user_code}（受限 token，继续项目级探测）"
+          fi
+          curl -s --max-time 30 "https://api.vercel.com/v2/teams" \
+            -H "Authorization: Bearer ${VERCEL_TOKEN}" > /tmp/vteams.json
+          team_ref=$(jq -r '.teams[]? | select(.slug=="spartina-tech") | .id' /tmp/vteams.json | head -1)
+          if [ -z "$team_ref" ]; then
+            n=$(jq '.teams | length' /tmp/vteams.json 2>/dev/null || echo 0)
+            [ "$n" == "1" ] && team_ref=$(jq -r '.teams[0].id' /tmp/vteams.json)
+          fi
+          if [ -z "$team_ref" ]; then
+            slug_code=$(curl -s -o /dev/null -w '%{http_code}' --max-time 30 \
+              "https://api.vercel.com/v9/projects/${PROJECT_NAME}?slug=spartina-tech" \
+              -H "Authorization: Bearer ${VERCEL_TOKEN}")
+            if [[ "$slug_code" == 2* ]]; then
+              team_ref="spartina-tech"
+              echo "team-scoped token: project accessible via slug spartina-tech"
+            fi
+          fi
+          if [ -n "$team_ref" ]; then
+            echo "RESOLVED_TEAM_SCOPE=${team_ref}" >> "$GITHUB_ENV"
+            echo "vercel scope: spartina-tech (ref=${team_ref})"
+          else
+            personal_code=$(curl -s -o /dev/null -w '%{http_code}' --max-time 30 \
+              "https://api.vercel.com/v9/projects/${PROJECT_NAME}" \
+              -H "Authorization: Bearer ${VERCEL_TOKEN}")
+            [[ "$personal_code" == 2* ]] && echo "vercel scope: personal account" \
+              || { echo "::error::token 无法访问项目 ${PROJECT_NAME}"; exit 1; }
           fi
 
-      - name: Sync environment variables
+      - name: Sync production environment variables
         env:
           VERCEL_TOKEN: ${{ secrets.VERCEL_TOKEN }}
-          PROD_DB_URL: ${{ steps.db.outputs.prod_url }}
-          PREVIEW_DB_URL: ${{ steps.db.outputs.preview_url }}
+          VERCEL_TEAM_ID: ${{ secrets.VERCEL_TEAM_ID }}
+          NEON_DATABASE_URL: ${{ secrets.NEON_DATABASE_URL }}
           CRON_SECRET: ${{ secrets.CRON_SECRET }}
           EMAIL_ENGINE_API_TOKEN: ${{ secrets.EMAIL_ENGINE_API_TOKEN }}
           CONSOLE_SESSION_SECRET: ${{ secrets.CONSOLE_SESSION_SECRET }}
           CONSOLE_PASSWORD: ${{ secrets.CONSOLE_PASSWORD }}
           EMAIL_JINHONG_CLIENT_PASSWORD: ${{ secrets.EMAIL_JINHONG_CLIENT_PASSWORD }}
+          ENABLE_PRODUCTION_SEND: ${{ github.event.inputs.enable_production_send }}
+          RECIPIENT_ALLOWLIST: ${{ github.event.inputs.recipient_allowlist }}
+          SEND_SUBMISSION_LIMIT: ${{ github.event.inputs.send_submission_limit }}
+          SEND_WINDOW_KEY: ${{ github.event.inputs.send_window_key }}
+          SEND_EXPIRES_AT: ${{ github.event.inputs.send_expires_at }}
         run: |
-          set_env() {
-            local key="$1" value="$2" targets="$3"
-            # 先删除旧值再添加，保证幂等（忽略 404）
-            curl -s -o /dev/null -X DELETE \
-              "https://api.vercel.com/v9/projects/${PROJECT_NAME}/env/${key}" \
-              -H "Authorization: Bearer ${VERCEL_TOKEN}" || true
-            local target_json='["production","preview"]'
-            case "$targets" in
-              prod) target_json='["production"]' ;;
-              preview) target_json='["preview"]' ;;
-            esac
+          set -euo pipefail
+          prod_url=$(echo "$NEON_DATABASE_URL" | sed -E 's#^postgres(ql)?\+asyncpg://#postgresql://#; s#/neondb(\?|$)#/email_engine\1#')
+          TEAM_SCOPE="${VERCEL_TEAM_ID:-${RESOLVED_TEAM_SCOPE:-}}"
+          TEAM_QUERY=''
+          if [ -n "${TEAM_SCOPE}" ]; then
+            if [[ "$TEAM_SCOPE" == team_* ]]; then TEAM_QUERY="teamId=${TEAM_SCOPE}&"; else TEAM_QUERY="slug=${TEAM_SCOPE}&"; fi
+          fi
+          upsert_env() {
+            local key="$1" value="$2"
+            local code
             code=$(curl -s -o /tmp/env.json -w '%{http_code}' \
-              -X POST "https://api.vercel.com/v10/projects/${PROJECT_NAME}/env" \
+              -X POST "https://api.vercel.com/v10/projects/${PROJECT_NAME}/env?${TEAM_QUERY}upsert=true" \
               -H "Authorization: Bearer ${VERCEL_TOKEN}" \
               -H "Content-Type: application/json" \
-              -d '{"key":"'"$key"'","value":'"$(python3 -c 'import json,sys; print(json.dumps(sys.argv[1]))' "$value")"',"type":"encrypted","target":'"$target_json"'}')
-            [[ "$code" == 2* ]] || { echo "::error::env ${key} 设置失败 HTTP ${code}"; cat /tmp/env.json; exit 1; }
-            echo "env ${key} -> ${targets}"
+              -d '{"key":"'"$key"'","value":'"$(python3 -c 'import json,sys; print(json.dumps(sys.argv[1]))' "$value")"',"type":"encrypted","target":["production"]}')
+            [[ "$code" == 2* ]] || { echo "::error::env ${key} 设置失败 HTTP ${code}"; exit 1; }
+            echo "env ${key} -> production"
           }
-          set_env EMAIL_ENGINE_DB_URL "$PROD_DB_URL" prod
-          set_env EMAIL_PREVIEW_DB_URL "$PREVIEW_DB_URL" preview
-          set_env EMAIL_ENGINE_API_TOKEN "$EMAIL_ENGINE_API_TOKEN" both
-          set_env CRON_SECRET "$CRON_SECRET" both
-          set_env CONSOLE_SESSION_SECRET "$CONSOLE_SESSION_SECRET" both
-          set_env CONSOLE_PASSWORD "$CONSOLE_PASSWORD" both
-          set_env EMAIL_JINHONG_ADDRESS "jinhong.sales@spartina.tech" both
-          set_env EMAIL_JINHONG_CLIENT_PASSWORD "$EMAIL_JINHONG_CLIENT_PASSWORD" prod
-          set_env EMAIL_ENGINE_REGION "$REGION" both
-          # 真实发送仅生产开启；preview 无此变量 → SendPolicy 默认禁发（P0-12）
-          set_env EMAIL_ENABLE_SEND "true" prod
+          delete_env() {
+            local key="$1"
+            curl -s -o /dev/null "https://api.vercel.com/v9/projects/${PROJECT_NAME}/env/${key}?${TEAM_QUERY}" \
+              -X DELETE -H "Authorization: Bearer ${VERCEL_TOKEN}" || true
+            echo "env ${key} removed (all targets)"
+          }
+          get_code=$(curl -s -o /tmp/project.json -w '%{http_code}' --max-time 30 \
+            "https://api.vercel.com/v9/projects/${PROJECT_NAME}?${TEAM_QUERY}" \
+            -H "Authorization: Bearer ${VERCEL_TOKEN}")
+          if [[ "$get_code" != 2* ]]; then
+            code=$(curl -s -o /tmp/project.json -w '%{http_code}' --max-time 30 \
+              -X POST "https://api.vercel.com/v2/projects?${TEAM_QUERY}upsert=true" \
+              -H "Authorization: Bearer ${VERCEL_TOKEN}" \
+              -H "Content-Type: application/json" \
+              -d '{"name":"'"$PROJECT_NAME"'","framework":null}')
+            [[ "$code" == 2* || "$code" == "409" ]] || { echo "::error::project 确认失败 HTTP ${code}"; cat /tmp/project.json; exit 1; }
+          fi
+          case "$prod_url" in
+            postgresql://*neon.tech*) echo "prod URL 形态校验通过" ;;
+            *) echo "::error::NEON_DATABASE_URL Secret 的值不是有效 Neon 连接串（疑似仍为占位符）。请在 Owner 自己的普通终端运行 set-actions-secrets.sh 修复"; exit 1 ;;
+          esac
+          upsert_env EMAIL_ENGINE_DB_URL "$prod_url"
+          upsert_env EMAIL_ENGINE_API_TOKEN "$EMAIL_ENGINE_API_TOKEN"
+          upsert_env CRON_SECRET "$CRON_SECRET"
+          upsert_env CONSOLE_SESSION_SECRET "$CONSOLE_SESSION_SECRET"
+          upsert_env CONSOLE_PASSWORD "$CONSOLE_PASSWORD"
+          upsert_env EMAIL_JINHONG_ADDRESS "jinhong.sales@spartina.tech"
+          upsert_env EMAIL_JINHONG_CLIENT_PASSWORD "$EMAIL_JINHONG_CLIENT_PASSWORD"
+          upsert_env EMAIL_ENGINE_REGION "$REGION"
+          # P0-02：仅当 Owner 显式勾选 enable_production_send 才注入；否则主动删除
+          if [ "${ENABLE_PRODUCTION_SEND:-false}" == "true" ]; then
+            upsert_env EMAIL_ENABLE_SEND "true"
+            # V0.4.4 P1-01/P1-02：受控测试窗口（Allowlist / 提交预算 / 窗口标识 / 到期时间）
+            if [ -n "${RECIPIENT_ALLOWLIST:-}" ]; then upsert_env EMAIL_RECIPIENT_ALLOWLIST "$RECIPIENT_ALLOWLIST"; else delete_env EMAIL_RECIPIENT_ALLOWLIST; fi
+            if [ -n "${SEND_SUBMISSION_LIMIT:-}" ]; then upsert_env EMAIL_SEND_SUBMISSION_LIMIT "$SEND_SUBMISSION_LIMIT"; else delete_env EMAIL_SEND_SUBMISSION_LIMIT; fi
+            if [ -n "${SEND_WINDOW_KEY:-}" ]; then upsert_env EMAIL_SEND_WINDOW_KEY "$SEND_WINDOW_KEY"; else delete_env EMAIL_SEND_WINDOW_KEY; fi
+            if [ -n "${SEND_EXPIRES_AT:-}" ]; then upsert_env EMAIL_SEND_AUTHORIZATION_EXPIRES_AT "$SEND_EXPIRES_AT"; else delete_env EMAIL_SEND_AUTHORIZATION_EXPIRES_AT; fi
+          else
+            delete_env EMAIL_ENABLE_SEND
+            delete_env EMAIL_RECIPIENT_ALLOWLIST
+            delete_env EMAIL_SEND_SUBMISSION_LIMIT
+            delete_env EMAIL_SEND_WINDOW_KEY
+            delete_env EMAIL_SEND_AUTHORIZATION_EXPIRES_AT
+          fi
 
-      - name: Link Vercel project
+      - name: Build serverless bundle
+        run: |
+          npm ci --no-audit --no-fund
+          node scripts/build-serverless-bundle.mjs
+          ls -la api/serverless.cjs
+
+      - name: Deploy production (Vercel REST API)
         env:
           VERCEL_TOKEN: ${{ secrets.VERCEL_TOKEN }}
+          VERCEL_TEAM_ID: ${{ secrets.VERCEL_TEAM_ID }}
+          DEPLOY_TARGET: production
         run: |
-          # Remote-build deploys must run against the linked project name.
-          npx --yes vercel@latest link --yes --project "$PROJECT_NAME" --token "$VERCEL_TOKEN"
+          set -euo pipefail
+          TEAM_SCOPE="${VERCEL_TEAM_ID:-${RESOLVED_TEAM_SCOPE:-}}"
+          TEAM_QUERY=''
+          if [ -n "${TEAM_SCOPE}" ]; then
+            if [[ "$TEAM_SCOPE" == team_* ]]; then TEAM_QUERY="teamId=${TEAM_SCOPE}&"; else TEAM_QUERY="slug=${TEAM_SCOPE}&"; fi
+          fi
+          export TEAM_QUERY
+          python3 <<'PY'
+          import json, os, pathlib, time, urllib.request
 
-      - name: Deploy production
-        env:
-          VERCEL_TOKEN: ${{ secrets.VERCEL_TOKEN }}
-        run: |
-          # 远程构建部署（校园网/runner 均无法本地 build 的场景也适用）
-          npx --yes vercel@latest deploy --prod --yes --token "$VERCEL_TOKEN" > /tmp/deploy-url.txt
-          grep -oE 'https://[^[:space:]]+' /tmp/deploy-url.txt | tail -1 | tee /tmp/prod-url.txt
+          token = os.environ['VERCEL_TOKEN']
+          project = os.environ['PROJECT_NAME']
+          team_query = os.environ.get('TEAM_QUERY', '')
+          target = os.environ['DEPLOY_TARGET']
+
+          files = []
+          for name in ['package.json', 'vercel.json', 'api/handler.cjs']:
+              p = pathlib.Path(name)
+              if p.is_file():
+                  files.append({'file': name, 'data': p.read_bytes().decode('utf-8')})
+          bundle = pathlib.Path('api/serverless.cjs')
+          files.append({'file': 'api/serverless.cjs', 'data': bundle.read_bytes().decode('utf-8')})
+          print(f'uploading {len(files)} files (bundle {bundle.stat().st_size} bytes)')
+
+          body = {
+              'name': project,
+              'target': target,
+              'files': files,
+              'projectSettings': {
+                  'framework': None,
+                  'installCommand': 'true',
+                  'buildCommand': 'true',
+              },
+          }
+          req = urllib.request.Request(
+              f'https://api.vercel.com/v13/deployments?{team_query}skipAutoDetectionConfirmation=1',
+              data=json.dumps(body).encode(),
+              headers={'Authorization': f'Bearer {token}', 'Content-Type': 'application/json'},
+              method='POST',
+          )
+          try:
+              with urllib.request.urlopen(req, timeout=60) as resp:
+                  dep = json.loads(resp.read())
+          except urllib.error.HTTPError as e:
+              print('::error::deployments API HTTP', e.code, e.read().decode()[:2000])
+              raise
+          dep_id, url = dep['id'], dep['url']
+          print(f'deployment {dep_id} -> https://{url}')
+          open('/tmp/deployment-id.txt', 'w').write(dep_id)
+
+          deadline = time.time() + 480
+          while time.time() < deadline:
+              with urllib.request.urlopen(
+                  urllib.request.Request(
+                      f'https://api.vercel.com/v13/deployments/{dep_id}?{team_query}',
+                      headers={'Authorization': f'Bearer {token}'},
+                  ),
+                  timeout=60,
+              ) as resp:
+                  state = json.loads(resp.read())
+              ready = state.get('readyState')
+              print(f"status: {ready}")
+              if ready == 'READY':
+                  final_url = state.get('url') or url
+                  open('/tmp/prod-url.txt', 'w').write(f'https://{final_url}')
+                  print(f'PROD_URL=https://{final_url}')
+                  raise SystemExit(0)
+              if ready in ('ERROR', 'CANCELED'):
+                  print('::error::deployment 失败:', json.dumps(state.get('errorMessage') or state)[:2000])
+                  raise SystemExit(1)
+              time.sleep(15)
+          print('::error::deployment 轮询超时（8 分钟）')
+          raise SystemExit(1)
+          PY
           echo "PROD_URL=$(cat /tmp/prod-url.txt)" >> "$GITHUB_STEP_SUMMARY"
-
-      - name: Deploy preview (isolated test DB, send disabled)
-        if: ${{ github.event.inputs.deploy_preview != 'false' }}
-        env:
-          VERCEL_TOKEN: ${{ secrets.VERCEL_TOKEN }}
-        run: |
-          npx --yes vercel@latest deploy --yes --token "$VERCEL_TOKEN" > /tmp/preview-deploy-url.txt
-          grep -oE 'https://[^[:space:]]+' /tmp/preview-deploy-url.txt | tail -1 | tee /tmp/preview-url.txt
-          echo "PREVIEW_URL=$(cat /tmp/preview-url.txt)" >> "$GITHUB_STEP_SUMMARY"
 
       - name: Attach domain
         if: ${{ github.event.inputs.attach_domain == 'true' }}
         env:
           VERCEL_TOKEN: ${{ secrets.VERCEL_TOKEN }}
+          VERCEL_TEAM_ID: ${{ secrets.VERCEL_TEAM_ID }}
         run: |
+          TEAM_SCOPE="${VERCEL_TEAM_ID:-${RESOLVED_TEAM_SCOPE:-}}"
+          TEAM_QUERY=''
+          if [ -n "${TEAM_SCOPE}" ]; then
+            if [[ "$TEAM_SCOPE" == team_* ]]; then TEAM_QUERY="teamId=${TEAM_SCOPE}&"; else TEAM_QUERY="slug=${TEAM_SCOPE}&"; fi
+          fi
           code=$(curl -s -o /tmp/domain.json -w '%{http_code}' \
-            -X POST "https://api.vercel.com/v9/projects/${PROJECT_NAME}/domains" \
+            -X POST "https://api.vercel.com/v9/projects/${PROJECT_NAME}/domains?${TEAM_QUERY}" \
             -H "Authorization: Bearer ${VERCEL_TOKEN}" \
             -H "Content-Type: application/json" \
             -d '{"name":"email.spartina.tech"}')
           if [[ "$code" == 2* || "$code" == 409 ]]; then
             echo "domain ready (HTTP ${code})"
-            cat /tmp/domain.json
           else
             echo "::warning::domain 绑定返回 HTTP ${code}（若 DNS 已指向其他 project 需 Owner 处理）"
             cat /tmp/domain.json
           fi
 
-      - name: Smoke test (production)
+      - name: Deep smoke test (production)
+        env:
+          API_TOKEN: ${{ secrets.EMAIL_ENGINE_API_TOKEN }}
         run: |
+          set -euo pipefail
           url=$(cat /tmp/prod-url.txt)
-          # /api/v1/health is the unauthenticated liveness probe; deeper checks
-          # (system/health, cron, mcp) need the runtime secrets and are done
-          # post-deploy (see PRODUCTION_DEPLOYMENT.md §5).
+          echo "0) boot: $(curl -s --max-time 30 "${url}/api/v1/boot" | head -c 400)"
+          ok=''
           for i in $(seq 1 12); do
-            code=$(curl -s -o /tmp/smoke.json -w '%{http_code}' --max-time 30 "${url}/api/v1/health") || true
-            [[ "$code" == 2* ]] && { echo "prod smoke OK (HTTP ${code})"; cat /tmp/smoke.json; exit 0; }
-            echo "attempt $i: HTTP ${code}"; sleep 10
+            code=$(curl -s -D /tmp/h.headers -o /tmp/h.json -w '%{http_code}' --max-time 30 "${url}/api/v1/health") || true
+            [[ "$code" == "200" ]] && { ok=1; break; }
+            echo "attempt $i: HTTP ${code}"; grep -iE '^(x-vercel-error|location)' /tmp/h.headers 2>/dev/null | head -2 || true
+            [ -s /tmp/h.json ] && head -c 300 /tmp/h.json && echo
+            sleep 10
           done
-          echo "::error::smoke test 未通过"; exit 1
-
-      - name: Smoke test (preview)
-        if: ${{ github.event.inputs.deploy_preview != 'false' }}
-        run: |
-          url=$(cat /tmp/preview-url.txt)
-          for i in $(seq 1 12); do
-            code=$(curl -s -o /tmp/preview-smoke.json -w '%{http_code}' --max-time 30 "${url}/api/v1/health") || true
-            [[ "$code" == 2* ]] && { echo "preview smoke OK (HTTP ${code})"; cat /tmp/preview-smoke.json; exit 0; }
-            echo "attempt $i: HTTP ${code}"; sleep 10
-          done
-          echo "::error::preview smoke test 未通过"; exit 1
+          [[ -n "$ok" ]] || { echo "::error::production /api/v1/health 未通过"; exit 1; }
+          echo "1) health OK"
+          code=$(curl -s -o /tmp/sys.json -w '%{http_code}' --max-time 60 \
+            -H "Authorization: Bearer ${API_TOKEN}" "${url}/api/v1/system/health")
+          [[ "$code" == "200" ]] || { echo "::error::system/health HTTP ${code}"; head -c 400 /tmp/sys.json; exit 1; }
+          jq -e '.database | startswith("email_engine")' /tmp/sys.json > /dev/null \
+            || { echo "::error::生产未使用 email_engine 数据库"; cat /tmp/sys.json; exit 1; }
+          echo "   database = $(jq -r .database /tmp/sys.json)"
+          echo "   global_send_enabled = $(jq -r .policy.global_send_enabled /tmp/sys.json)"
+          echo "2) system/health OK"
+          curl -s --max-time 60 -X POST "${url}/mcp" \
+            -H "Authorization: Bearer ${API_TOKEN}" \
+            -H 'content-type: application/json' \
+            -H 'accept: application/json, text/event-stream' \
+            -d '{"jsonrpc":"2.0","id":1,"method":"initialize","params":{"protocolVersion":"2025-03-26","capabilities":{},"clientInfo":{"name":"deploy-smoke","version":"0.0.0"}}}' \
+            > /tmp/init.json
+          jq -e '.result.serverInfo.name == "universal-email-mcp"' /tmp/init.json > /dev/null \
+            || { echo "::error::MCP initialize 失败"; cat /tmp/init.json; exit 1; }
+          echo "3) MCP initialize OK"
+          curl -s --max-time 60 -X POST "${url}/mcp" \
+            -H "Authorization: Bearer ${API_TOKEN}" \
+            -H 'content-type: application/json' \
+            -H 'accept: application/json, text/event-stream' \
+            -d '{"jsonrpc":"2.0","id":2,"method":"tools/list"}' \
+            > /tmp/tools.json
+          count=$(jq '.result.tools | length' /tmp/tools.json)
+          [[ "$count" == "27" ]] || { echo "::error::tools/list 返回 ${count} 个工具（应为 27）"; cat /tmp/tools.json; exit 1; }
+          echo "4) MCP tools/list OK (27 tools)"
