@@ -17,7 +17,8 @@ const EXPECT = {
 
 function matches(msg) {
   const subject = String(msg.subject ?? '');
-  const from = String(msg.from ?? msg.from_addr ?? '');
+  // from is an array of {name, address} in mailbox_list wire format; stringified match covers both shapes.
+  const from = JSON.stringify(msg.from ?? msg.from_addr ?? '');
   const date = String(msg.date ?? msg.internal_date ?? '');
   const subjectHit = EXPECT.subjectTokens.some((token) => subject.includes(token));
   const fromHit = from.toLowerCase().includes(EXPECT.fromPart);
