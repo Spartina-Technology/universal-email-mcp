@@ -66,3 +66,11 @@ REST：`GET /api/v1/system/health` 等需 `Authorization: Bearer <EMAIL_ENGINE_A
 ## 本轮部署问题修复清单（12+3 项）
 
 见 git 历史 b9b2569 → fbddae7：sed 分隔符冲突、受限 token 项目 403（GET-first + slug 探测）、CLI 不可用→REST API 部署、v13 target 限制、inline files raw text、Next.js 预设清除、framework=null 无函数探测→legacy builds、SSO 保护关闭、FUNCTION_INVOCATION_FAILED→esbuild 自包含 bundle + 双协议适配器（api/handler.cjs）、node:sqlite lazy import、Secrets 沙箱脱敏损坏（守卫 + 未脱敏副本修复）、ESLint CommonJS 环境、工作流补丁被静默回退（整体重写恢复）。
+
+## 附：V0.4.3 增量（2026-12-06，网易真实邮箱接入）
+
+- production-target 部署（禁发）PASS：run 47639522067，`database=email_engine@ep-spring-smoke-b709pg2j-pooler...`、`global_send_enabled=false`、独立于 preview。
+- 账号 `jinhong-sales`（jinhong / netease-enterprise / EMAIL_JINHONG_CLIENT_PASSWORD / daily_limit=5）注册并跨实例持久化 PASS。
+- **Vercel → 网易网络链路验证 PASS**：DNS + TCP 993 + TLS 握手成功（到达 IMAP 认证层，`AUTHENTICATION_FAILED` 为凭证损坏所致）。
+- 只读验收脚本与 dispatch workflow：`.github/workflows/email-live-acceptance.yml`（PR #5/#6 注册到 main）+ `scripts/live-acceptance.mjs`（零依赖、全脱敏）。run 47640629882：5 PASS / 3 FAIL（均为凭证未就绪的预期 FAIL）/ 2 SKIP。
+- 详见 docs/NETEASE_LIVE_VALIDATION.md 与 docs/OWNER_HANDOVER_CN.md。
