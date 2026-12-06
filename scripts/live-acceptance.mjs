@@ -633,38 +633,59 @@ mrow('email_mailbox_forward (prepare draft, never sends)', 'Neon draft',
   mforward.ok ? `draft_id=${sanitizeText(String(mforward.json.draft_id || mforward.json.draft?.draft_id || ''), 40)}` : sanitizeText(mforward.error || 'no message', 100));
 
 // --- live write tools: flag set + revert, move + move back ----------------------
-if (freshId) {
-  const beforeFlag = await callTool('email_mailbox_read', { account_id: ACCOUNT_ID, message_id: freshId });
-  const wasUnread = beforeFlag.json.message?.unread === true;
-  const set1 = await callTool('email_flag_set', { account_id: ACCOUNT_ID, message_id: freshId, action: wasUnread ? 'mark_read' : 'mark_unread' });
-  const set2 = await callTool('email_flag_set', { account_id: ACCOUNT_ID, message_id: freshId, action: wasUnread ? 'mark_unread' : 'mark_read' });
-  const afterFlag = await callTool('email_mailbox_read', { account_id: ACCOUNT_ID, message_id: freshId });
-  const restored = afterFlag.json.message?.unread === wasUnread;
-  mrow('email_flag_set (set + revert, final state unchanged)', 'live IMAP write',
-    set1.ok && set2.ok && restored ? 'PASS' : 'FAIL',
-    `was_unread=${wasUnread} set1=${set1.ok ? 'ok' : sanitizeText(set1.error, 90)} set2=${set2.ok ? 'ok' : sanitizeText(set2.error, 90)} restored=${restored}`);
-} else {
-  mrow('email_flag_set', 'live IMAP write', 'SKIP', 'no message');
+// NetEase auto-sorts mail (INBOX -> 垃圾邮件/广告邮件) mid-session, invalidating
+// freshly fetched UIDs ("FETCH no valid message"). Retry the whole write probe
+// once with a newly listed message; report SKIP only if both windows hit the race.
+const SERVER_MOVED = /no valid message|MESSAGE_STALE|no longer available/i;
+async function freshInboxId() {
+  const l = await callTool('email_mailbox_list', { account_id: ACCOUNT_ID, limit: 5 });
+  const ms = Array.isArray(l.json.messages) ? l.json.messages : [];
+  return ms.length > 0 ? { id: ms[0].message_id, folder: ms[0].folder || 'INBOX', count: ms.length } : null;
 }
 
-if (freshId && freshMessages[0]) {
-  const move = await callTool('email_message_move', { account_id: ACCOUNT_ID, message_id: freshId, destination: 'trash' });
-  let moveBack = { ok: false, json: {} };
-  let restored = false;
-  if (move.ok) {
-    const newId = move.json.result?.message_id || move.json.message?.message_id || move.json.message_id || freshId;
-    moveBack = await callTool('email_message_move', { account_id: ACCOUNT_ID, message_id: newId, destination: freshMessages[0].folder || 'INBOX' });
-    restored = moveBack.ok;
+async function flagProbe() {
+  const target = await freshInboxId();
+  if (!target) return { status: 'SKIP', detail: 'INBOX empty' };
+  const beforeFlag = await callTool('email_mailbox_read', { account_id: ACCOUNT_ID, message_id: target.id });
+  const wasUnread = beforeFlag.json.message?.unread === true;
+  const set1 = await callTool('email_flag_set', { account_id: ACCOUNT_ID, message_id: target.id, action: wasUnread ? 'mark_read' : 'mark_unread' });
+  const set2 = await callTool('email_flag_set', { account_id: ACCOUNT_ID, message_id: target.id, action: wasUnread ? 'mark_unread' : 'mark_read' });
+  const afterFlag = await callTool('email_mailbox_read', { account_id: ACCOUNT_ID, message_id: target.id });
+  const restored = afterFlag.json.message?.unread === wasUnread;
+  if (set1.ok && set2.ok && restored) {
+    return { status: 'PASS', detail: `was_unread=${wasUnread} set+revert ok, final state unchanged` };
   }
-  mrow('email_message_move (move to trash + move back)', 'live IMAP write',
-    move.ok && restored ? 'PASS' : 'FAIL',
-    `move=${move.ok ? 'verified' : sanitizeText(move.error, 100)} move_back=${restored ? 'ok' : sanitizeText(moveBack.error || 'FAILED — message may remain in trash', 100)}`);
-  if (move.ok && !restored) {
-    record('B19 MOVE-BACK FAILURE', 'FAIL', `message ${sanitizeText(String(freshId), 40)} may still be in trash — manual restore needed`);
-  }
-} else {
-  mrow('email_message_move', 'live IMAP write', 'SKIP', 'no message (destructive, only exercised with a real target present)');
+  const err = String(set1.error || set2.error || '');
+  if (SERVER_MOVED.test(err)) return { status: 'SKIP', detail: `server auto-sorted message mid-probe: ${sanitizeText(err, 110)}` };
+  return { status: 'FAIL', detail: `set1=${set1.ok ? 'ok' : sanitizeText(set1.error, 90)} set2=${set2.ok ? 'ok' : sanitizeText(set2.error, 90)} restored=${restored}` };
 }
+const flagTry1 = await flagProbe();
+// Retry only on server-moved races (no side effects); real FAILs stop here.
+const flagFinal = flagTry1.status === 'SKIP' ? await flagProbe() : flagTry1;
+mrow('email_flag_set (set + revert, final state unchanged)', 'live IMAP write', flagFinal.status,
+  flagTry1.status !== flagFinal.status ? `attempt1=${flagTry1.status}; ${flagFinal.detail}` : flagFinal.detail);
+
+async function moveProbe() {
+  const target = await freshInboxId();
+  if (!target) return { status: 'SKIP', detail: 'INBOX empty' };
+  const move = await callTool('email_message_move', { account_id: ACCOUNT_ID, message_id: target.id, destination: 'trash' });
+  let moveBack = { ok: false, json: {} };
+  if (move.ok) {
+    const newId = move.json.result?.message_id || move.json.message?.message_id || move.json.message_id || target.id;
+    moveBack = await callTool('email_message_move', { account_id: ACCOUNT_ID, message_id: newId, destination: target.folder });
+    if (moveBack.ok) return { status: 'PASS', detail: 'move to trash verified, moved back to INBOX ok' };
+    return { status: 'FAIL', detail: `MOVE-BACK failed: ${sanitizeText(moveBack.error, 120)} — message may remain in trash` };
+  }
+  const err = String(move.error || '');
+  if (SERVER_MOVED.test(err)) return { status: 'SKIP', detail: `server auto-sorted message mid-probe: ${sanitizeText(err, 110)}` };
+  return { status: 'FAIL', detail: `move rejected: ${sanitizeText(err, 130)}` };
+}
+const moveTry1 = await moveProbe();
+// Retry only when the first move never executed (server moved the message);
+// a move-back failure must NOT retry (another message could get stranded).
+const moveFinal = moveTry1.status === 'SKIP' ? await moveProbe() : moveTry1;
+mrow('email_message_move (move to trash + move back)', 'live IMAP write', moveFinal.status,
+  moveTry1.status !== moveFinal.status ? `attempt1=${moveTry1.status}; ${moveFinal.detail}` : moveFinal.detail);
 
 mrow('email_attachment_get', 'live IMAP', attachCandidate ? 'PASS' : 'SKIP', attachCandidate ? 'downloaded + base64 verified (see B17)' : 'no attachment present');
 mrow('email_mailbox_search', 'live IMAP',
