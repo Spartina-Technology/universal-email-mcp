@@ -33,6 +33,14 @@ export function errorResult(error: unknown, logger: Logger): CallToolResult {
   if (message.startsWith('JOB_NOT_AUTHORIZED') || message.startsWith('ACCOUNT_DISABLED') || message.startsWith('GRANT_')) {
     return { isError: true, content: [{ type: 'text', text: JSON.stringify({ error: { code: 'FORBIDDEN', message, retryable: false } }, null, 2) }] };
   }
+  // V0.4.4: honest rejection codes for the approval/draft send boundary so
+  // callers (and acceptance tests) can distinguish WHY a submit was refused.
+  if (message.startsWith('APPROVAL_TOKEN_REJECTED:')) {
+    return { isError: true, content: [{ type: 'text', text: JSON.stringify({ error: { code: 'APPROVAL_INVALID', message, retryable: false } }, null, 2) }] };
+  }
+  if (message.startsWith('DRAFT_ALREADY_SENT') || message.startsWith('APPROVAL_UNCONFIGURED')) {
+    return { isError: true, content: [{ type: 'text', text: JSON.stringify({ error: { code: message.startsWith('DRAFT_ALREADY_SENT') ? 'APPROVAL_ALREADY_USED' : 'CONFIG_INVALID', message, retryable: false } }, null, 2) }] };
+  }
   logger.error('unhandled_engine_tool_error', { error });
   return {
     isError: true,
