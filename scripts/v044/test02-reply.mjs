@@ -4,7 +4,7 @@
  * sends the engine's reply through the same approval pipeline.
  */
 import {
-  ACCOUNT_ID, RUN_ID, callTool, createApprovedDraft, sendAndWait, mintApprovalToken,
+  ACCOUNT_ID, RUN_ID, callTool, sendAndWait, mintApprovalToken,
   record, maskAddress, finish,
 } from './lib.mjs';
 
