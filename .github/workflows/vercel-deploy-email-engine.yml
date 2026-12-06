@@ -373,12 +373,14 @@ jobs:
         run: |
           set -euo pipefail
           url=$(cat /tmp/preview-url.txt)
+          # 0) boot diagnostic（模块加载 + 环境变量接线，无敏感值）
+          echo "0) boot: $(curl -s --max-time 30 "${url}/api/v1/boot" | head -c 400)"
           # 1) liveness
           ok=''
           for i in $(seq 1 12); do
             code=$(curl -s -o /tmp/h.json -w '%{http_code}' --max-time 30 "${url}/api/v1/health") || true
             [[ "$code" == "200" ]] && { ok=1; break; }
-            echo "attempt $i: HTTP ${code}"; sleep 10
+            echo "attempt $i: HTTP ${code}"; grep -iE '^(x-vercel-error|x-vercel-cache|location)' /tmp/h.headers 2>/dev/null | head -2 || true; [ -s /tmp/h.json ] && head -c 300 /tmp/h.json && echo; sleep 10
           done
           [[ -n "$ok" ]] || { echo "::error::preview /api/v1/health 未通过"; exit 1; }
           echo "1) health OK"
@@ -742,7 +744,7 @@ jobs:
           for i in $(seq 1 12); do
             code=$(curl -s -o /tmp/h.json -w '%{http_code}' --max-time 30 "${url}/api/v1/health") || true
             [[ "$code" == "200" ]] && { ok=1; break; }
-            echo "attempt $i: HTTP ${code}"; sleep 10
+            echo "attempt $i: HTTP ${code}"; grep -iE '^(x-vercel-error|x-vercel-cache|location)' /tmp/h.headers 2>/dev/null | head -2 || true; [ -s /tmp/h.json ] && head -c 300 /tmp/h.json && echo; sleep 10
           done
           [[ -n "$ok" ]] || { echo "::error::production /api/v1/health 未通过"; exit 1; }
           echo "1) health OK"
