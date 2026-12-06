@@ -575,12 +575,10 @@ mrow('email_drafts_list', 'Neon', dlist.ok && dCount !== null ? 'PASS' : 'FAIL',
 // --- send/job negative tests (global send disabled => nothing can go out) -------
 if (draftId) {
   const send = await callTool('email_send', { account_id: ACCOUNT_ID, draft_id: String(draftId), approval_token: 'x'.repeat(24) });
-  // Known engine-mode gap (documented): approval tokens are stored hashed but are
-  // not yet verified against a mint ledger, so a bogus token may queue a job.
-  // Outbound mail is fully blocked by policy.global_send_enabled=false, and the
-  // HMAC token verification fix is scheduled before any send enablement.
-  mrow('email_send (negative: bogus approval token)', 'policy gate', !send.ok ? 'PASS' : 'SKIP',
-    !send.ok ? `correctly rejected: ${sanitizeText(send.error, 120)}` : `KNOWN-ISSUE: bogus token queued a job (send still blocked by global_send_enabled=false; job_id=${sanitizeText(String(send.json.job_id ?? ''), 30)})`);
+  // With the global send switch off the policy gate rejects first; once sending
+  // is enabled the stateless HMAC check must still reject a bogus token.
+  mrow('email_send (negative: bogus approval token)', 'policy gate', !send.ok ? 'PASS' : 'FAIL',
+    !send.ok ? `correctly rejected: ${sanitizeText(send.error, 140)}` : 'DANGER: bogus token accepted');
 } else {
   mrow('email_send (negative)', 'policy gate', 'SKIP', 'no draft');
 }
