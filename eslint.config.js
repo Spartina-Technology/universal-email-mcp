@@ -1,9 +1,10 @@
 import js from '@eslint/js';
+import globals from 'globals';
 import tseslint from 'typescript-eslint';
 
 export default tseslint.config(
   {
-    ignores: ['dist/**', 'coverage/**', 'node_modules/**', '.email-mcp/**'],
+    ignores: ['dist/**', 'coverage/**', 'node_modules/**', '.email-mcp/**', 'api/serverless.cjs'],
   },
   js.configs.recommended,
   ...tseslint.configs.recommended,
@@ -20,6 +21,14 @@ export default tseslint.config(
         setTimeout: 'readonly',
       },
     },
+    rules: {
+      'no-console': 'off',
+    },
+  },
+  {
+    // CommonJS lambda entry (api/handler.cjs): Node runtime globals.
+    files: ['**/*.cjs'],
+    languageOptions: { sourceType: 'commonjs', globals: globals.node },
     rules: {
       'no-console': 'off',
     },

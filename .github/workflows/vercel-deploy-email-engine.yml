@@ -175,7 +175,7 @@ jobs:
           set -euo pipefail
           # 数据库 URL 派生在本步骤内完成 —— 不写 GITHUB_OUTPUT，
           # 连接串（含密码）不进入 Actions output / step 日志。
-          preview_url=$(echo "$NEON_DATABASE_URL" | sed -E 's#^postgresql\+asyncpg://#postgresql://#; s#^postgres\+asyncpg://#postgresql://#; s#/neondb(\?|$)#/email_engine_preview\1#')
+          preview_url=$(echo "$NEON_DATABASE_URL" | sed -E 's#/neondb(\?|$)#/email_engine_preview\1#')
           TEAM_SCOPE="${VERCEL_TEAM_ID:-${RESOLVED_TEAM_SCOPE:-}}"
           TEAM_QUERY=''
           if [ -n "${TEAM_SCOPE}" ]; then
@@ -243,9 +243,6 @@ jobs:
             if [[ "$TEAM_SCOPE" == team_* ]]; then TEAM_QUERY="teamId=${TEAM_SCOPE}&"; else TEAM_QUERY="slug=${TEAM_SCOPE}&"; fi
           fi
           export TEAM_QUERY
-          # 构建自包含 lambda bundle（esbuild 为 devDependency）
-          npm ci --no-audit --no-fund
-          node scripts/build-serverless-bundle.mjs
           python3 <<'PY'
           import json, os, pathlib, time, urllib.request
 
@@ -255,14 +252,18 @@ jobs:
           target = os.environ['DEPLOY_TARGET']
 
           files = []
-          for name in ['package.json', 'vercel.json', 'api/handler.cjs']:
+          for name in ['package.json', 'package-lock.json', 'tsconfig.json', 'vercel.json']:
               p = pathlib.Path(name)
               if p.is_file():
                   files.append({'file': name, 'data': p.read_bytes().decode('utf-8')})
-          # 预构建的自包含 bundle：无外部依赖、无 nft 追踪
-          bundle = pathlib.Path('api/serverless.cjs')
-          files.append({'file': 'api/serverless.cjs', 'data': bundle.read_bytes().decode('utf-8')})
-          print(f'uploading {len(files)} files (bundle {bundle.stat().st_size} bytes)')
+          for root in ['api', 'src', 'public']:
+              base = pathlib.Path(root)
+              if not base.is_dir():
+                  continue
+              for path in sorted(base.rglob('*')):
+                  if path.is_file() and 'node_modules' not in path.parts:
+                      files.append({'file': str(path), 'data': path.read_bytes().decode('utf-8')})
+          print(f'uploading {len(files)} files')
 
           body = {
               'name': project,
@@ -271,15 +272,17 @@ jobs:
               'files': files,
               'projectSettings': {
                   'framework': None,
-                  # 自包含 bundle：无需 install / build
-                  'installCommand': 'true',
+                  'installCommand': 'npm install',
+                  # 纯 Node serverless（api/**）无需构建；覆盖项目里残留的
+                  # npm run build（依赖未上传的 scripts/，会失败）
                   'buildCommand': 'true',
+                  'nodeVersion': '22.x',
               },
           }
           # 项目若带 Next.js 预设，构建会找不到 next 依赖而失败——先重置 framework
           patch = urllib.request.Request(
               f'https://api.vercel.com/v9/projects/{project}?{team_query}',
-              data=json.dumps({'framework': None, 'buildCommand': None, 'ssoProtection': None}).encode(),
+              data=json.dumps({'framework': None, 'buildCommand': None}).encode(),
               headers={'Authorization': f'Bearer {token}', 'Content-Type': 'application/json'},
               method='PATCH',
           )
@@ -315,7 +318,6 @@ jobs:
               raise
           dep_id, url = dep['id'], dep['url']
           print(f'deployment {dep_id} -> https://{url}')
-          open('/tmp/deployment-id.txt', 'w').write(dep_id)
 
           deadline = time.time() + 480
           while time.time() < deadline:
@@ -368,32 +370,17 @@ jobs:
       - name: Deep smoke test (preview)
         env:
           API_TOKEN: ${{ secrets.EMAIL_ENGINE_API_TOKEN }}
-          VERCEL_TOKEN: ${{ secrets.VERCEL_TOKEN }}
         run: |
           set -euo pipefail
           url=$(cat /tmp/preview-url.txt)
-          # 0) boot diagnostic（模块加载 + 环境变量接线，无敏感值）
-          echo "0) boot: $(curl -s --max-time 30 "${url}/api/v1/boot" | head -c 500)"
           # 1) liveness
           ok=''
           for i in $(seq 1 12); do
-            code=$(curl -s -D /tmp/h.headers -o /tmp/h.json -w '%{http_code}' --max-time 30 "${url}/api/v1/health") || true
-            grep -iE '^(x-vercel-error|x-vercel-id|x-vercel-cache|location)' /tmp/h.headers | head -4 || true
+            code=$(curl -s -o /tmp/h.json -w '%{http_code}' --max-time 30 "${url}/api/v1/health") || true
             [[ "$code" == "200" ]] && { ok=1; break; }
-            echo "attempt $i: HTTP ${code}"; [ -s /tmp/h.json ] && head -c 400 /tmp/h.json && echo; sleep 10
+            echo "attempt $i: HTTP ${code}"; sleep 10
           done
-          [[ -n "$ok" ]] || {
-            echo "::error::preview /api/v1/health 未通过"
-            dep_id=$(cat /tmp/deployment-id.txt 2>/dev/null || true)
-            if [ -n "$dep_id" ]; then
-              for ep in "v3/deployments/${dep_id}/runtime-logs?limit=100" "v2/deployments/${dep_id}/events?limit=100"; do
-                echo "--- runtime/build logs ($ep) ---"
-                curl -s --max-time 30 "https://api.vercel.com/${ep}" -H "Authorization: Bearer ${VERCEL_TOKEN}" | head -c 4000 || true
-                echo
-              done
-            fi
-            exit 1
-          }
+          [[ -n "$ok" ]] || { echo "::error::preview /api/v1/health 未通过"; exit 1; }
           echo "1) health OK"
           # 2) system/health：数据库隔离 + 禁发证据
           code=$(curl -s -o /tmp/sys.json -w '%{http_code}' --max-time 60 \
@@ -520,7 +507,7 @@ jobs:
         run: |
           set -euo pipefail
           # 数据库 URL 派生在本步骤内完成 —— 不写 GITHUB_OUTPUT（防泄漏）
-          prod_url=$(echo "$NEON_DATABASE_URL" | sed -E 's#^postgresql\+asyncpg://#postgresql://#; s#^postgres\+asyncpg://#postgresql://#; s#/neondb(\?|$)#/email_engine\1#')
+          prod_url=$(echo "$NEON_DATABASE_URL" | sed -E 's#/neondb(\?|$)#/email_engine\1#')
           TEAM_SCOPE="${VERCEL_TEAM_ID:-${RESOLVED_TEAM_SCOPE:-}}"
           TEAM_QUERY=''
           if [ -n "${TEAM_SCOPE}" ]; then
@@ -598,9 +585,6 @@ jobs:
             if [[ "$TEAM_SCOPE" == team_* ]]; then TEAM_QUERY="teamId=${TEAM_SCOPE}&"; else TEAM_QUERY="slug=${TEAM_SCOPE}&"; fi
           fi
           export TEAM_QUERY
-          # 构建自包含 lambda bundle（esbuild 为 devDependency）
-          npm ci --no-audit --no-fund
-          node scripts/build-serverless-bundle.mjs
           python3 <<'PY'
           import json, os, pathlib, time, urllib.request
 
@@ -610,14 +594,18 @@ jobs:
           target = os.environ['DEPLOY_TARGET']
 
           files = []
-          for name in ['package.json', 'vercel.json', 'api/handler.cjs']:
+          for name in ['package.json', 'package-lock.json', 'tsconfig.json', 'vercel.json']:
               p = pathlib.Path(name)
               if p.is_file():
                   files.append({'file': name, 'data': p.read_bytes().decode('utf-8')})
-          # 预构建的自包含 bundle：无外部依赖、无 nft 追踪
-          bundle = pathlib.Path('api/serverless.cjs')
-          files.append({'file': 'api/serverless.cjs', 'data': bundle.read_bytes().decode('utf-8')})
-          print(f'uploading {len(files)} files (bundle {bundle.stat().st_size} bytes)')
+          for root in ['api', 'src', 'public']:
+              base = pathlib.Path(root)
+              if not base.is_dir():
+                  continue
+              for path in sorted(base.rglob('*')):
+                  if path.is_file() and 'node_modules' not in path.parts:
+                      files.append({'file': str(path), 'data': path.read_bytes().decode('utf-8')})
+          print(f'uploading {len(files)} files')
 
           body = {
               'name': project,
@@ -626,15 +614,17 @@ jobs:
               'files': files,
               'projectSettings': {
                   'framework': None,
-                  # 自包含 bundle：无需 install / build
-                  'installCommand': 'true',
+                  'installCommand': 'npm install',
+                  # 纯 Node serverless（api/**）无需构建；覆盖项目里残留的
+                  # npm run build（依赖未上传的 scripts/，会失败）
                   'buildCommand': 'true',
+                  'nodeVersion': '22.x',
               },
           }
           # 项目若带 Next.js 预设，构建会找不到 next 依赖而失败——先重置 framework
           patch = urllib.request.Request(
               f'https://api.vercel.com/v9/projects/{project}?{team_query}',
-              data=json.dumps({'framework': None, 'buildCommand': None, 'ssoProtection': None}).encode(),
+              data=json.dumps({'framework': None, 'buildCommand': None}).encode(),
               headers={'Authorization': f'Bearer {token}', 'Content-Type': 'application/json'},
               method='PATCH',
           )
@@ -670,7 +660,6 @@ jobs:
               raise
           dep_id, url = dep['id'], dep['url']
           print(f'deployment {dep_id} -> https://{url}')
-          open('/tmp/deployment-id.txt', 'w').write(dep_id)
 
           deadline = time.time() + 480
           while time.time() < deadline:
@@ -751,10 +740,9 @@ jobs:
           url=$(cat /tmp/prod-url.txt)
           ok=''
           for i in $(seq 1 12); do
-            code=$(curl -s -D /tmp/h.headers -o /tmp/h.json -w '%{http_code}' --max-time 30 "${url}/api/v1/health") || true
-            grep -iE '^(x-vercel-error|x-vercel-id|x-vercel-cache|location)' /tmp/h.headers | head -4 || true
+            code=$(curl -s -o /tmp/h.json -w '%{http_code}' --max-time 30 "${url}/api/v1/health") || true
             [[ "$code" == "200" ]] && { ok=1; break; }
-            echo "attempt $i: HTTP ${code}"; [ -s /tmp/h.json ] && head -c 400 /tmp/h.json && echo; sleep 10
+            echo "attempt $i: HTTP ${code}"; sleep 10
           done
           [[ -n "$ok" ]] || { echo "::error::production /api/v1/health 未通过"; exit 1; }
           echo "1) health OK"
