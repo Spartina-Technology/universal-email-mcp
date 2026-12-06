@@ -4,6 +4,7 @@ import { z } from 'zod';
 import type { EngineCore } from '../engine/core.js';
 import { classifyReply } from '../engine/classifier.js';
 import { EmailMcpError } from '../core/errors.js';
+import { LIMITS } from '../core/limits.js';
 import type { Logger } from '../core/logger.js';
 import { normalizeAddressList, validateSubject, validateReferences, validateMessageIdHeader, validateBodySizes } from '../core/validate.js';
 import { wrap } from './wrap.js';
@@ -122,12 +123,18 @@ export function registerEngineTools(server: McpServer, core: EngineCore, logger:
         html: z.string().optional(),
         in_reply_to: z.string().optional(),
         references: z.array(z.string()).optional(),
+        attachments: z.array(z.object({
+          filename: z.string().min(1).max(255),
+          content_type: z.string().min(1).max(255).optional(),
+          content_base64: z.string().min(1),
+        })).max(10).optional().describe('Raw base64 file attachments (V0.4.4 TEST-04). Max 10 files, 10 MB decoded each.'),
       },
       annotations: { readOnlyHint: false, destructiveHint: false, openWorldHint: false },
     },
     wrap(logger, async (args: {
       account_id: string; to: string[]; cc?: string[]; bcc?: string[];
       subject: string; text?: string; html?: string; in_reply_to?: string; references?: string[];
+      attachments?: Array<{ filename: string; content_type?: string; content_base64: string }>;
     }) => {
       core.registry.get(args.account_id); // existence check
       const subject = validateSubject(args.subject);
@@ -137,6 +144,31 @@ export function registerEngineTools(server: McpServer, core: EngineCore, logger:
         throw new EmailMcpError('INVALID_ARGUMENT', 'A draft must contain text or HTML content');
       }
       validateBodySizes(text, html);
+      const attachments = args.attachments?.map((attachment) => {
+        // Strip control characters without a control-char regex (lint).
+        const filename = Array.from(attachment.filename)
+          .filter((ch) => {
+            const code = ch.codePointAt(0) ?? 0;
+            return code >= 32 && code !== 127;
+          })
+          .join('')
+          .trim();
+        if (filename.length === 0) {
+          throw new EmailMcpError('INVALID_ARGUMENT', 'attachment filename must contain visible characters');
+        }
+        const decoded = Buffer.from(attachment.content_base64, 'base64');
+        if (decoded.length === 0 || Buffer.from(attachment.content_base64, 'base64').toString('base64') !== attachment.content_base64.replace(/\s+/g, '')) {
+          throw new EmailMcpError('INVALID_ARGUMENT', `attachment "${filename}" is not valid base64`);
+        }
+        if (decoded.length > LIMITS.maxAttachmentBytes) {
+          throw new EmailMcpError('SIZE_LIMIT_EXCEEDED', `attachment "${filename}" exceeds the ${LIMITS.maxAttachmentBytes}-byte limit`);
+        }
+        return {
+          filename,
+          contentType: attachment.content_type ?? 'application/octet-stream',
+          contentBase64: attachment.content_base64.replace(/\s+/g, ''),
+        };
+      });
       const inReplyTo = args.in_reply_to === undefined ? null : validateMessageIdHeader(args.in_reply_to, 'in_reply_to');
       const references = validateReferences(args.references ?? []);
       const draft = await core.drafts.create({
@@ -150,6 +182,7 @@ export function registerEngineTools(server: McpServer, core: EngineCore, logger:
         inReplyTo,
         references,
         replyToMessageId: null,
+        ...(attachments === undefined || attachments.length === 0 ? {} : { attachments }),
       });
       return {
         account_id: args.account_id,
