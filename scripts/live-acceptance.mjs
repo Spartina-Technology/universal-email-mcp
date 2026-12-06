@@ -1,14 +1,13 @@
 import { createHash } from 'node:crypto';
-import { Client } from '@modelcontextprotocol/sdk/client/index.js';
-import { StreamableHTTPClientTransport } from '@modelcontextprotocol/sdk/client/streamableHttp.js';
 
 /**
  * V0.4.3 — NetEase live mailbox acceptance against the deployed Remote MCP.
  *
- * Runs on a GitHub-hosted runner (campus network cannot reach *.vercel.app).
- * Every step prints PASS/FAIL with sanitized evidence: subjects truncated,
- * addresses partially masked, bodies never printed (length + sha256 prefix
- * only), credentials never touched.
+ * Zero-dependency (runs on a bare runner checkout of main; campus network
+ * cannot reach *.vercel.app so the runner is the public-internet client).
+ * MCP transport = stateless Streamable HTTP JSON-RPC over POST /mcp.
+ * Output is sanitized: subjects truncated, addresses masked, bodies never
+ * printed (length + sha256 prefix only), credentials never touched.
  */
 
 const BASE_URL = (process.env.BASE_URL || '').replace(/\/$/, '');
@@ -25,18 +24,18 @@ function record(step, status, detail) {
   console.log(`[${status}] ${step} — ${detail}`);
 }
 function maskAddress(addr) {
-  const [local, domain] = String(addr).split('@');
+  const [local, domain] = String(addr || '').split('@');
   if (!domain) return '***';
-  const visible = local.slice(0, 2);
-  return `${visible}${'*'.repeat(Math.max(local.length - 2, 2))}@${domain}`;
+  const visible = String(local).slice(0, 2);
+  return `${visible}${'*'.repeat(Math.max(String(local).length - 2, 2))}@${domain}`;
 }
 function sanitizeText(text, max = 120) {
   return String(text || '').replace(/\s+/g, ' ').slice(0, max);
 }
 function bodyFingerprint(body) {
   if (!body) return '(empty)';
-  const hash = createHash('sha256').update(body).digest('hex').slice(0, 12);
-  return `len=${body.length} sha256=${hash}… (content not printed)`;
+  const hash = createHash('sha256').update(String(body)).digest('hex').slice(0, 12);
+  return `len=${String(body).length} sha256=${hash}… (content not printed)`;
 }
 
 async function rest(method, path, body) {
@@ -47,6 +46,68 @@ async function rest(method, path, body) {
   });
   const json = await resp.json().catch(() => ({}));
   return { status: resp.status, json };
+}
+
+let mcpId = 0;
+async function callTool(name, args) {
+  mcpId += 1;
+  const body = { jsonrpc: '2.0', id: mcpId, method: 'tools/call', params: { name, arguments: args } };
+  const resp = await fetch(`${BASE_URL}/mcp`, {
+    method: 'POST',
+    headers: {
+      Authorization: `Bearer ${API_TOKEN}`,
+      'Content-Type': 'application/json',
+      Accept: 'application/json, text/event-stream',
+    },
+    body: JSON.stringify(body),
+  });
+  const raw = await resp.text();
+  let payload = null;
+  try {
+    payload = JSON.parse(raw);
+  } catch {
+    // SSE response: take the last data: line
+    for (const line of raw.split('\n')) {
+      if (line.startsWith('data:')) {
+        try { payload = JSON.parse(line.slice(5).trim()); } catch { /* ignore */ }
+      }
+    }
+  }
+  if (!payload || payload.error || !payload.result) {
+    const detail = payload?.error?.message || (payload ? JSON.stringify(payload).slice(0, 200) : raw.slice(0, 200));
+    return { ok: false, json: {}, text: '', error: detail };
+  }
+  const result = payload.result;
+  const text = (result.content || []).map((c) => c.text || '').join('');
+  let json = {};
+  try { json = JSON.parse(text); } catch { /* non-JSON content */ }
+  return { ok: !result.isError, json, text };
+}
+
+async function listTools() {
+  mcpId += 1;
+  const body = { jsonrpc: '2.0', id: mcpId, method: 'tools/list' };
+  const resp = await fetch(`${BASE_URL}/mcp`, {
+    method: 'POST',
+    headers: {
+      Authorization: `Bearer ${API_TOKEN}`,
+      'Content-Type': 'application/json',
+      Accept: 'application/json, text/event-stream',
+    },
+    body: JSON.stringify(body),
+  });
+  const raw = await resp.text();
+  let payload = null;
+  try {
+    payload = JSON.parse(raw);
+  } catch {
+    for (const line of raw.split('\n')) {
+      if (line.startsWith('data:')) {
+        try { payload = JSON.parse(line.slice(5).trim()); } catch { /* ignore */ }
+      }
+    }
+  }
+  return payload?.result?.tools || [];
 }
 
 // ---------------------------------------------------------------- P0-03 register
@@ -79,26 +140,9 @@ record('accounts persisted across requests (#2, new serverless instance)',
   `total=${accounts2.length} matches=${mine2.length}`);
 
 // ------------------------------------------------------------- P0-05 MCP client
-const client = new Client({ name: 'live-acceptance-client', version: '0.0.0' });
-await client.connect(
-  new StreamableHTTPClientTransport(new URL(`${BASE_URL}/mcp`), {
-    requestInit: { headers: { Authorization: `Bearer ${API_TOKEN}` } },
-  }),
-);
-const tools = await client.listTools();
-record('mcp tools/list', tools.tools.length === 27 ? 'PASS' : 'FAIL', `${tools.tools.length} tools`);
-
-async function callTool(name, args) {
-  try {
-    const out = await client.callTool({ name, arguments: args });
-    const text = (out.content || []).map((c) => c.text || '').join('');
-    let json = {};
-    try { json = JSON.parse(text); } catch { /* non-JSON */ }
-    return { ok: !out.isError, json, text };
-  } catch (error) {
-    return { ok: false, json: {}, text: '', error: String(error && error.message).slice(0, 200) };
-  }
-}
+const tools = await listTools();
+record('mcp tools/list', tools.length === 27 ? 'PASS' : 'FAIL', `${tools.length} tools`);
+const toolNames = new Set(tools.map((t) => t.name));
 
 const accountsViaMcp = await callTool('email_accounts_list', {});
 record('mcp email_accounts_list', accountsViaMcp.ok ? 'PASS' : 'FAIL',
@@ -121,11 +165,11 @@ record('mcp email_mailbox_list (INBOX last 10)', inbox.ok && messages.length > 0
     ? ` newest=${sanitizeText(messages[0].subject, 60)} from=${maskAddress(messages[0].from || '')} date=${messages[0].date}`
     : ` ${JSON.stringify(inbox.json).slice(0, 200)}`));
 
-let firstMessageId = messages[0]?.message_id;
+const firstMessageId = messages[0]?.message_id;
 if (firstMessageId) {
   const searched = await callTool('email_mailbox_search', {
     account_id: ACCOUNT_ID,
-    query: sanitizeText(messages[0].subject, 40).split(' ')[0] || 'the',
+    query: (sanitizeText(messages[0].subject, 40).split(' ')[0]) || 'the',
   });
   const hits = Array.isArray(searched.json.messages) ? searched.json.messages : [];
   record('mcp email_mailbox_search', searched.ok ? 'PASS' : 'FAIL', `hits=${hits.length} (server-side search)`);
@@ -143,7 +187,7 @@ if (firstMessageId) {
   record('mcp email_mailbox_thread', thread.ok ? 'PASS' : 'FAIL',
     `messages=${threadMsgs ? threadMsgs.length : JSON.stringify(thread.json).slice(0, 120)}`);
 
-  const att = (read.json.attachments || []);
+  const att = read.json.attachments || [];
   if (att.length > 0) {
     const got = await callTool('email_attachment_get', { account_id: ACCOUNT_ID, message_id: firstMessageId, index: 0 });
     record('mcp email_attachment_get', got.ok ? 'PASS' : 'FAIL',
@@ -156,6 +200,8 @@ if (firstMessageId) {
   const reread = await callTool('email_mailbox_read', { account_id: ACCOUNT_ID, message_id: firstMessageId });
   const stable = reread.ok && bodyFingerprint(bodies) === bodyFingerprint(reread.json.body || reread.json.text_body || reread.json.body_text || null);
   record('re-read consistency (same fingerprint)', stable ? 'PASS' : 'FAIL', bodyFingerprint(reread.json.body || reread.json.text_body || null));
+} else {
+  record('mcp email_mailbox_search / read / thread / attachment / consistency', 'SKIP', 'INBOX empty or unreachable');
 }
 
 const sentFolder = folderList.map((f) => f.path).find((p) => /sent/i.test(p));
@@ -164,10 +210,8 @@ if (sentFolder) {
   const sentMsgs = Array.isArray(sent.json.messages) ? sent.json.messages : [];
   record('mcp email_mailbox_list (Sent folder)', sent.ok ? 'PASS' : 'FAIL', `folder=${sentFolder} count=${sentMsgs.length}`);
 } else {
-  record('mcp email_mailbox_list (Sent folder)', 'SKIP', `no Sent-like folder in [${folderList.map((f) => f.path).join(', ')}]`);
+  record('mcp email_mailbox_list (Sent folder)', 'SKIP', folderList.length ? `no Sent-like folder in [${folderList.map((f) => f.path).join(', ')}]` : 'folders unavailable');
 }
-
-await client.close();
 
 const failed = results.filter((r) => r.status === 'FAIL');
 console.log(`\n=== SUMMARY: ${results.filter((r) => r.status === 'PASS').length} PASS / ${failed.length} FAIL / ${results.filter((r) => r.status === 'SKIP').length} SKIP ===`);
