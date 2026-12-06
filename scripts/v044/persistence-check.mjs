@@ -3,7 +3,7 @@
  * Neon store holds the outbound test messages exactly once each, sync cursor
  * advanced, no duplicate jobs, budget accounting consistent.
  */
-import { ACCOUNT_ID, RUN_ID, callTool, cronDispatch, record, finish } from './lib.mjs';
+import { ACCOUNT_ID, callTool, cronDispatch, record, finish } from './lib.mjs';
 
 async function cronTask(path) {
   const secret = process.env.CRON_SECRET || '';

@@ -5,7 +5,7 @@
  * nothing is deleted. Fresh message refs are re-located before every step
  * (NetEase invalidates UIDs aggressively).
  */
-import { ACCOUNT_ID, RUN_ID, callTool, record, finish } from './lib.mjs';
+import { ACCOUNT_ID, callTool, record, finish } from './lib.mjs';
 
 async function findSent(token) {
   const list = await callTool('email_mailbox_list', { account_id: ACCOUNT_ID, folder: '已发送', limit: 20 });

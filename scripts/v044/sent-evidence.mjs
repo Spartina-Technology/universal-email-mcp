@@ -5,7 +5,7 @@
  * round-trip comparison. No SMTP submissions.
  */
 import { createHash } from 'node:crypto';
-import { ACCOUNT_ID, RUN_ID, callTool, record, finish } from './lib.mjs';
+import { ACCOUNT_ID, callTool, record, finish } from './lib.mjs';
 
 const EXPECTED_SHA_BEFORE = 'f7f50df4a9faab3e'; // prefix recorded by TEST-04 (run v044-01t2)
 
