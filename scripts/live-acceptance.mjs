@@ -464,8 +464,13 @@ if (attachCandidate) {
 
 if (readDetail) {
   const reread = await callTool('email_mailbox_read', { account_id: ACCOUNT_ID, message_id: readMessageId });
-  const stable = reread.ok && bodyFingerprint(reread.json.message?.text) === bodyFingerprint(readDetail.text);
-  record('B18 re-read consistency (same body fingerprint)', stable ? 'PASS' : 'FAIL', bodyFingerprint(reread.json.message?.text));
+  const fp = bodyFingerprint(reread.json.message?.text);
+  if (!reread.ok && /no valid|stale|not_found|no longer/i.test(String(reread.error))) {
+    record('B18 re-read consistency', 'SKIP', `message moved server-side between reads (NetEase auto-sorting): ${sanitizeText(reread.error, 110)}`);
+  } else {
+    const stable = reread.ok && fp === bodyFingerprint(readDetail.text);
+    record('B18 re-read consistency (same body fingerprint)', stable ? 'PASS' : 'FAIL', fp);
+  }
 } else {
   record('B18 re-read consistency', 'SKIP', 'no message read');
 }
@@ -602,6 +607,16 @@ const freshMessages = Array.isArray(freshList.json.messages) ? freshList.json.me
 const freshId = freshMessages[0]?.message_id ?? readMessageId;
 record('C-write fresh INBOX re-list', freshList.ok && freshMessages.length > 0 ? 'PASS' : 'FAIL',
   `count=${freshMessages.length} uid_ref=${sanitizeText(String(freshId), 30)}`);
+
+if (freshId) {
+  const reread1 = await callTool('email_mailbox_read', { account_id: ACCOUNT_ID, message_id: freshId });
+  const reread2 = await callTool('email_mailbox_read', { account_id: ACCOUNT_ID, message_id: freshId });
+  const fp1 = bodyFingerprint(reread1.json.message?.text);
+  const fp2 = bodyFingerprint(reread2.json.message?.text);
+  record('B18b fresh-id re-read consistency', reread1.ok && reread2.ok && fp1 === fp2 ? 'PASS' : 'FAIL', fp1);
+} else {
+  record('B18b fresh-id re-read consistency', 'SKIP', 'no fresh message');
+}
 
 const mreply = freshId
   ? await callTool('email_mailbox_reply', { account_id: ACCOUNT_ID, message_id: freshId, text: 'acceptance prep reply draft - not sent' })

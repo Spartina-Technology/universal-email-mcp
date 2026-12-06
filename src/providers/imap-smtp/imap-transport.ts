@@ -117,6 +117,8 @@ export class ImapFlowTransport implements ImapTransport {
   private readonly options: ImapTransportOptions;
   private client: ImapFlow | null = null;
   private connectPromise: Promise<ImapFlow> | null = null;
+  /** Last selected mailbox path, restored on reconnects inside withSessionRetry. */
+  private lastMailbox: string | null = null;
 
   constructor(options: ImapTransportOptions) {
     this.options = options;
@@ -222,6 +224,7 @@ export class ImapFlowTransport implements ImapTransport {
 
   async openMailbox(path: string): Promise<ImapMailboxState> {
     const client = await this.connect();
+    this.lastMailbox = path;
     try {
       if (client.mailbox !== false && client.mailbox !== undefined && client.mailbox.path === path) {
         return {
@@ -270,10 +273,14 @@ export class ImapFlowTransport implements ImapTransport {
       if (!serverRejected) {
         throw mapImapError(error);
       }
-      // Force a fresh session for the retry.
+      // Force a fresh session for the retry, then re-select the mailbox the
+      // original attempt was operating on (fresh sessions select nothing).
       this.client = null;
       try { first.close(); } catch { /* ignore */ }
       const second = await this.connect();
+      if (this.lastMailbox !== null) {
+        await second.mailboxOpen(this.lastMailbox);
+      }
       return await operation(second);
     }
   }
