@@ -13,12 +13,8 @@ export default tseslint.config(
     files: ['**/*.mjs'],
     languageOptions: {
       globals: {
-        process: 'readonly',
-        console: 'readonly',
+        ...globals.node,
         fetch: 'readonly',
-        URL: 'readonly',
-        URLSearchParams: 'readonly',
-        setTimeout: 'readonly',
       },
     },
     rules: {

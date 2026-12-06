@@ -29,4 +29,6 @@ jobs:
         env:
           BASE_URL: ${{ github.event.inputs.base_url }}
           API_TOKEN: ${{ secrets.EMAIL_ENGINE_API_TOKEN }}
+          # 仅用于 runner 侧 IMAP LOGIN / SMTP AUTH 探测（不提交任何邮件）。
+          EMAIL_JINHONG_CLIENT_PASSWORD: ${{ secrets.EMAIL_JINHONG_CLIENT_PASSWORD }}
         run: node scripts/live-acceptance.mjs
