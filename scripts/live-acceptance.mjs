@@ -142,7 +142,6 @@ record('accounts persisted across requests (#2, new serverless instance)',
 // ------------------------------------------------------------- P0-05 MCP client
 const tools = await listTools();
 record('mcp tools/list', tools.length === 27 ? 'PASS' : 'FAIL', `${tools.length} tools`);
-const toolNames = new Set(tools.map((t) => t.name));
 
 const accountsViaMcp = await callTool('email_accounts_list', {});
 record('mcp email_accounts_list', accountsViaMcp.ok ? 'PASS' : 'FAIL',
