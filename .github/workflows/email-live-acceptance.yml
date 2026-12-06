@@ -22,11 +22,9 @@ jobs:
       - uses: actions/setup-node@v4
         with:
           node-version: 22
-          cache: npm
 
-      - name: Install dependencies
-        run: npm ci --no-audit --no-fund
-
+      # 验收脚本零依赖（裸 fetch 实现 MCP JSON-RPC），无需安装项目依赖；
+      # 注册分支基于 main（无 package-lock.json），故不使用 cache:npm。
       - name: Live mailbox acceptance (sanitized evidence)
         env:
           BASE_URL: ${{ github.event.inputs.base_url }}
