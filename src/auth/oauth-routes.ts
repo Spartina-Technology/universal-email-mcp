@@ -321,6 +321,14 @@ async function validateAuthorizeRequest(
   if (resource === null) {
     return '缺少有效的 resource 参数（RFC 8707，必须指向本 MCP server）';
   }
+  // RFC 8707: this AS only mints tokens for ITS OWN resource — the resource
+  // host must match the AS origin (path variants /mcp or host-only allowed).
+  const origin = normalizeResourceUri(deps.origin) ?? deps.origin;
+  const resourceHost = resource.slice(0, resource.indexOf('/', resource.indexOf('//') + 2));
+  const originHost = origin.slice(0, origin.indexOf('/', origin.indexOf('//') + 2));
+  if (resourceHost !== originHost) {
+    return `resource 参数必须指向本 MCP server（${originHost}）`;
+  }
   const requested = parseScopeString(params.scope);
   if (requested.length === 0) {
     // Per the MCP scope-selection strategy, no/empty scope falls back to the

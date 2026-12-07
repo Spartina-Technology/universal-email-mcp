@@ -196,6 +196,17 @@ describe('authorization code flow (DCR → consent → token → use)', () => {
     expect(result.status).toBe(400);
   });
 
+  it('rejects authorize whose resource points at a foreign server (RFC 8707)', async () => {
+    const query = new URLSearchParams({
+      response_type: 'code', client_id: clientId, redirect_uri: redirectUri,
+      scope: READ_SCOPES.join(' '), code_challenge: challenge,
+      code_challenge_method: 'S256', resource: 'https://evil.example/mcp',
+    });
+    const result = await handleAuthorizeGet(deps(), query);
+    expect(result.status).toBe(400);
+    expect(result.body).toContain('resource');
+  });
+
   it('issues a code on consent (correct password), redirects with state', async () => {
     const form = new URLSearchParams({
       response_type: 'code', client_id: clientId, redirect_uri: redirectUri,

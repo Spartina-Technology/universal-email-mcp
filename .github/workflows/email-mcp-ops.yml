@@ -49,6 +49,9 @@ jobs:
           RUN_ID: ${{ github.event.inputs.run_id }}
           API_TOKEN: ${{ secrets.EMAIL_ENGINE_API_TOKEN }}
           CONSOLE_SESSION_SECRET: ${{ secrets.CONSOLE_SESSION_SECRET }}
+          # V0.5: OAuth consent-page confirmation (acceptance harness acts as
+          # the Owner on PREVIEW ONLY; production authorization stays manual).
+          CONSOLE_PASSWORD: ${{ secrets.CONSOLE_PASSWORD }}
           # V0.4.4: GitHub schedule ticks are heavily delayed, so send scripts
           # drive /api/v1/cron/dispatch directly after job submission.
           CRON_SECRET: ${{ secrets.CRON_SECRET }}
