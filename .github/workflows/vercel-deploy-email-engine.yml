@@ -195,6 +195,9 @@ jobs:
           # V0.5: Preview 授权页免密（open 模式）——preview 库无真实邮箱凭证，
           # Owner 仍需在授权页点击确认；生产默认 password 模式，不受影响。
           upsert_env EMAIL_OAUTH_CONSENT_MODE "open"
+          # V0.5: Preview 隔离测试库允许合成 mock 账号（fixture 种子数据，
+          # 供 ChatGPT 验收读取/搜索）；该开关生产永不注入（P0-04 guard）。
+          upsert_env EMAIL_ALLOW_MOCK_ACCOUNTS "true"
           # 发送开关与邮箱凭证在 preview 边界内永不存在
 
       - name: Build serverless bundle
