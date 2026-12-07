@@ -45,7 +45,7 @@ if (!depId) {
   process.exit(1);
 }
 
-const alias = 'email-preview.spartina.tech';
+const alias = 'email-preview-spartina-tech.vercel.app'; // wildcard cert — no DNS wait
 const bodies = [{ alias }, { alias, redirect: null }, { name: alias }];
 for (const [i, body] of bodies.entries()) {
   await call('POST', `/v2/deployments/${depId}/aliases${teamId ? `?teamId=${teamId}` : ''}`, body);
