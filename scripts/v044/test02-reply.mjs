@@ -10,8 +10,8 @@ import {
 
 // 1. locate the owner's reply — mailbox_list + filter (NetEase SEARCH
 // returns empty results for multi-key queries; the live listing is reliable)
-const list = await callTool('email_mailbox_list', { account_id: ACCOUNT_ID, folder: 'INBOX', limit: 20 });
-const replies = (list.json.messages ?? []).filter((m) => {
+const inboxList = await callTool('email_mailbox_list', { account_id: ACCOUNT_ID, folder: 'INBOX', limit: 20 });
+const replies = (inboxList.json.messages ?? []).filter((m) => {
   const from = JSON.stringify(m.from ?? []);
   const subject = String(m.subject ?? '');
   return from.includes('gmail.com') && subject.startsWith('Re: [Universal Email MCP V0.4');
