@@ -15,7 +15,6 @@ const replies = (list.json.messages ?? []).filter((m) => {
 record('P0-1 locate Gmail replies', replies.length > 0 ? 'PASS' : 'FAIL',
   replies.map((m) => `subject=${String(m.subject).slice(0, 45)} date=${m.date} from=${maskAddress(m.from?.[0]?.address)} has_att=${m.has_attachments}`).join(' ; ').slice(0, 400));
 
-const TEST01_MSGID = '<a071cd94-a7fc-4773-c871-ded4a09920af@spartina.tech>';
 for (const reply of replies) {
   const read = await callTool('email_mailbox_read', { account_id: ACCOUNT_ID, message_id: reply.message_id, include_headers: true });
   const d = read.json.message ?? {};
