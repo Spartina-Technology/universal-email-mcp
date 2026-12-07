@@ -292,6 +292,32 @@ jobs:
                       print('ALIASES=' + ','.join(aliases))
                   open('/tmp/preview-url.txt', 'w').write(f'https://{final_url}')
                   print(f'PREVIEW_URL=https://{final_url}')
+                  # V0.5: 固定 Preview 域名 —— 每次 preview 部署 READY 后把
+                  # email-preview.spartina.tech 指向该 deployment，客户端
+                  # （ChatGPT 等）不再追每次部署的随机子域。
+                  fixed_alias = 'email-preview.spartina.tech'
+                  assigned = False
+                  for api_ver in ('v2', 'v13'):
+                      alias_req = urllib.request.Request(
+                          f'https://api.vercel.com/{api_ver}/deployments/{dep_id}/aliases?{team_query}',
+                          data=json.dumps({'name': fixed_alias}).encode(),
+                          headers={'Authorization': f'Bearer {token}', 'Content-Type': 'application/json'},
+                          method='POST',
+                      )
+                      try:
+                          with urllib.request.urlopen(alias_req, timeout=60) as resp:
+                              json.loads(resp.read())
+                          assigned = True
+                          print(f'FIXED_ALIAS_ASSIGNED={fixed_alias} (via {api_ver})')
+                          break
+                      except urllib.error.HTTPError as e:
+                          detail = e.read().decode()[:400]
+                          if e.code in (404, 405) and api_ver == 'v2':
+                              continue  # try v13 before giving up
+                          print(f'::warning::固定域名别名失败 HTTP {e.code}: {detail}')
+                  if assigned:
+                      open('/tmp/preview-fixed-url.txt', 'w').write(f'https://{fixed_alias}')
+                      print(f'PREVIEW_FIXED_URL=https://{fixed_alias}')
                   raise SystemExit(0)
               if ready in ('ERROR', 'CANCELED'):
                   print('::error::deployment 失败:', json.dumps(state.get('errorMessage') or state)[:2000])
@@ -351,6 +377,13 @@ jobs:
           [[ "$count" == "27" ]] || { echo "::error::tools/list 返回 ${count} 个工具（应为 27）"; cat /tmp/tools.json; exit 1; }
           jq -r '.result.tools[].name' /tmp/tools.json | sed 's/^/   - /'
           echo "4) MCP tools/list OK (27 tools)"
+          # 4b) GET /mcp 必须立即 405（MCP 规范：不支持 GET 监听流的服务器必须
+          #     返回 405；SDK stateless 默认挂住会被 Vercel 300s 强杀，
+          #     曾阻塞 ChatGPT 整个关联流程）
+          get_code=$(curl -s -o /tmp/get.json -w '%{http_code}' --max-time 15 \
+            -H 'accept: text/event-stream' "${url}/mcp")
+          [[ "$get_code" == "405" ]] || { echo "::error::GET /mcp 应返回 405，实际 ${get_code}"; cat /tmp/get.json; exit 1; }
+          echo "4b) GET /mcp -> 405 OK (no hanging SSE on serverless)"
           # 5) 真实 MCP 客户端会话（@modelcontextprotocol/sdk）：完整握手 + 工具调用
           MCP_URL="${url}/mcp" node scripts/mcp-client-validate.mjs
           echo "5) real MCP client session OK"

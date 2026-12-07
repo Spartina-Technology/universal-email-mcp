@@ -111,6 +111,15 @@ async function step02Anonymous() {
   const challenge = resp2.headers.get('www-authenticate') ?? '';
   const ok = resp2.status === 401 && challenge.includes('resource_metadata=');
   record('02 anonymous denied with challenge', ok ? 'PASS' : 'FAIL', `HTTP ${resp2.status} challenge=${challenge.slice(0, 120)}`);
+
+  // Streamable-HTTP spec: server without GET listening streams MUST answer
+  // GET with 405 — and FAST (a hanging GET caused the Vercel 300s timeout
+  // that blocked ChatGPT's connect flow, dpl_DF5pVrDyeJdEfsJwQ6V9jrMyhQUu).
+  const t0 = Date.now();
+  const get = await fetch(`${BASE_URL}/mcp`, { headers: { accept: 'text/event-stream' } });
+  const elapsedMs = Date.now() - t0;
+  const okGet = get.status === 405 && elapsedMs < 15000;
+  record('02b GET /mcp -> immediate 405', okGet ? 'PASS' : 'FAIL', `HTTP ${get.status} in ${elapsedMs}ms`);
 }
 
 async function registerClient() {

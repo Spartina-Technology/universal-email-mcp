@@ -305,6 +305,26 @@ export default async function handler(request: Request): Promise<Response> {
     // Remote MCP endpoint — V0.5 dual identity: static bearer (existing
     // clients) OR OAuth access token with scope enforcement (ChatGPT).
     if (path === '/mcp') {
+      // MCP Streamable HTTP spec: a server that does NOT offer GET listening
+      // streams MUST answer GET with 405 (Allow: POST). The SDK transport in
+      // stateless mode instead holds GET open as a never-ending SSE stream —
+      // on Vercel that dies as a 300s Runtime Timeout and blocks ChatGPT's
+      // entire connect flow ("connecting…" forever). Short-circuit here,
+      // BEFORE auth, so no request shape can ever hang.
+      if (method === 'GET') {
+        return new Response(
+          JSON.stringify({
+            jsonrpc: '2.0',
+            error: { code: -32000, message: 'Method Not Allowed: this server offers POST (Streamable HTTP) only' },
+            id: null,
+          }),
+          { status: 405, headers: { 'content-type': 'application/json', allow: 'POST, OPTIONS' } },
+        );
+      }
+      if (method === 'DELETE') {
+        // stateless server keeps no sessions to terminate
+        return new Response(null, { status: 405, headers: { allow: 'POST, OPTIONS' } });
+      }
       const apiToken = process.env.EMAIL_ENGINE_API_TOKEN ?? '';
       const oauthStore = new OAuthStore(runtimeInstance.db);
       const auth = await authenticateMcpRequest(request, {
