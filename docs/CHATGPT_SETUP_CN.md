@@ -6,11 +6,20 @@
 
 | 环境 | MCP Server URL | 说明 |
 | --- | --- | --- |
-| **Preview（协议验收，建议先用这个）** | `https://spartina-tech-4sv7gpmet-spartina-tech.vercel.app/mcp` | 独立测试库 `email_engine_preview`，**无真实邮箱凭证、禁发**；已种入合成测试账号 `demo-a`（HEAD `7078ae3` 部署，含 GET /mcp 405 修复） |
+| **Preview（协议验收，建议先用这个）** | `https://email-preview-spartina-tech.vercel.app/mcp` | **固定域名（只需配置一次）**，每次 preview 部署 READY 后由 workflow 自动 re-alias 到最新部署；独立测试库 `email_engine_preview`，**无真实邮箱凭证、禁发**；含合成测试账号 `demo-a` 与 GET /mcp 405 修复 |
 | Production（正式） | `https://spartina-tech.vercel.app/mcp` | V0.4.4 生产引擎（真实邮箱，全局禁发） |
 
-> Preview URL 随每次部署变化，但旧部署 URL 不会失效；上面是最新部署（协议验收 28/28 PASS + 种子链路 12/12 PASS）。
-> 若该地址异常，以 PR #7 最新绿的 preview 部署为准（见 PR 页面 checks，部署日志输出 `PREVIEW_URL=…`）。
+> 固定域名由部署 workflow 维护（deploy 日志输出 `FIXED_ALIAS_ASSIGNED=…`），
+> Owner 不再需要追每次部署的随机子域。
+> 随机子域（如 `spartina-tech-4sv7gpmet-…`）继续可用但会随部署轮换，推荐固定域名。
+
+## 传输兼容性（2026-12-08 修复后）
+
+- **POST /mcp**：标准 Streamable HTTP（JSON 请求/响应）——ChatGPT 的工具调用全部走 POST。
+- **GET /mcp**：本服务器不提供 GET 监听流，按 MCP 规范**立即返回 405（Allow: POST）**，
+  实测 39ms。此前 SDK stateless 模式把 GET 挂成永不结束的 SSE 流，被 Vercel
+  300 秒强杀（dpl_DF5pVrDyeJdEfsJwQ6V9jrMyhQUu 04:28:41 Runtime Timeout），
+  是 ChatGPT「关联按钮持续加载、发现不了工具」的根本原因。
 
 ## Preview 测试数据（合成，无真实客户邮件）
 
