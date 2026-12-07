@@ -293,28 +293,15 @@ jobs:
                   open('/tmp/preview-url.txt', 'w').write(f'https://{final_url}')
                   print(f'PREVIEW_URL=https://{final_url}')
                   # V0.5: 固定 Preview 域名 —— 每次 preview 部署 READY 后把
-                  # email-preview.spartina.tech 指向该 deployment，客户端
-                  # （ChatGPT 等）不再追每次部署的随机子域。
-                  # API 形态：assignAlias body 为 {alias, redirect: null}
-                  # （旧的 {name} key 会被当作空 alias 报 invalid_alias）。
-                  fixed_alias = 'email-preview.spartina.tech'
+                  # 固定别名指向该 deployment，客户端（ChatGPT 等）不再追
+                  # 每次部署的随机子域。
+                  # 实测结论（run 47918571238/47919215427）：
+                  #   - API: POST /v2/deployments/{id}/aliases?teamId=…,
+                  #     body {alias}（{name} key 会报 invalid_alias）
+                  #   - 自定义子域 email-preview.spartina.tech 需等 SSL 证书
+                  #     （cert_missing）；vercel.app 通配别名即时可用
+                  fixed_alias = 'email-preview-spartina-tech.vercel.app'
                   assigned = False
-                  # 前置：域名必须先存在于 project（409=已存在，视为成功），
-                  # 否则 alias 会 404 "domain used for the alias was not found"
-                  dom_req = urllib.request.Request(
-                      f'https://api.vercel.com/v9/projects/{project}/domains?{team_query}',
-                      data=json.dumps({'name': fixed_alias}).encode(),
-                      headers={'Authorization': f'Bearer {token}', 'Content-Type': 'application/json'},
-                      method='POST',
-                  )
-                  try:
-                      with urllib.request.urlopen(dom_req, timeout=60) as resp:
-                          print(f'FIXED_ALIAS_DOMAIN_ADDED={fixed_alias}')
-                  except urllib.error.HTTPError as e:
-                      if e.code == 409:
-                          print(f'FIXED_ALIAS_DOMAIN_EXISTS={fixed_alias}')
-                      else:
-                          print(f'::warning::域名添加失败 HTTP {e.code}: {e.read().decode()[:300]}')
                   for path in (f'/v2/deployments/{dep_id}/aliases', f'/v2/aliases/{dep_id}'):
                       alias_req = urllib.request.Request(
                           f'https://api.vercel.com{path}?{team_query}',
@@ -326,7 +313,7 @@ jobs:
                           with urllib.request.urlopen(alias_req, timeout=60) as resp:
                               alias_result = json.loads(resp.read())
                           assigned = True
-                          print(f'FIXED_ALIAS_ASSIGNED={fixed_alias} (via {path}, uid={alias_result.get("uid", "-")})')
+                          print(f'FIXED_ALIAS_ASSIGNED={fixed_alias} -> {dep_id} (via {path}, uid={alias_result.get("uid", "-")})')
                           break
                       except urllib.error.HTTPError as e:
                           detail = e.read().decode()[:400]
