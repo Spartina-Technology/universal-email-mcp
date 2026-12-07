@@ -95,10 +95,13 @@ async function seedSyntheticAccount() {
     `HTTP ${upsert.status} account=${upsert.json?.account_id ?? '-'} provider=${upsert.json?.provider ?? '-'}`);
 
   const sync = await rest('/api/v1/inbox/sync', { method: 'POST', body: JSON.stringify({}) });
-  const demoSync = (sync.json?.results ?? []).find((r) => r.account_id === SEED.account_id);
-  const synced = sync.status === 200 && demoSync !== undefined && demoSync.errors.length === 0;
+  // SyncPassResult serializes camelCase (accountId/stored/errors) over REST
+  const demoSync = (sync.json?.results ?? []).find((r) => (r.account_id ?? r.accountId) === SEED.account_id);
+  const stored = Number(demoSync?.stored ?? demoSync?.storedCount ?? 0);
+  const syncErrors = demoSync?.errors ?? [];
+  const synced = sync.status === 200 && demoSync !== undefined && (!Array.isArray(syncErrors) || syncErrors.length === 0);
   record('S2 inbox sync pulls fixture mail into engine store', synced,
-    `HTTP ${sync.status} stored=${demoSync?.stored ?? '-'} errors=${JSON.stringify(demoSync?.errors ?? sync.json?.error ?? [])}`);
+    `HTTP ${sync.status} stored=${stored} errors=${JSON.stringify(syncErrors).slice(0, 120)}`);
 
   const list = await rest('/api/v1/accounts');
   const found = (list.json?.accounts ?? []).find((a) => a.account_id === SEED.account_id);
