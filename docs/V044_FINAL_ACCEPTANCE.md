@@ -1,26 +1,27 @@
 # V0.4.4 Final Acceptance — Authorized Live Sending & End-to-End Closure
 
-Date: 2026-12-06 (UTC)
+Date: 2026-12-06 → 2026-12-07 (UTC) — **FINAL CLOSURE COMPLETE**
 Branch: `feat/enterprise-email-engine-v0.2` · PR #3 (kept OPEN, not merged)
-Final HEAD: `e2e8b35a6cf7710a58f9254a8e4a52d5d3e74838`（见 CI/部署记录实时核验）
+Final HEAD: see "Release candidate" at the bottom (closure commit).
 Previous baseline: V0.4.3 — 61 PASS / 0 FAIL / 1 SKIP
 
 ## A. Deployment Information
 
 | Item | Value |
 | --- | --- |
-| Production Deployment (final, send-disabled) | `dpl_FK6oRrx3cPiLzBaHht2Cti4s7K2k` (READY, 2026-12-06T16:10Z) |
+| Production Deployment (final closure, send-disabled) | `dpl_HuT9awmrCPCWUAHTNMP6uBBvX3s2` (READY, 2026-12-07T09:21Z) |
 | Production URL | https://spartina-tech.vercel.app |
 | MCP URL | https://spartina-tech.vercel.app/mcp |
 | REST API | https://spartina-tech.vercel.app/api/v1/* |
 | Console | https://spartina-tech.vercel.app/console |
-| Test window deployment | `dpl_5pbKpDQg9Ueyri3eW58t6gNLjYjF` (14:29Z, send ON) |
-| Test authorization | allowlist `yuyingda76@gmail.com`, submission limit 5, window key `v044-run-47660108000`, auto-expiry `2026-12-06T16:10:00Z` |
+| TEST-02 window deployment | `dpl_6ibjJXaTrVhW78zVjboZPn5AQmZD` (2026-12-07T09:00Z, allowlist, limit=2, expires 10:00Z) |
 
 CI / regression runs: P0 baseline `47659612099` · negatives `47661778158` ·
 TEST-01 `47663094353` (+evidence `47663749275`) · TEST-03/04 · P3 `47665404128` ·
-P4 `47665904577` · final acceptance run `47671993322` (workflow URL:
-https://github.com/Yingda-Yu/universal-email-mcp/actions).
+P4 `47665904577` · final acceptance regression `47671993322` · closure
+Gmail-reply inspection `47784233368` · TEST-02 `47787614519` · closure verify
+`47788677106` · final disable `47789050241` · disabled-state verify
+`47789752456` (workflow: https://github.com/Yingda-Yu/universal-email-mcp/actions).
 
 ## B. Real Mail Tests (3/5 SMTP submissions used)
 
@@ -100,52 +101,80 @@ draft sent after a successful SMTP send. Covered by the new integration test
   (the previous key-based DELETE silently failed and is covered by unit tests
   of the deploy workflow).
 
-## F. Not yet verified / external input needed
+## F. Closure (2026-12-07) — Gmail delivery confirmed, TEST-02 reply loop REAL TEST PASS
 
-| Item | Status | What is needed |
-| --- | --- | --- |
-| TEST-01 actual arrival in Gmail | BLOCKED (external) | Owner confirms receipt of subject `… 01 — SMTP Delivery (v044-01t2)` |
-| TEST-02 reply loop (inbound read → threading → engine reply) | BLOCKED (external) | Owner replies with body `V044 REPLY CONFIRMED`; then run `email-mcp-ops` with `script=test02-reply.mjs` in a NEW controlled send window (budget remaining: 2 submissions; the previous window auto-expired at 16:10Z and is now refused) |
-| Inbound attachment verification (owner attaches the file back) | OPTIONAL (external) | Owner attaches `universal-email-mcp-v044-test.txt` to the reply |
+The Owner replied `V044 REPLY CONFIRMED` from the authorized Gmail mailbox to
+ALL THREE test messages (2026-12-07T08:47Z) — **actual Gmail delivery of
+TEST-01/03/04 is thereby confirmed** (run `47784233368`).
 
-Re-opening the window (Owner-authorized pattern, max 5 total submissions per
-window, 60-minute auto-expiry):
+### TEST-02 engine reply — run `47787614519` — ALL PASS
 
-```
-gh workflow run vercel-deploy-email-engine.yml \
-  -R Yingda-Yu/universal-email-mcp --ref feat/enterprise-email-engine-v0.2 \
-  -f attach_domain=false -f deploy_preview=false -f enable_production_send=true \
-  -f recipient_allowlist=yuyingda76@gmail.com -f send_submission_limit=5 \
-  -f send_window_key=v044-run-2 -f send_expires_at=<ISO +60min>
-# then: gh workflow run email-mcp-ops.yml -f script=test02-reply.mjs -f run_id=v044-02
-# afterwards: re-run the disable deploy (enable_production_send=false)
-```
+| Step | Evidence |
+| --- | --- |
+| Owner reply located in live INBOX | `Re: [Universal Email MCP V0.4.4 TEST] 01 — SMTP Delivery (v044-01t2)` from `yu…@gmail.com`, 2026-12-07T08:47:42Z |
+| Threading headers | owner Message-ID `<CAHZw4eb4qA=…@mail.gmail.com>`; **In-Reply-To = `<a071cd94-a7fc-4773-c871-ded4a09920af@spartina.tech>`** (our TEST-01), References x1 |
+| Reply draft | `drft_242a6e25c6b7614f7e4bdcf4` via `email_mailbox_reply` |
+| SMTP submission (4/5) | `job_555589375496b9806f5a4161` SENT, attempts=1, provider Message-ID `<8e1880b7-185b-1775-3ba2-62db8d32b6b0@spartina.tech>` |
+| Sent folder | live IMAP record `Re: [Universal Email MCP V0.4.4 TEST] 01 — SMTP Delivery` (09:12:53Z) |
+| Neon persistence | owner reply + reply thread stored (sync `fetched=80 stored=4`); store search hits=3 (`47785292514`) |
+| Budget | window `v044-run-2` used=1/2 → **cumulative 4/5 submissions** |
+| Replay safety | re-dispatch `processed=0`; repeated reads consistent (`47788677106`) |
+
+### Inbound attachment (P2) — BLOCKED (external input)
+
+The Owner's replies did NOT attach `universal-email-mcp-v044-test.txt` back
+(`attachments=none` on all three replies). Outbound attachment integrity is
+already REAL TEST PASS (SHA256 round trip §B); inbound attachment reading
+remains covered by V0.4.3's existing tests and is marked NOT VERIFIED with
+live inbound data. No customer attachments were used.
+
+### Final state after closure (run `47789752456`, 2026-12-07T09:25Z)
+
+- `global_send_enabled=false` on `dpl_HuT9awmrCPCWUAHTNMP6uBBvX3s2` (runtime).
+- All 5 window envs deleted from Vercel production (DELETE HTTP 200 ×5).
+- Real send tool refused with `SEND_DISABLED` (D3 negative test PASS).
+- `pendingJobs=0 / deferred=0 / unknown=0`, `sentTotal=4` (= cumulative SMTP
+  submissions, ≤5 limit respected; 5th submission never used).
+- Live IMAP, 27 MCP tools, Console healthy; scheduler/IMAP sync retained.
+- CRM untouched; no new paid resources.
 
 ## G. Capability matrix (delta vs V0.4.3)
 
 | Capability | Status |
 | --- | --- |
-| Real SMTP send (draft → approval → job → worker → NetEase 250) | REAL TEST PASS (x3) |
-| Sent folder live IMAP verification | REAL TEST PASS (x3) |
+| Real SMTP send (draft → approval → job → worker → NetEase 250) | REAL TEST PASS (x4: 01/03/04 + engine reply) |
+| Gmail actual delivery | REAL TEST PASS (Owner replied to all three test mails from Gmail) |
+| Reply loop (inbound read → threading → engine reply → Sent) | REAL TEST PASS (In-Reply-To verified both directions) |
+| Sent folder live IMAP verification | REAL TEST PASS (x4) |
 | Attachment send + MIME + SHA256 round trip (outbound) | REAL TEST PASS |
-| Reply/forward draft preparation + subject override + approval | REAL TEST PASS (forward); reply draft path prepared, awaiting owner reply |
+| Attachment reading from live INBOX (inbound, with owner-attached file) | NOT VERIFIED live (owner did not attach back; BLOCKED-external) |
 | Allowlist enforcement at submit AND worker (incl. cc/bcc) | REAL TEST PASS |
 | Durable submission budget (retry-counting, concurrency-safe, window reset) | REAL TEST PASS + 277 unit/integration tests |
 | Authorization auto-expiry (env-driven, all send paths) | REAL TEST PASS (refused after expiry / removal) |
 | Single-use approval (ledger binding + DRAFT_ALREADY_SENT) | REAL TEST PASS |
 | Mail status management (read/unread, star/unstar, move+restore, UID refresh) | REAL TEST PASS (test messages only) |
 | Independent cron sync/dispatch without agent | REAL TEST PASS |
-| Gmail actual delivery + reply threading | BLOCKED (external input) |
+| Neon persistence of full thread (outbound + inbound + engine reply) | REAL TEST PASS |
+| Forward | REAL TEST PASS |
 | ChatGPT OAuth connector access | NOT VERIFIED (unchanged from V0.4.3; do not treat as PASS) |
 
 ## H. Known limitations
 
-1. SMTP `250 Accepted` is provider acceptance, not Gmail inbox delivery —
-   delivery evidence requires the Owner's confirmation (section F).
+1. SMTP `250 Accepted` is provider acceptance; delivery evidence here is the
+   Owner's real Gmail replies (stronger than before).
 2. The engine-mode HMAC cannot distinguish WHICH bound field changed after
-   minting; any post-mint change yields `signature_mismatch` (semantics are
-   correct; the reason string is coarse). Documented in tests.
+   minting; any post-mint change yields `signature_mismatch` (semantics
+   correct; reason string coarse). Documented in tests.
 3. GitHub scheduled workflows are heavily delayed; the ops scripts drive
-   `/api/v1/cron/dispatch` directly. Scheduler env `EMAIL_ENGINE_BASE_URL`
-   still points at the fixed domain.
+   `/api/v1/cron/sync` + `/api/v1/cron/dispatch` directly. NetEase SEARCH
+   returns empty for multi-key queries — scripts locate messages via live
+   mailbox listing (the 200-UID client fallback in the provider remains).
 4. One unrelated marketing mail sits in 「已删除」 (not our artifact; untouched).
+5. Inbound attachment reading with a live owner-provided file remains the only
+   unexercised path (outbound attachment integrity fully verified).
+
+## I. Release candidate
+
+- Closure commits pushed to `feat/enterprise-email-engine-v0.2`; CI green;
+  PR #3 MERGEABLE and kept OPEN for Owner approval. Final HEAD is the latest
+  commit on the branch (see the CI run in section A / the PR checks).

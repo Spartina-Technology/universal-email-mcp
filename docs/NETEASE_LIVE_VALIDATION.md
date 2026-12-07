@@ -9,7 +9,11 @@
 
 完整报告见 [V044_FINAL_ACCEPTANCE.md](V044_FINAL_ACCEPTANCE.md)。摘要：
 
-- **受控真实发送 3/5 次提交全部 SENT**（TEST-01 正文 / TEST-03 转发 / TEST-04 附件），
+- **V0.4.4 FINAL CLOSURE（2026-12-07）**：Owner 从 Gmail 对全部 3 封测试邮件回复确认（实际送达）；
+  引擎回复闭环真实发送 SENT（`<8e1880b7-185b-1775-3ba2-62db8d32b6b0@spartina.tech>`，
+  In-Reply-To 双向验证）；**累计 SMTP 提交 4/5**；最终禁发恢复并经负测试验证（`SEND_DISABLED`）。
+  唯一遗留：入站附件（Owner 未附回测试文件，BLOCKED-external）。
+- **受控真实发送 4 次全部 SENT**（TEST-01 正文 / TEST-03 转发 / TEST-04 附件 / TEST-02 引擎回复），
   Message-ID 与 Sent 文件夹 IMAP 复核一致；附件 SHA256 回读一致（`f7f50df4a9faab3e…`）。
 - **发送边界负测试全 PASS**（run 47661778158）：非 Allowlist 收件人拒绝、伪造 Token 拒绝、
   内容变更失效、收件人交换拒绝，0 预算消耗。
@@ -21,10 +25,9 @@
   导致禁发部署残留发送开关——现已 5 个 env 全部 HTTP 200 删除并经 runtime 验证）。
 - **邮箱恢复（P0）**：V0.4.3 遗留在「已删除」的系统退信邮件（2026-12-03T18:32:03Z）已确认
   回到 INBOX（run 47660108000）；其他邮件一律未动。
-- **最终状态**：`global_send_enabled=false`（runtime 实测），pendingJobs=0，sentTotal=3，
-  预算窗口已过期失效，无遗留测试任务；PR #3 保持 OPEN。
-- **待 Owner 输入**：Gmail 确认实际收件 + 回复 `V044 REPLY CONFIRMED`（TEST-02 回复闭环，
-  剩余额度 2 次，需按手册重开受控窗口）。
+- **最终状态**：`global_send_enabled=false`（runtime 实测），pendingJobs=0，sentTotal=4，
+  预算窗口已关闭（env 全部删除），无遗留测试任务；PR #3 保持 OPEN（RELEASE CANDIDATE）。
+- ~~**待 Owner 输入**~~：已全部闭环（Gmail 回复确认 2026-12-07）。
 
 **历史基线：V0.4.3 run 47653546222 —— 62 PASS / 0 FAIL / 0 SKIP**
 

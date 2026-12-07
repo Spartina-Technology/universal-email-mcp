@@ -2,16 +2,16 @@
 
 更新：2026-12-06 ｜ 分支：feat/enterprise-email-engine-v0.2 ｜ PR #3 开放（勿合并）
 
-> V0.4.4 增量摘要：受控真实发送闭环已完成（3 封测试邮件 SENT + Sent 文件夹复核 +
-> 附件 SHA256 回读一致 + 发送边界负测试全 PASS）；发送授权窗口已到期并恢复默认禁发
-> （runtime 实测 `SEND_DISABLED`）。完整证据见 [V044_FINAL_ACCEPTANCE.md](V044_FINAL_ACCEPTANCE.md)。
-> **当前唯一待办**见下方「Owner 待办」。
+> V0.4.4 增量摘要：受控真实发送闭环**全部完成**（3 封测试邮件 SENT + Gmail 实际送达确认 +
+> 引擎回复 SENT（In-Reply-To 双向验证）+ 附件 SHA256 回读一致 + 发送边界负测试全 PASS）；
+> 累计 SMTP 提交 4/5；发送授权窗口已关闭并恢复默认禁发（runtime 实测 `SEND_DISABLED`）。
+> 完整证据见 [V044_FINAL_ACCEPTANCE.md](V044_FINAL_ACCEPTANCE.md)。
 
 ## 一、当前系统状态
 
 | 组件 | 状态 | 说明 |
 |------|------|------|
-| Production 部署 | ✅ 运行中 | 独立库 `email_engine`，`global_send_enabled=false`（默认禁发，最终部署 `dpl_FK6oRrx3cPiLzBaHht2Cti4s7K2k`） |
+| Production 部署 | ✅ 运行中 | 独立库 `email_engine`，`global_send_enabled=false`（默认禁发，最终部署 `dpl_HuT9awmrCPCWUAHTNMP6uBBvX3s2`） |
 | **固定生产域** | ✅ | **https://spartina-tech.vercel.app**（自动指向最新 production 部署，无需再追随机 URL） |
 | Remote MCP | ✅ | `https://spartina-tech.vercel.app/mcp`，Bearer `EMAIL_ENGINE_API_TOKEN`，27 个工具 |
 | REST API | ✅ | `https://spartina-tech.vercel.app/api/v1/*`（Bearer） |
@@ -25,15 +25,16 @@
 
 Preview 部署同体系运行（独立库 `email_engine_preview`，无真实邮箱凭证）。
 
-## 二、Owner 待办（1 项）
+## 二、Owner 待办（0 项 — V0.4.4 全部闭环）
 
-**在 Gmail（yuyingda76@gmail.com）确认 TEST-01 收件并回复**（TEST-02 回复闭环的唯一剩余项）：
+V0.4.4 FINAL CLOSURE（2026-12-07）已全部完成：
 
-1. 打开 Gmail，找到主题 **`[Universal Email MCP V0.4.4 TEST] 01 — SMTP Delivery (v044-01t2)`**（发件人 jinhong.sales@spartina.tech，约 14:58 UTC 到达）。
-2. 确认收到后**回复**该邮件，正文写 **`V044 REPLY CONFIRMED`**。
-3. （可选）回复时附上邮件中的 `universal-email-mcp-v044-test.txt`，可同时补齐真实 INBOX 附件读取验收。
-4. 回复后通知 Agent：按 [V044_FINAL_ACCEPTANCE.md §F](V044_FINAL_ACCEPTANCE.md) 重开受控窗口（剩余额度 2 次 SMTP 提交，60 分钟自动过期，结束自动恢复禁发）并执行 `email-mcp-ops` workflow（script=test02-reply.mjs）。
+1. Owner 已从 Gmail 对全部 3 封测试邮件回复 `V044 REPLY CONFIRMED` —— **实际送达确认**；
+2. TEST-02 引擎回复闭环真实发送 SENT（In-Reply-To 双向验证，累计 SMTP 提交 4/5）；
+3. 最终禁发已恢复并经负测试验证（`SEND_DISABLED`，dpl_HuT9awmrCPCWUAHTNMP6uBBvX3s2）；
+4. 唯一遗留：入站附件（Owner 未附回测试文件，BLOCKED-external，不影响发布）。
 
+详细证据：[V044_FINAL_ACCEPTANCE.md §F](V044_FINAL_ACCEPTANCE.md)。
 告知该邮箱后，Agent 将：
 1. 以 `EMAIL_RECIPIENT_ALLOWLIST=<该地址>` + `enable_production_send=true` 部署一次；
 2. 执行草稿 → approve CLI（engine HMAC 模式）→ 真实发送 → 送达确认 → 回复/转发/附件 → Sent 同步核对；
