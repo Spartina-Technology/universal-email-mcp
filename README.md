@@ -101,7 +101,7 @@ Authorization = "Bearer <EMAIL_ENGINE_API_TOKEN>"
   "headers": { "Authorization": "Bearer <EMAIL_ENGINE_API_TOKEN>" } } } }
 ```
 
-**ChatGPT custom connectors**: requires an OAuth 2.1 layer in front of the remote MCP (not implemented yet); the protocol surface itself (Streamable HTTP, JSON-RPC 2.0, standard `tools/list` with 27 `email_*` tools) is compatible. See `docs/OWNER_HANDOVER_CN.md` for the full matrix.
+**ChatGPT (Developer mode, OAuth)**: V0.5 adds a full OAuth 2.1 authorization server in front of the remote MCP — Protected Resource Metadata (RFC 9728), AS metadata (RFC 8414), Dynamic Client Registration (RFC 7591), authorization-code flow with mandatory PKCE S256, RFC 8707 resource/audience binding, refresh-token rotation and revocation. The default grant is **read-only** (4 scopes); write scopes require explicit consent on the owner-confirmed authorization page. Setup guide: [docs/CHATGPT_SETUP_CN.md](docs/CHATGPT_SETUP_CN.md). Architecture: [docs/V050_OAUTH_ARCHITECTURE.md](docs/V050_OAUTH_ARCHITECTURE.md). The static Bearer and stdio access paths are unchanged.
 
 After connecting, `email_accounts_list` returns the registered accounts; `email_folders_list` / `email_mailbox_list` / `email_mailbox_read` hit the live mailbox provider directly.
 
