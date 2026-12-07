@@ -1,15 +1,25 @@
 # ChatGPT 接入 Universal Email MCP — Owner 操作指南
 
-更新：2026-12-07 · V0.5（分支 `feat/chatgpt-oauth-v0.5`，PR #7）
+更新：2026-12-08 · V0.5（分支 `feat/chatgpt-oauth-v0.5`，PR #7）
 
 ## 当前接入目标
 
 | 环境 | MCP Server URL | 说明 |
 | --- | --- | --- |
-| **Preview（协议验收，建议先用这个）** | `https://spartina-tech-66jknrtbr-spartina-tech.vercel.app/mcp` | 独立测试库 `email_engine_preview`，**无真实网易邮箱凭证、禁发** |
+| **Preview（协议验收，建议先用这个）** | `https://spartina-tech-pp5sgx59v-spartina-tech.vercel.app/mcp` | 独立测试库 `email_engine_preview`，**无真实邮箱凭证、禁发**；已种入合成测试账号 `demo-a`（HEAD `4feeabe` 部署） |
 | Production（正式） | `https://spartina-tech.vercel.app/mcp` | V0.4.4 生产引擎（真实邮箱，全局禁发） |
 
-> Preview URL 随分支部署会变化；以 PR #7 最新绿的 preview 部署为准（见 PR 页面 checks）。
+> Preview URL 随每次部署变化，但旧部署 URL 不会失效；上面是最新部署（验收 27/27 PASS + 种子链路 12/12 PASS）。
+> 若该地址异常，以 PR #7 最新绿的 preview 部署为准（见 PR 页面 checks，部署日志输出 `PREVIEW_URL=…`）。
+
+## Preview 测试数据（合成，无真实客户邮件）
+
+| 项 | 值 |
+| --- | --- |
+| 测试账号 ID | `demo-a`（provider=mock，fixture `demo-a`） |
+| 邮箱地址 | `alex@example.com`（example.com 保留域，虚构数据） |
+| 可搜索邮件 | INBOX 4 封（"Welcome to the demo mailbox"、"Project kickoff"、"Re: Project kickoff"、"Invoice INV-2041"，含 1 个 PDF 附件） |
+| 验证方式 | `email_accounts_list` 返回 demo-a；`email_search`（query=kickoff）返回 ≥1 封；`email_read` 可读全文 |
 
 ## 前置条件（一次性）
 
@@ -42,7 +52,9 @@
 2. 页面默认勾选 **4 项只读权限**（查看账号、读邮件、读附件、查任务/健康）。
    - **建议只保留只读**。写权限（草稿/发送/邮件管理/同步）不勾选也可以用所有只读场景。
    - 勾选了写权限也不等于能发信：发送仍受审批 Token、Allowlist、额度、全局禁发控制。
-3. 输入 **控制台密码**（与 Console 登录密码相同），点击 **确认授权**。
+3. **Preview 免密码（V0.5 open 模式）**：无需输入任何密码，直接点击 **确认授权** 即完成 Owner 确认
+   （页面没有密码输入框）。免密码仅在 Preview 启用——生产环境被代码强制保持密码模式
+   （`resolveConsentMode`：`VERCEL_ENV=production` 下即使误配 `EMAIL_OAUTH_CONSENT_MODE=open` 也会强制关闭，含单测证明）。
 4. 跳回 ChatGPT，授权完成。
 
 ### 第 3 步：验证（复制粘贴到新对话）
@@ -54,7 +66,15 @@
 不要使用其他任何工具。
 ```
 
-预期：返回 `jinhong-sales`（jinhong.sales@spartina.tech，生产）或空列表 + 引擎状态（Preview）。
+预期（Preview）：返回合成测试账号 `demo-a`（alex@example.com，mock）。
+
+再试搜索（可选）：
+
+```
+使用 Universal Email MCP 应用，调用 email_search 在 demo-a 账号里搜索关键词 kickoff，列出结果主题。
+```
+
+预期：返回 "Project kickoff" / "Re: Project kickoff" 等 fixture 测试邮件。
 
 ## 权限模型速览
 
@@ -85,7 +105,7 @@
 | --- | --- |
 | Create app 报连接失败 | 确认 URL 以 `/mcp` 结尾；等 1 分钟后点应用的 Refresh；仍失败截图给 Agent |
 | 工具列表缺工具 | 应用详情页 → Refresh（每次服务端更新后需要 Refresh） |
-| 授权页密码错误 | 使用 Console 密码（Owner 本人）；Agent 不掌握该密码 |
+| 授权页要求输密码 | Preview 已免密码（直接点确认授权）；Production 仍需 Console 密码（Owner 本人；Agent 不掌握该密码） |
 | 403 insufficient_scope | 需要的 scope 未授权；重新走授权页勾选，或改用只读指令 |
 | 想撤销授权 | 让 Agent 撤销（oauth/revoke），或删除应用 |
 
