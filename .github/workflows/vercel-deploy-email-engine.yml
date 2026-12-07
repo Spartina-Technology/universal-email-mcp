@@ -299,6 +299,22 @@ jobs:
                   # （旧的 {name} key 会被当作空 alias 报 invalid_alias）。
                   fixed_alias = 'email-preview.spartina.tech'
                   assigned = False
+                  # 前置：域名必须先存在于 project（409=已存在，视为成功），
+                  # 否则 alias 会 404 "domain used for the alias was not found"
+                  dom_req = urllib.request.Request(
+                      f'https://api.vercel.com/v9/projects/{project}/domains?{team_query}',
+                      data=json.dumps({'name': fixed_alias}).encode(),
+                      headers={'Authorization': f'Bearer {token}', 'Content-Type': 'application/json'},
+                      method='POST',
+                  )
+                  try:
+                      with urllib.request.urlopen(dom_req, timeout=60) as resp:
+                          print(f'FIXED_ALIAS_DOMAIN_ADDED={fixed_alias}')
+                  except urllib.error.HTTPError as e:
+                      if e.code == 409:
+                          print(f'FIXED_ALIAS_DOMAIN_EXISTS={fixed_alias}')
+                      else:
+                          print(f'::warning::域名添加失败 HTTP {e.code}: {e.read().decode()[:300]}')
                   for path in (f'/v2/deployments/{dep_id}/aliases', f'/v2/aliases/{dep_id}'):
                       alias_req = urllib.request.Request(
                           f'https://api.vercel.com{path}?{team_query}',
