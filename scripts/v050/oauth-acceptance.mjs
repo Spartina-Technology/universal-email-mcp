@@ -46,9 +46,11 @@ if (!BASE_URL || !API_TOKEN || !CONSOLE_PASSWORD) {
 const failures = [];
 let pass = 0;
 function record(step, status, detail) {
-  console.log(`[${status}] ${step} — ${detail}`);
-  if (status === 'PASS') pass += 1;
-  if (status === 'FAIL') failures.push(`${step}: ${detail}`);
+  // Accept boolean conditions: true→PASS, false→FAIL (a false must NEVER pass silently).
+  const resolved = typeof status === 'boolean' ? (status ? 'PASS' : 'FAIL') : status;
+  console.log(`[${resolved}] ${step} — ${detail}`);
+  if (resolved === 'PASS') pass += 1;
+  if (resolved === 'FAIL') failures.push(`${step}: ${detail}`);
 }
 
 function pkce() {
