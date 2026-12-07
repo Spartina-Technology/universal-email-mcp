@@ -83,9 +83,9 @@ describe('PG DDL generation', () => {
     }
   });
 
-  it('records schema_version 4 (P0-03 pending_actions + V0.4.4 send budget tables)', () => {
-    expect(SCHEMA_VERSION).toBe(4);
-    expect(allDdl).toContain("'schema_version', '4'");
+  it('records schema_version 5 (P0-03 pending_actions + V0.4.4 send budget + V0.5 OAuth tables)', () => {
+    expect(SCHEMA_VERSION).toBe(5);
+    expect(allDdl).toContain("'schema_version', '5'");
     expect(allDdl).toContain('CREATE TABLE IF NOT EXISTS pending_actions (');
     expect(allDdl).toContain('CREATE TABLE IF NOT EXISTS send_budget (');
     expect(allDdl).toContain('CREATE TABLE IF NOT EXISTS send_submissions (');
@@ -130,7 +130,7 @@ describe('SQLite store via factory (async contract)', () => {
     await store.close();
   });
 
-  it('creates the schema-v4 target tables on the SQLite side too', async () => {
+  it('creates the schema-v5 target tables on the SQLite side too', async () => {
     const store = await createEngineDatabase({ url: join(dataDir, 'schema4.db'), logger: silentLogger() });
     for (const table of ['projects', 'threads', 'drafts', 'pending_actions', 'suppressions', 'quota_usage', 'sync_cursors', 'reports', 'send_budget', 'send_submissions']) {
       const row = await store.get(
@@ -140,7 +140,7 @@ describe('SQLite store via factory (async contract)', () => {
       expect(row, table).toBeDefined();
     }
     const version = await store.get(`SELECT value FROM engine_meta WHERE key = 'schema_version'`);
-    expect(String(version?.value)).toBe('4');
+    expect(String(version?.value)).toBe('5');
     await store.close();
   });
 

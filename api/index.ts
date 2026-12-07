@@ -22,6 +22,13 @@ import { registerAllTools } from '../src/tools/register-all.js';
 import { SERVER_INSTRUCTIONS } from '../src/server.js';
 import { SERVER_NAME, VERSION } from '../src/version.js';
 import { nowIso } from '../src/engine/ids.js';
+import {
+  handleOAuthRoute,
+  insufficientScopeHeader,
+  mcpChallengeHeader,
+} from '../src/auth/oauth-routes.js';
+import { OAuthStore } from '../src/auth/oauth-store.js';
+import { authenticateMcpRequest, checkToolCallScope, type McpAuthContext } from '../src/auth/mcp-auth.js';
 
 /**
  * Vercel serverless entry — P0-03/P0-07/P0-09.
@@ -63,7 +70,45 @@ function htmlResponse(html: string, status = 200, headers?: Record<string, strin
   });
 }
 
-async function handleMcp(request: Request, runtimeInstance: ServerlessRuntime): Promise<Response> {
+async function handleMcp(
+  request: Request,
+  runtimeInstance: ServerlessRuntime,
+  auth: McpAuthContext,
+): Promise<Response> {
+  // V0.5: enforce the tool→scope mapping for OAuth identities. The request
+  // body must be parsed before dispatch; the transport receives a rebuilt
+  // Request with the same body so behavior for the MCP SDK is unchanged.
+  let payloadRequest = request;
+  if (request.method === 'POST') {
+    const bodyText = await request.text();
+    const scopeError = checkMcpBodyScopes(auth, bodyText);
+    if (scopeError !== null) {
+      return new Response(
+        JSON.stringify({
+          jsonrpc: '2.0',
+          error: {
+            code: -32602,
+            message: `INSUFFICIENT_SCOPE: this identity lacks the required scope '${scopeError}'`,
+            data: { required_scope: scopeError },
+          },
+          id: null,
+        }),
+        {
+          status: 403,
+          headers: {
+            'content-type': 'application/json',
+            'www-authenticate': insufficientScopeHeader(scopeError),
+          },
+        },
+      );
+    }
+    payloadRequest = new Request(request.url, {
+      method: request.method,
+      headers: request.headers,
+      body: bodyText,
+    });
+  }
+
   const server = new McpServer(
     { name: SERVER_NAME, version: VERSION },
     { instructions: SERVER_INSTRUCTIONS },
@@ -74,7 +119,30 @@ async function handleMcp(request: Request, runtimeInstance: ServerlessRuntime): 
     enableJsonResponse: true,
   });
   await server.connect(transport);
-  return await transport.handleRequest(request);
+  return await transport.handleRequest(payloadRequest);
+}
+
+/** Check every JSON-RPC entry of an /mcp body against the OAuth scope map. */
+function checkMcpBodyScopes(auth: McpAuthContext, bodyText: string): string | null {
+  if (auth.identity.kind === 'static-bearer') {
+    return null;
+  }
+  let parsed: unknown;
+  try {
+    parsed = JSON.parse(bodyText);
+  } catch {
+    return null; // transport will reject malformed bodies with its own error
+  }
+  const entries = Array.isArray(parsed) ? parsed : [parsed];
+  for (const entry of entries) {
+    if (entry !== null && typeof entry === 'object') {
+      const missing = checkToolCallScope(auth.identity, entry as Parameters<typeof checkToolCallScope>[1]);
+      if (missing !== null) {
+        return missing;
+      }
+    }
+  }
+  return null;
 }
 
 function consoleConfig(request: Request): { secret: string; password: string } | null {
@@ -199,16 +267,54 @@ export default async function handler(request: Request): Promise<Response> {
       return jsonResponse(result, result.ok ? 200 : 500);
     }
 
-    // Remote MCP endpoint
+    // V0.5 OAuth routes — discovery is public; token issuance requires the
+    // owner's console password on the consent page (no anonymous mail access).
+    const origin = url.origin;
+    const oauthDeps = {
+      db: runtimeInstance.db,
+      origin,
+      consolePassword: process.env.CONSOLE_PASSWORD ?? null,
+    };
+    if (path.startsWith('/.well-known/') || path.startsWith('/oauth/')) {
+      let oauthBody: unknown;
+      if (method === 'POST') {
+        const contentType = request.headers.get('content-type') ?? '';
+        const raw = await request.text();
+        if (contentType.includes('application/json')) {
+          oauthBody = raw.length > 0 ? JSON.parse(raw) : {};
+        } else {
+          oauthBody = raw; // form-encoded (authorize) — parsed inside the handler
+        }
+      }
+      const oauthResult = await handleOAuthRoute(oauthDeps, path, method, url.searchParams, oauthBody);
+      if (oauthResult !== null) {
+        return new Response(oauthResult.body ?? null, {
+          status: oauthResult.status,
+          headers: oauthResult.headers ?? {},
+        });
+      }
+      return jsonResponse({ error: { code: 'NOT_FOUND', message: `no route for ${path}` } }, 404);
+    }
+
+    // Remote MCP endpoint — V0.5 dual identity: static bearer (existing
+    // clients) OR OAuth access token with scope enforcement (ChatGPT).
     if (path === '/mcp') {
       const apiToken = process.env.EMAIL_ENGINE_API_TOKEN ?? '';
-      if (apiToken.length === 0) {
-        return jsonResponse({ error: { code: 'CONFIG_MISSING', message: 'EMAIL_ENGINE_API_TOKEN is not configured' } }, 503);
+      const oauthStore = new OAuthStore(runtimeInstance.db);
+      const auth = await authenticateMcpRequest(request, {
+        staticApiToken: apiToken,
+        oauth: oauthStore,
+        challengeHeader: mcpChallengeHeader(origin),
+        requestUrl: request.url,
+      });
+      if (auth.denied === true) {
+        const headers: Record<string, string> = { 'content-type': 'application/json' };
+        if (auth.wwwAuthenticate !== null) {
+          headers['www-authenticate'] = auth.wwwAuthenticate;
+        }
+        return jsonResponse({ error: { code: auth.errorCode, message: auth.message } }, auth.status, headers);
       }
-      if (bearerToken(request) !== apiToken) {
-        return jsonResponse({ error: { code: 'UNAUTHORIZED', message: 'missing or invalid bearer token' } }, 401);
-      }
-      return await handleMcp(request, runtimeInstance);
+      return await handleMcp(request, runtimeInstance, auth);
     }
 
     // Admin console
