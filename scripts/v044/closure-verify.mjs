@@ -32,9 +32,11 @@ const dispatch = await cronDispatch();
 record('V5 replay dispatch processed=0', String(dispatch.status).startsWith('2') ? 'PASS' : 'FAIL',
   `HTTP ${dispatch.status} ${JSON.stringify(dispatch.json?.stats ?? {})}`);
 
-// 5. cross-request consistency: re-read owner reply headers twice
-const read1 = await callTool('email_mailbox_read', { account_id: ACCOUNT_ID, message_id: ownerReply?.message_id ?? '', include_headers: true });
-const read2 = await callTool('email_mailbox_read', { account_id: ACCOUNT_ID, message_id: ownerReply?.message_id ?? '', include_headers: true });
+// 5. cross-request consistency: re-read the LIVE owner reply headers twice
+const inboxNow = await callTool('email_mailbox_list', { account_id: ACCOUNT_ID, folder: 'INBOX', limit: 5 });
+const liveReply = (inboxNow.json.messages ?? []).find((m) => String(m.subject ?? '').startsWith('Re: [Universal Email MCP V0.4'));
+const read1 = await callTool('email_mailbox_read', { account_id: ACCOUNT_ID, message_id: liveReply.message_id, include_headers: true });
+const read2 = await callTool('email_mailbox_read', { account_id: ACCOUNT_ID, message_id: liveReply.message_id, include_headers: true });
 const h1 = read1.json.message?.message_id_header;
 const h2 = read2.json.message?.message_id_header;
 record('V6 repeated reads consistent', h1 && h1 === h2 ? 'PASS' : 'FAIL', `message_id=${String(h1).slice(0, 70)}`);
