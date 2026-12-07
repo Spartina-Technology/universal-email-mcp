@@ -105,8 +105,6 @@ async function step01Discovery() {
 }
 
 async function step02Anonymous() {
-  const resp = await mcpRpc('invalid-or-missing', 'initialize', { protocolVersion: '2025-03-26', capabilities: {}, clientInfo: { name: 'anon', version: '0' } });
-  const wwwAuth = resp.raw ? '' : '';
   const resp2 = await fetch(`${BASE_URL}/mcp`, { method: 'POST', body: mcpBody(1, 'initialize', {}) });
   const challenge = resp2.headers.get('www-authenticate') ?? '';
   const ok = resp2.status === 401 && challenge.includes('resource_metadata=');
@@ -190,7 +188,7 @@ async function consent(params, password) {
   });
 }
 
-async function step05Consent(clientId, verifier) {
+async function step05Consent(clientId) {
   const { challenge } = pkce();
   const base = {
     response_type: 'code', client_id: clientId,
@@ -342,7 +340,7 @@ export async function runAcceptance() {
   await step02Anonymous();
   const clientId = await step03Dcr();
   const { verifier } = await step04AuthorizeGet(clientId);
-  const code = await step05Consent(clientId, verifier);
+  const code = await step05Consent(clientId);
   const tokens = await step06Token(clientId, code, verifier);
   await step08ScopeAndAudience(clientId, tokens);
   await step11RefreshAndRevoke(clientId, tokens);
