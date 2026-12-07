@@ -59,6 +59,22 @@ export interface RouteResult {
   body?: string;
 }
 
+/**
+ * Resolves the consent mode from the environment.
+ *
+ * Red line: production NEVER runs passwordless consent. Even if
+ * EMAIL_OAUTH_CONSENT_MODE=open is (mis)configured on a production
+ * deployment, VERCEL_ENV=production forces 'password'. 'open' is honored
+ * only on preview/development deployments (isolated DB, no real mailbox
+ * credentials) where the owner still clicks 确认授权 on the consent page.
+ */
+export function resolveConsentMode(
+  env: Record<string, string | undefined> = process.env,
+): 'password' | 'open' {
+  if (env.VERCEL_ENV === 'production') return 'password';
+  return env.EMAIL_OAUTH_CONSENT_MODE === 'open' ? 'open' : 'password';
+}
+
 const OAUTH_ERROR_STATUS: Record<string, number> = {
   invalid_request: 400,
   invalid_client: 401,

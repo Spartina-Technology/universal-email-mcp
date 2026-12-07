@@ -26,6 +26,7 @@ import {
   handleOAuthRoute,
   insufficientScopeHeader,
   mcpChallengeHeader,
+  resolveConsentMode,
 } from '../src/auth/oauth-routes.js';
 import { OAuthStore } from '../src/auth/oauth-store.js';
 import { authenticateMcpRequest, checkToolCallScope, type McpAuthContext } from '../src/auth/mcp-auth.js';
@@ -274,10 +275,11 @@ export default async function handler(request: Request): Promise<Response> {
       db: runtimeInstance.db,
       origin,
       consolePassword: process.env.CONSOLE_PASSWORD ?? null,
-      // 'open' (no password, human click only) is injected ONLY on preview
-      // deployments by the deploy workflow; production always defaults to
-      // 'password' (no anonymous access to real mailboxes).
-      consentMode: process.env.EMAIL_OAUTH_CONSENT_MODE === 'open' ? 'open' as const : 'password' as const,
+      // 'open' (no password, human click only) comes from EMAIL_OAUTH_CONSENT_MODE,
+      // injected only on preview deployments by the deploy workflow — and it is
+      // FORCE-DISABLED in production (VERCEL_ENV=production, see resolveConsentMode).
+      // Default is 'password': no anonymous access to real mailboxes.
+      consentMode: resolveConsentMode(),
     };
     if (path.startsWith('/.well-known/') || path.startsWith('/oauth/')) {
       let oauthBody: unknown;

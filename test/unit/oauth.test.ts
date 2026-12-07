@@ -19,6 +19,7 @@ import {
   handleTokenPost,
   mcpChallengeHeader,
   protectedResourceMetadata,
+  resolveConsentMode,
 } from '../../src/auth/oauth-routes.js';
 import { authenticateMcpRequest, checkToolCallScope } from '../../src/auth/mcp-auth.js';
 import { READ_SCOPES, TOOL_REQUIRED_SCOPE } from '../../src/auth/scopes.js';
@@ -470,5 +471,53 @@ describe('token usage, rotation, revocation (mcp-auth)', () => {
     if (noAuth.denied) {
       expect(noAuth.wwwAuthenticate).toContain('resource_metadata=');
     }
+  });
+});
+
+describe('consent mode resolution (production red line: passwordless can never be enabled in production)', () => {
+  it('forces password mode in production even when EMAIL_OAUTH_CONSENT_MODE=open', () => {
+    expect(resolveConsentMode({ VERCEL_ENV: 'production', EMAIL_OAUTH_CONSENT_MODE: 'open' })).toBe('password');
+  });
+
+  it('honors open mode only outside production (preview / local dev)', () => {
+    expect(resolveConsentMode({ VERCEL_ENV: 'preview', EMAIL_OAUTH_CONSENT_MODE: 'open' })).toBe('open');
+    expect(resolveConsentMode({ EMAIL_OAUTH_CONSENT_MODE: 'open' })).toBe('open');
+  });
+
+  it('defaults to password mode', () => {
+    expect(resolveConsentMode({})).toBe('password');
+    expect(resolveConsentMode({ VERCEL_ENV: 'production' })).toBe('password');
+    expect(resolveConsentMode({ VERCEL_ENV: 'preview' })).toBe('password');
+  });
+
+  it('production-resolved deps refuse a passwordless consent POST (no code issued)', async () => {
+    const redirectUri = 'https://chatgpt.example/callback-prod';
+    const reg = await handleDynamicClientRegistration(deps(), {
+      client_name: 'ChatGPT (prod guard)',
+      redirect_uris: [redirectUri],
+      grant_types: ['authorization_code', 'refresh_token'],
+      response_types: ['code'],
+    });
+    expect(reg.status).toBe(201);
+    const clientId = String((JSON.parse(reg.body ?? '{}') as Record<string, unknown>).client_id);
+    const { challenge } = pkcePair();
+
+    // Simulate a production deployment with the open flag (mis)configured:
+    // resolveConsentMode must still yield 'password', so a passwordless
+    // consent POST is rejected exactly like a wrong-password attempt.
+    const env = { VERCEL_ENV: 'production', EMAIL_OAUTH_CONSENT_MODE: 'open' } as Record<string, string | undefined>;
+    const prodDeps = { db, origin: ORIGIN, consolePassword: CONSOLE_PASSWORD, consentMode: resolveConsentMode(env) };
+    expect(prodDeps.consentMode).toBe('password');
+
+    const form = new URLSearchParams({
+      response_type: 'code', client_id: clientId, redirect_uri: redirectUri,
+      scope: READ_SCOPES.join(' '), state: 'prod-guard', code_challenge: challenge,
+      code_challenge_method: 'S256', resource: ORIGIN,
+      // no password field at all
+    });
+    const result = await handleAuthorizePost(prodDeps, form);
+    expect(result.status).toBe(401);
+    expect(result.headers?.location).toBeUndefined();
+    expect(result.body).toContain('密码不正确');
   });
 });

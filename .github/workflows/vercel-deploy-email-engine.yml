@@ -208,6 +208,8 @@ jobs:
           VERCEL_TOKEN: ${{ secrets.VERCEL_TOKEN }}
           VERCEL_TEAM_ID: ${{ secrets.VERCEL_TEAM_ID }}
           DEPLOY_TARGET: preview
+          HEAD_REF: ${{ github.event.pull_request.head.ref || github.ref_name }}
+          HEAD_SHA: ${{ github.event.pull_request.head.sha || github.sha }}
         run: |
           set -euo pipefail
           TEAM_SCOPE="${VERCEL_TEAM_ID:-${RESOLVED_TEAM_SCOPE:-}}"
@@ -234,10 +236,17 @@ jobs:
           files.append({'file': 'api/serverless.cjs', 'data': bundle.read_bytes().decode('utf-8')})
           print(f'uploading {len(files)} files (bundle {bundle.stat().st_size} bytes)')
 
+          meta = {k: v for k, v in {
+              'githubCommitRef': os.environ.get('HEAD_REF', ''),
+              'githubCommitSha': os.environ.get('HEAD_SHA', ''),
+          }.items() if v}
           body = {
               'name': project,
               # v13 API 只接受 production/staging；预览部署省略 target
               **({'target': target} if target == 'production' else {}),
+              # git 元数据让 Vercel 生成稳定的分支 alias（<project>-git-<branch>…），
+              # 文档/客户端不再追每次部署的随机子域
+              **({'meta': meta} if meta else {}),
               'files': files,
               'projectSettings': {
                   'framework': None,
@@ -275,6 +284,9 @@ jobs:
               print(f"status: {ready}")
               if ready == 'READY':
                   final_url = state.get('url') or url
+                  aliases = [a for a in (state.get('alias') or []) if isinstance(a, str)]
+                  if aliases:
+                      print('ALIASES=' + ','.join(aliases))
                   open('/tmp/preview-url.txt', 'w').write(f'https://{final_url}')
                   print(f'PREVIEW_URL=https://{final_url}')
                   raise SystemExit(0)
