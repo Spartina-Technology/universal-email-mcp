@@ -192,6 +192,9 @@ jobs:
           if [ -n "${CONSOLE_SESSION_SECRET:-}" ]; then upsert_env CONSOLE_SESSION_SECRET "$CONSOLE_SESSION_SECRET"; fi
           if [ -n "${CONSOLE_PASSWORD:-}" ]; then upsert_env CONSOLE_PASSWORD "$CONSOLE_PASSWORD"; fi
           upsert_env EMAIL_ENGINE_REGION "$REGION"
+          # V0.5: Preview 授权页免密（open 模式）——preview 库无真实邮箱凭证，
+          # Owner 仍需在授权页点击确认；生产默认 password 模式，不受影响。
+          upsert_env EMAIL_OAUTH_CONSENT_MODE "open"
           # 发送开关与邮箱凭证在 preview 边界内永不存在
 
       - name: Build serverless bundle

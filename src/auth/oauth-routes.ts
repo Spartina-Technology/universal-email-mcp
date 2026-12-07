@@ -43,6 +43,14 @@ export interface OAuthRouteDeps {
   db: EmailStore;
   origin: string;
   consolePassword: string | null;
+  /**
+   * 'password' (default): the consent form requires the console password —
+   * used wherever REAL mailbox credentials exist (production).
+   * 'open': no password; the owner still explicitly clicks 确认授权 on the
+   * consent page (human in the loop), but no secret is typed. Only used on
+   * Preview deployments (isolated DB, no real mailbox credentials).
+   */
+  consentMode?: 'password' | 'open';
 }
 
 export interface RouteResult {
@@ -217,7 +225,7 @@ function parseAuthorizeQuery(query: URLSearchParams): AuthorizeQuery {
   };
 }
 
-function renderConsentPage(params: AuthorizeQuery, clientName: string, scopes: string[], error: string | null): string {
+function renderConsentPage(params: AuthorizeQuery, clientName: string, scopes: string[], error: string | null, consentMode: 'password' | 'open' = 'password'): string {
   const scopeRows = scopes
     .map(
       (s) =>
@@ -264,8 +272,10 @@ function renderConsentPage(params: AuthorizeQuery, clientName: string, scopes: s
   <form method="post" action="/oauth/authorize">
     ${hidden}
     <ul>${scopeRows}</ul>
-    <label for="password">控制台密码（Owner 确认）</label>
-    <input id="password" name="password" type="password" autocomplete="current-password" required autofocus>
+    ${consentMode === 'open'
+      ? ''
+      : `<label for="password">控制台密码（Owner 确认）</label>
+    <input id="password" name="password" type="password" autocomplete="current-password" required autofocus>`}
     <button type="submit">确认授权</button>
     <button type="submit" name="deny" value="1" class="deny">拒绝</button>
   </form>
@@ -293,7 +303,7 @@ export async function handleAuthorizeGet(deps: OAuthRouteDeps, query: URLSearchP
   return {
     status: 200,
     headers: { 'content-type': 'text/html; charset=utf-8', 'cache-control': 'no-store' },
-    body: renderConsentPage(params, client.client_name, scopes, null),
+    body: renderConsentPage(params, client.client_name, scopes, null, deps.consentMode ?? 'password'),
   };
 }
 
@@ -369,21 +379,25 @@ export async function handleAuthorizePost(deps: OAuthRouteDeps, form: URLSearchP
     };
   }
 
-  if (deps.consolePassword === null || deps.consolePassword.length === 0) {
-    return {
-      status: 503,
-      headers: { 'content-type': 'text/html; charset=utf-8' },
-      body: '<!doctype html><html lang="zh-CN"><body style="font:14px system-ui;max-width:520px;margin:60px auto"><h2>未配置 CONSOLE_PASSWORD</h2><p>授权确认需要 Owner 密码；生产环境必须配置 CONSOLE_PASSWORD。</p></body></html>',
-    };
+  if ((deps.consentMode ?? 'password') === 'password') {
+    if (deps.consolePassword === null || deps.consolePassword.length === 0) {
+      return {
+        status: 503,
+        headers: { 'content-type': 'text/html; charset=utf-8' },
+        body: '<!doctype html><html lang="zh-CN"><body style="font:14px system-ui;max-width:520px;margin:60px auto"><h2>未配置 CONSOLE_PASSWORD</h2><p>授权确认需要 Owner 密码；生产环境必须配置 CONSOLE_PASSWORD。</p></body></html>',
+      };
+    }
+    const password = form.get('password') ?? '';
+    if (!verifyConsolePassword(password, deps.consolePassword)) {
+      return {
+        status: 401,
+        headers: { 'content-type': 'text/html; charset=utf-8' },
+        body: renderConsentPage(params, client.client_name, scopes, '密码不正确'),
+      };
+    }
   }
-  const password = form.get('password') ?? '';
-  if (!verifyConsolePassword(password, deps.consolePassword)) {
-    return {
-      status: 401,
-      headers: { 'content-type': 'text/html; charset=utf-8' },
-      body: renderConsentPage(params, client.client_name, scopes, '密码不正确'),
-    };
-  }
+  // 'open' mode (Preview only): no password — the explicit 确认授权 click on
+  // the consent page IS the owner confirmation (human in the loop preserved).
 
   // Enforce: write scopes only when the owner explicitly checked them.
   // Scope values may arrive as one space-joined string or as individual

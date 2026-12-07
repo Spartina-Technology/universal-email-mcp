@@ -274,6 +274,10 @@ export default async function handler(request: Request): Promise<Response> {
       db: runtimeInstance.db,
       origin,
       consolePassword: process.env.CONSOLE_PASSWORD ?? null,
+      // 'open' (no password, human click only) is injected ONLY on preview
+      // deployments by the deploy workflow; production always defaults to
+      // 'password' (no anonymous access to real mailboxes).
+      consentMode: process.env.EMAIL_OAUTH_CONSENT_MODE === 'open' ? 'open' as const : 'password' as const,
     };
     if (path.startsWith('/.well-known/') || path.startsWith('/oauth/')) {
       let oauthBody: unknown;

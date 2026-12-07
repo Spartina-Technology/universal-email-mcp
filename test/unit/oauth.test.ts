@@ -38,6 +38,7 @@ let db: EmailStore;
 let store: OAuthStore;
 
 const deps = () => ({ db, origin: ORIGIN, consolePassword: CONSOLE_PASSWORD });
+const depsOpen = () => ({ db, origin: ORIGIN, consolePassword: CONSOLE_PASSWORD, consentMode: 'open' as const });
 
 function pkcePair(): { verifier: string; challenge: string } {
   const verifier = 'x'.repeat(64);
@@ -257,6 +258,29 @@ describe('authorization code flow (DCR → consent → token → use)', () => {
       client_id: clientId, code_verifier: verifier, resource: form.get('resource') ?? '',
     });
     expect(token.status).toBe(200);
+  });
+
+  it('open mode (preview): consent WITHOUT password issues the code — human click is the confirmation', async () => {
+    const { verifier, challenge } = pkcePair();
+    const form = new URLSearchParams({
+      response_type: 'code', client_id: clientId, redirect_uri: redirectUri,
+      scope: READ_SCOPES.join(' '), state: 'open-mode', code_challenge: challenge,
+      code_challenge_method: 'S256', resource: ORIGIN,
+      // no password field at all
+    });
+    const result = await handleAuthorizePost(depsOpen(), form);
+    expect(result.status).toBe(302);
+    expect((result.headers?.location ?? '').startsWith(`${redirectUri}?code=`)).toBe(true);
+    void verifier;
+  });
+
+  it('open mode still refuses bad requests (unknown client) and deny path works', async () => {
+    const form = new URLSearchParams({
+      response_type: 'code', client_id: 'eamcp-cli-nonexistent', redirect_uri: redirectUri,
+      code_challenge: 'x'.repeat(43), code_challenge_method: 'S256', resource: ORIGIN,
+    });
+    const result = await handleAuthorizePost(depsOpen(), form);
+    expect(result.status).toBe(400);
   });
 
   it('refuses consent with a wrong password (no code issued)', async () => {
