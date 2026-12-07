@@ -6,10 +6,10 @@
 
 | 环境 | MCP Server URL | 说明 |
 | --- | --- | --- |
-| **Preview（协议验收，建议先用这个）** | `https://spartina-tech-pp5sgx59v-spartina-tech.vercel.app/mcp` | 独立测试库 `email_engine_preview`，**无真实邮箱凭证、禁发**；已种入合成测试账号 `demo-a`（HEAD `4feeabe` 部署） |
+| **Preview（协议验收，建议先用这个）** | `https://spartina-tech-4sv7gpmet-spartina-tech.vercel.app/mcp` | 独立测试库 `email_engine_preview`，**无真实邮箱凭证、禁发**；已种入合成测试账号 `demo-a`（HEAD `7078ae3` 部署，含 GET /mcp 405 修复） |
 | Production（正式） | `https://spartina-tech.vercel.app/mcp` | V0.4.4 生产引擎（真实邮箱，全局禁发） |
 
-> Preview URL 随每次部署变化，但旧部署 URL 不会失效；上面是最新部署（验收 27/27 PASS + 种子链路 12/12 PASS）。
+> Preview URL 随每次部署变化，但旧部署 URL 不会失效；上面是最新部署（协议验收 28/28 PASS + 种子链路 12/12 PASS）。
 > 若该地址异常，以 PR #7 最新绿的 preview 部署为准（见 PR 页面 checks，部署日志输出 `PREVIEW_URL=…`）。
 
 ## Preview 测试数据（合成，无真实客户邮件）
