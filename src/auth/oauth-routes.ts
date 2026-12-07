@@ -225,6 +225,7 @@ function renderConsentPage(params: AuthorizeQuery, clientName: string, scopes: s
     )
     .join('\n');
   const hidden = [
+    ['response_type', params.response_type.length > 0 ? params.response_type : 'code'],
     ['client_id', params.client_id],
     ['redirect_uri', params.redirect_uri],
     ['scope', params.scope],
@@ -343,6 +344,13 @@ type OAuthClientOf = NonNullable<Awaited<ReturnType<OAuthStore['getClient']>>>;
 /** POST /oauth/authorize — verify consent form (password + scopes) and issue the code. */
 export async function handleAuthorizePost(deps: OAuthRouteDeps, form: URLSearchParams): Promise<RouteResult> {
   const params = parseAuthorizeQuery(form);
+  // The POST body comes from OUR consent form; when the GET render already
+  // validated the request, response_type is implicitly 'code'. Keep the form
+  // authoritative but tolerate a missing field (defensive parity with the
+  // rendered hidden inputs).
+  if (params.response_type.length === 0) {
+    params.response_type = 'code';
+  }
   const check = await validateAuthorizeRequest(deps, params);
   if (typeof check === 'string') {
     return {

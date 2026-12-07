@@ -222,6 +222,43 @@ describe('authorization code flow (DCR → consent → token → use)', () => {
     expect(issuedCode.startsWith('eamcp_ac_')).toBe(true);
   });
 
+  it('end-to-end via the RENDERED FORM: GET page → submit its exact hidden fields → 302 code', async () => {
+    const { verifier, challenge } = pkcePair();
+    const query = new URLSearchParams({
+      response_type: 'code', client_id: clientId,
+      redirect_uri: redirectUri,
+      scope: READ_SCOPES.join(' '), state: 'form-e2e', code_challenge: challenge,
+      code_challenge_method: 'S256', resource: ORIGIN,
+    });
+    const page = await handleAuthorizeGet(deps(), query);
+    expect(page.status).toBe(200);
+    // extract the real hidden inputs from the rendered HTML (guards against
+    // the form missing fields such as response_type — V0.5 regression)
+    const hidden = [...String(page.body).matchAll(/<input type="hidden" name="([^"]+)" value="([^"]*)">/g)];
+    expect(hidden.length).toBeGreaterThanOrEqual(8);
+    const form = new URLSearchParams();
+    for (const match of hidden) {
+      const name = match[1] ?? '';
+      const value = match[2] ?? '';
+      if (name.length === 0) continue;
+      form.append(name, value.replace(/&quot;/g, '"').replace(/&amp;/g, '&').replace(/&lt;/g, '<').replace(/&gt;/g, '>'));
+    }
+    expect(form.get('response_type')).toBe('code');
+    form.append('password', CONSOLE_PASSWORD);
+    const result = await handleAuthorizePost(deps(), form);
+    expect(result.status).toBe(302);
+    const location = result.headers?.location ?? '';
+    expect(location.startsWith(`${redirectUri}?code=`)).toBe(true);
+    // the issued code must exchange successfully with the page's own params
+    const code = new URL(location).searchParams.get('code') ?? '';
+    const token = await handleTokenPost(deps(), {
+      grant_type: 'authorization_code', code,
+      redirect_uri: form.get('redirect_uri') ?? '',
+      client_id: clientId, code_verifier: verifier, resource: form.get('resource') ?? '',
+    });
+    expect(token.status).toBe(200);
+  });
+
   it('refuses consent with a wrong password (no code issued)', async () => {
     const form = new URLSearchParams({
       response_type: 'code', client_id: clientId, redirect_uri: redirectUri,
