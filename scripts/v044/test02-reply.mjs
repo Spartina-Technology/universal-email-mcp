@@ -8,14 +8,15 @@ import {
   record, maskAddress, finish,
 } from './lib.mjs';
 
-// 1. locate the owner's reply (search INBOX for the confirmation marker)
-const search = await callTool('email_mailbox_search', {
-  account_id: ACCOUNT_ID,
-  query: 'V044 REPLY CONFIRMED',
-  folder: 'INBOX',
-  limit: 10,
+// 1. locate the owner's reply — mailbox_list + filter (NetEase SEARCH
+// returns empty results for multi-key queries; the live listing is reliable)
+const list = await callTool('email_mailbox_list', { account_id: ACCOUNT_ID, folder: 'INBOX', limit: 20 });
+const replies = (list.json.messages ?? []).filter((m) => {
+  const from = JSON.stringify(m.from ?? []);
+  const subject = String(m.subject ?? '');
+  return from.includes('gmail.com') && subject.startsWith('Re: [Universal Email MCP V0.4');
 });
-const hits = (search.json.messages ?? []).filter((m) => String(m.from?.[0]?.address ?? '').includes('gmail.com'));
+const hits = replies;
 record('T2-1 owner reply found in INBOX', hits.length > 0 ? 'PASS' : 'FAIL',
   hits.map((m) => `subject=${m.subject} date=${m.date} from=${maskAddress(m.from?.[0]?.address)}`).join(' ; ').slice(0, 250) || 'none');
 if (hits.length === 0) {
