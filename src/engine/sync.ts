@@ -148,6 +148,9 @@ export class InboxSyncService {
         cursor = listing.nextCursor;
       }
       await this.registry.setStatus(account.account_id, { imapStatus: result.errors.length > 0 ? 'degraded' : 'ok' });
+      if (result.errors.length === 0) {
+        await this.registry.recordImapSuccess(account.account_id);
+      }
     } catch (error) {
       const message = error instanceof Error ? error.message : String(error);
       result.errors.push(message.slice(0, 300));

@@ -19,7 +19,21 @@ import type { Logger } from '../core/logger.js';
  * is identical to the previous synchronous API.
  */
 
-export const SCHEMA_VERSION = 5;
+export const SCHEMA_VERSION = 6;
+
+/**
+ * V0.6 columns added on top of schema v5 (backward compatible: ALTER TABLE
+ * ADD COLUMN only, existing rows keep their data, defaults match the previous
+ * behavior — sending enabled, no failures recorded, no cooldown).
+ */
+const V6_ACCOUNT_COLUMNS: Array<{ name: string; ddl: string }> = [
+  { name: 'display_name', ddl: 'ALTER TABLE accounts ADD COLUMN display_name TEXT' },
+  { name: 'sending_enabled', ddl: 'ALTER TABLE accounts ADD COLUMN sending_enabled INTEGER NOT NULL DEFAULT 1' },
+  { name: 'last_imap_success_at', ddl: 'ALTER TABLE accounts ADD COLUMN last_imap_success_at TEXT' },
+  { name: 'last_smtp_success_at', ddl: 'ALTER TABLE accounts ADD COLUMN last_smtp_success_at TEXT' },
+  { name: 'consecutive_failures', ddl: 'ALTER TABLE accounts ADD COLUMN consecutive_failures INTEGER NOT NULL DEFAULT 0' },
+  { name: 'cooldown_until', ddl: 'ALTER TABLE accounts ADD COLUMN cooldown_until TEXT' },
+];
 
 const SCHEMA_SQL = `
 CREATE TABLE IF NOT EXISTS engine_meta (
@@ -48,7 +62,14 @@ CREATE TABLE IF NOT EXISTS accounts (
   last_error TEXT,
   last_checked_at TEXT,
   created_at TEXT NOT NULL,
-  updated_at TEXT NOT NULL
+  updated_at TEXT NOT NULL,
+  -- V0.6 multi-account production fields (see V6_ACCOUNT_COLUMNS).
+  display_name TEXT,
+  sending_enabled INTEGER NOT NULL DEFAULT 1,
+  last_imap_success_at TEXT,
+  last_smtp_success_at TEXT,
+  consecutive_failures INTEGER NOT NULL DEFAULT 0,
+  cooldown_until TEXT
 );
 
 CREATE TABLE IF NOT EXISTS grants (
@@ -347,6 +368,16 @@ export class EngineDatabase implements EmailStore {
     this.db.exec('PRAGMA busy_timeout = 5000;');
     this.db.exec('PRAGMA foreign_keys = ON;');
     this.db.exec(SCHEMA_SQL);
+    // V0.6 backward-compatible migration: existing v5 databases gain the new
+    // accounts columns without touching any row data.
+    const existing = new Set(
+      this.db.prepare(`PRAGMA table_info(accounts)`).all().map((c) => String(c.name)),
+    );
+    for (const column of V6_ACCOUNT_COLUMNS) {
+      if (!existing.has(column.name)) {
+        this.db.exec(column.ddl);
+      }
+    }
     this.db
       .prepare(
         `INSERT INTO engine_meta (key, value) VALUES ('schema_version', ?)

@@ -63,8 +63,22 @@ export const PG_DDL_STATEMENTS: string[] = [
     last_error TEXT,
     last_checked_at TEXT,
     created_at TEXT NOT NULL,
-    updated_at TEXT NOT NULL
+    updated_at TEXT NOT NULL,
+    display_name TEXT,
+    sending_enabled INTEGER NOT NULL DEFAULT 1,
+    last_imap_success_at TEXT,
+    last_smtp_success_at TEXT,
+    consecutive_failures INTEGER NOT NULL DEFAULT 0,
+    cooldown_until TEXT
   )`,
+  // V0.6 backward-compatible migration for pre-v6 production databases:
+  // ADD COLUMN IF NOT EXISTS keeps every existing row and its data intact.
+  `ALTER TABLE accounts ADD COLUMN IF NOT EXISTS display_name TEXT`,
+  `ALTER TABLE accounts ADD COLUMN IF NOT EXISTS sending_enabled INTEGER NOT NULL DEFAULT 1`,
+  `ALTER TABLE accounts ADD COLUMN IF NOT EXISTS last_imap_success_at TEXT`,
+  `ALTER TABLE accounts ADD COLUMN IF NOT EXISTS last_smtp_success_at TEXT`,
+  `ALTER TABLE accounts ADD COLUMN IF NOT EXISTS consecutive_failures INTEGER NOT NULL DEFAULT 0`,
+  `ALTER TABLE accounts ADD COLUMN IF NOT EXISTS cooldown_until TEXT`,
   `CREATE TABLE IF NOT EXISTS grants (
     grant_id TEXT PRIMARY KEY,
     project_id TEXT NOT NULL,
@@ -305,7 +319,7 @@ export const PG_DDL_STATEMENTS: string[] = [
     scope TEXT NOT NULL,
     approved_at TEXT NOT NULL
   )`,
-  `INSERT INTO engine_meta (key, value) VALUES ('schema_version', '5')
+  `INSERT INTO engine_meta (key, value) VALUES ('schema_version', '6')
    ON CONFLICT(key) DO UPDATE SET value = excluded.value`,
 ];
 

@@ -314,14 +314,18 @@ describe('cross-instance semantics (shared SQLite database)', () => {
 });
 
 describe('schema readiness', () => {
-  it('creates pending_actions and records schema_version 5', async () => {
+  it('creates pending_actions and records schema_version 6 (V0.6 multi-account columns)', async () => {
     const db = await makeDb('schema-v4.db');
     const row = await db.get(`SELECT name FROM sqlite_master WHERE type = 'table' AND name = 'pending_actions'`);
     expect(row).toBeDefined();
     const budgetRow = await db.get(`SELECT name FROM sqlite_master WHERE type = 'table' AND name = 'send_budget'`);
     expect(budgetRow).toBeDefined();
     const version = await db.get(`SELECT value FROM engine_meta WHERE key = 'schema_version'`);
-    expect(String(version?.value)).toBe('5');
+    expect(String(version?.value)).toBe('6');
+    for (const column of ['display_name', 'sending_enabled', 'last_imap_success_at', 'last_smtp_success_at', 'consecutive_failures', 'cooldown_until']) {
+      const col = await db.get(`SELECT name FROM pragma_table_info('accounts') WHERE name = ?`, column);
+      expect(col, column).toBeDefined();
+    }
     db.close();
   });
 });

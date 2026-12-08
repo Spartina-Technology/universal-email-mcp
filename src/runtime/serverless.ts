@@ -239,7 +239,7 @@ async function buildRuntime(env: NodeJS.ProcessEnv, logger: Logger): Promise<Ser
       try {
         const provider = await registry.providerFor(account.account_id);
         const folders = await provider.listFolders();
-        await registry.setStatus(account.account_id, { imapStatus: 'ok' });
+        await registry.recordImapSuccess(account.account_id);
         checked.push({ account_id: account.account_id, imap_status: 'ok', folders: folders.length });
       } catch (error) {
         const message = error instanceof Error ? error.message : String(error);

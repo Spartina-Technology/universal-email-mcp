@@ -71,6 +71,8 @@ export async function handleApiRoute(
       mock_fixture: body.mock_fixture === undefined ? null : String(body.mock_fixture),
       daily_limit: body.daily_limit === undefined ? undefined : Number(body.daily_limit),
       status: body.status === undefined ? undefined : (String(body.status) as 'active' | 'disabled'),
+      display_name: body.display_name === undefined ? undefined : String(body.display_name),
+      sending_enabled: body.sending_enabled === undefined ? undefined : body.sending_enabled === true || body.sending_enabled === 'true',
     });
     return { status: 201, json: view };
   }

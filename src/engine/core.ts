@@ -116,7 +116,7 @@ export class EngineCore {
         const folders = await provider.listFolders();
         health.imap_status = 'ok';
         health.folders_seen = folders.length;
-        await this.registry.setStatus(accountId, { imapStatus: 'ok' });
+        await this.registry.recordImapSuccess(accountId);
       } catch (error) {
         const message = error instanceof Error ? error.message : String(error);
         health.imap_status = 'unreachable';
@@ -141,6 +141,8 @@ export class EngineCore {
     mock_fixture?: string | null;
     daily_limit?: number;
     status?: 'active' | 'disabled';
+    display_name?: string | null;
+    sending_enabled?: boolean;
   }): Promise<RegistryAccountView> {
     const view = await this.registry.upsert({
       accountId: input.account_id,
@@ -154,6 +156,8 @@ export class EngineCore {
       smtp: input.smtp ?? null,
       mockFixture: input.mock_fixture ?? null,
       dailyLimit: input.daily_limit,
+      displayName: input.display_name,
+      sendingEnabled: input.sending_enabled,
     });
     if (input.status !== undefined) {
       await this.registry.setStatus(input.account_id, { status: input.status });
@@ -236,6 +240,9 @@ export class EngineCore {
     // Gate 1: global + account send switches (SEND_DISABLED when off).
     const resolved = await this.registry.resolvedConfigFor(input.account_id);
     this.policy.assertSendEnabled(resolved);
+    // V0.6 P2: per-account gate — cooldown / disabled / inactive accounts are
+    // refused at submit time for immediate feedback (worker re-checks).
+    await this.registry.assertSendable(input.account_id);
     // V0.4.4 P1-02: expired temporary authorization / exhausted submission
     // budget are refused HERE for immediate feedback; the worker re-checks
     // both at the actual SMTP boundary.

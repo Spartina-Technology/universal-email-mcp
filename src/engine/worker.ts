@@ -221,6 +221,24 @@ export class EngineWorker {
     if (remaining <= 0) {
       return this.defer(job, 'DAILY_LIMIT_REACHED', 'account daily send limit reached');
     }
+    // V0.6 P2: per-account gate — disabled accounts and accounts in provider
+    // cooldown refuse to send while sibling accounts keep operating.
+    try {
+      await this.registry.assertSendable(job.accountId);
+    } catch (error) {
+      const message = error instanceof Error ? error.message : String(error);
+      if (isEmailMcpError(error) && error.code === 'ACCOUNT_COOLDOWN') {
+        // Cooldowns are temporary: re-queue for exactly the cooldown expiry so
+        // no attempt is wasted probing a restricted account.
+        const match = /until (\S+)/.exec(message);
+        const cooldownIso = match?.[1];
+        const nextAttemptAt = cooldownIso !== undefined && !Number.isNaN(Date.parse(cooldownIso))
+          ? new Date(cooldownIso).toISOString()
+          : new Date(Date.now() + 15 * 60_000).toISOString();
+        return { kind: 'deferred', errorCode: 'ACCOUNT_COOLDOWN', message, nextAttemptAt };
+      }
+      return { kind: 'failed', errorCode: isEmailMcpError(error) ? error.code : 'ACCOUNT_NOT_SENDABLE', message };
+    }
     // Policy gates still apply (global EMAIL_ENABLE_SEND, recipient allowlist).
     // V0.4.4 P1-02: the temporary authorization expiry is a hard gate on the
     // SMTP boundary too — a lapsed test window can never dispatch a job.
@@ -294,12 +312,15 @@ export class EngineWorker {
     // V0.4.4 P1-02: atomically consume the durable submission budget BEFORE
     // talking to SMTP. Retries re-enter sendWithProvider, so every actual
     // submission counts toward the limit and cannot exceed it under
-    // concurrency (transactional counter in the database).
+    // concurrency (transactional counter in the database). V0.6: the sending
+    // account's email domain also consumes the shared-domain daily bucket so
+    // the five jinhong accounts can never jointly exceed the provider cap.
     await this.budget?.consumeSubmission(this.db, {
       jobId: job.jobId,
       accountId: job.accountId,
       attempt: job.attempts,
       subject: outgoing.subject,
+      senderDomain: await this.senderDomainFor(job.accountId),
       recipients: [
         ...outgoing.to.map((address) => address.address),
         ...outgoing.cc.map((address) => address.address),
@@ -313,8 +334,27 @@ export class EngineWorker {
     };
   }
 
-  private defer(job: ClaimedJob, errorCode: string, message: string): SendOutcome {
-    if (job.attempts >= job.maxAttempts) {
+  /** Domain of the sending account's email (cached) for the V0.6 domain budget. */
+  private readonly senderDomains = new Map<string, string>();
+  private async senderDomainFor(accountId: string): Promise<string | undefined> {
+    const cached = this.senderDomains.get(accountId);
+    if (cached !== undefined) {
+      return cached;
+    }
+    try {
+      const account = await this.registry.get(accountId);
+      const domain = account.email.split('@')[1]?.toLowerCase().trim();
+      if (domain !== undefined && domain.length > 0) {
+        this.senderDomains.set(accountId, domain);
+        return domain;
+      }
+    } catch {
+      // account lookup failure is handled by assertSendable; budget simply skips
+    }
+    return undefined;
+  }
+
+  private defer(job: ClaimedJob, errorCode: string, message: string): SendOutcome {    if (job.attempts >= job.maxAttempts) {
       return { kind: 'failed', errorCode, message };
     }
     const backoff = Math.min(this.options.backoffBaseMs * 2 ** job.attempts, this.options.backoffCapMs);
