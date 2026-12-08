@@ -38,7 +38,7 @@ export interface SnapshotStats {
   pendingJobs: number;
   openPendingItems: number;
   newInbound24h: number;
-  accounts: Array<{ account_id: string; project_id: string; status: string; smtp_status: string; imap_status: string; sent_today: number; daily_limit: number; last_error: string | null }>;
+  accounts: Array<{ account_id: string; project_id: string; display_name: string | null; status: string; sending_enabled: boolean; smtp_status: string; imap_status: string; sent_today: number; daily_limit: number; consecutive_failures: number; cooldown_until: string | null; last_error: string | null }>;
   workerAlive: boolean;
   syncHeartbeatAgeSeconds: number | null;
   recentAlerts: Array<{ ts: string; level: string; event_type: string; message: string }>;
@@ -87,11 +87,15 @@ export async function computeSnapshot(deps: {
     accounts: (await registry.list()).map((account) => ({
       account_id: account.account_id,
       project_id: account.project_id,
+      display_name: account.display_name,
       status: account.account_status,
+      sending_enabled: account.sending_enabled,
       smtp_status: account.smtp_status,
       imap_status: account.imap_status,
       sent_today: account.sent_today,
       daily_limit: account.daily_limit,
+      consecutive_failures: account.consecutive_failures,
+      cooldown_until: account.cooldown_until,
       last_error: account.last_error,
     })),
     workerAlive,

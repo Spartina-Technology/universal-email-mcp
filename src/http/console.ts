@@ -145,6 +145,7 @@ export async function handleConsoleAction(
         imap: custom ? endpoint('imap_host', 'imap_port', 993) : null,
         smtp: custom ? endpoint('smtp_host', 'smtp_port', 465) : null,
         daily_limit: Number.isFinite(dailyLimit) && dailyLimit > 0 ? dailyLimit : undefined,
+        display_name: field('display_name') || undefined,
         status: 'active',
       });
       return { redirect: `/console/accounts?msg=${encodeURIComponent(`账号 ${field('account_id')} 已保存，请点击“验证”检查 IMAP 连接`)}` };
@@ -189,8 +190,8 @@ async function overviewPage(core: EngineCore): Promise<string> {
     <div class="card"><div class="n">${stats.newInbound24h}</div><div class="t">24h 新收件</div></div>
     <div class="card"><div class="n">${stats.workerAlive ? '✓' : '✗'}</div><div class="t">Worker 存活</div></div>
   </div>
-  <table><tr><th>账号</th><th>项目</th><th>状态</th><th>SMTP</th><th>IMAP</th><th>今日/限额</th><th>最近错误</th></tr>
-  ${stats.accounts.map((account) => `<tr><td>${fmt(account.account_id)}</td><td>${fmt(account.project_id)}</td><td>${pill(account.status)}</td><td>${pill(account.smtp_status)}</td><td>${pill(account.imap_status)}</td><td>${account.sent_today}/${account.daily_limit}</td><td>${fmt(account.last_error)}</td></tr>`).join('\n')}
+  <table><tr><th>账号</th><th>项目</th><th>状态</th><th>发送</th><th>SMTP</th><th>IMAP</th><th>今日/限额</th><th>冷却至</th><th>最近错误</th></tr>
+  ${stats.accounts.map((account) => `<tr><td>${fmt(account.display_name ?? account.account_id)}</td><td>${fmt(account.project_id)}</td><td>${pill(account.status)}</td><td>${account.sending_enabled === false ? pill('OFF') : pill('ON')}</td><td>${pill(account.smtp_status)}</td><td>${pill(account.imap_status)}</td><td>${account.sent_today}/${account.daily_limit}</td><td class="muted">${fmt(account.cooldown_until)}</td><td>${fmt(account.last_error)}</td></tr>`).join('\n')}
   </table>
   <h1>最近事件</h1>
   <table><tr><th>时间</th><th>级别</th><th>类型</th><th>内容</th></tr>
@@ -234,6 +235,7 @@ async function accountsPage(core: EngineCore, query?: URLSearchParams): Promise<
   <form method="post" action="/console/accounts/create">
     <label>账号 ID（唯一，如 jinhong-sales；小写字母/数字/中划线/下划线）<input name="account_id" required pattern="[a-z0-9][a-z0-9_-]{0,63}"></label>
     <label>项目 ID<input name="project_id" value="jinhong" required></label>
+    <label>显示名称（可选，如 jinhong-sales-01）<input name="display_name"></label>
     <label>邮箱地址<input name="email" type="email" required></label>
     <label>服务商预设<select name="preset">${ACCOUNT_PRESETS.map((p) => `<option value="${p}">${p}</option>`).join('')}</select></label>
     <label>登录用户名（可选，默认同邮箱地址）<input name="username"></label>
@@ -246,14 +248,17 @@ async function accountsPage(core: EngineCore, query?: URLSearchParams): Promise<
     <p><button type="submit" class="btn primary">保存账号</button></p>
   </form>
   </fieldset>
-  <table><tr><th>账号</th><th>项目</th><th>邮箱</th><th>Provider</th><th>状态</th><th>SMTP</th><th>IMAP</th><th>今日/限额</th><th>最近成功</th><th>操作</th></tr>
-  ${accounts.map((account) => `<tr><td>${fmt(account.account_id)}</td><td>${fmt(account.project_id)}</td><td>${fmt(account.email)}</td><td>${fmt(account.provider)}</td><td>${pill(account.account_status)}</td><td>${pill(account.smtp_status)}</td><td>${pill(account.imap_status)}</td><td>${account.sent_today}/${account.daily_limit}</td><td class="muted">${fmt(account.last_success_at)}</td>
+  <table><tr><th>账号</th><th>项目</th><th>邮箱</th><th>Provider</th><th>状态</th><th>发送开关</th><th>SMTP</th><th>IMAP</th><th>今日/限额</th><th>失败/冷却</th><th>最近SMTP</th><th>最近IMAP</th><th>操作</th></tr>
+  ${accounts.map((account) => {
+    const cooling = account.cooldown_until !== null && account.cooldown_until !== undefined && Date.parse(String(account.cooldown_until)) > Date.now();
+    return `<tr><td>${fmt(account.display_name ?? account.account_id)}${account.account_id !== (account.display_name ?? account.account_id) ? `<br><span class="muted">${fmt(account.account_id)}</span>` : ''}</td><td>${fmt(account.project_id)}</td><td>${fmt(account.email)}</td><td>${fmt(account.provider)}</td><td>${pill(account.account_status)}</td><td>${account.sending_enabled ? pill('ON') : pill('OFF')}</td><td>${pill(account.smtp_status)}</td><td>${pill(account.imap_status)}</td><td>${account.sent_today}/${account.daily_limit}</td><td>${account.consecutive_failures > 0 ? pill(String(account.consecutive_failures)) : '<span class="muted">0</span>'}${cooling ? ` ${pill('COOLDOWN')}` : ''}</td><td class="muted">${fmt(account.last_smtp_success_at ?? account.last_success_at)}</td><td class="muted">${fmt(account.last_imap_success_at)}</td>
   <td>
     <form class="inline" method="post" action="/console/accounts/${encodeURIComponent(account.account_id)}/verify"><button class="btn" type="submit" title="IMAP 连接验证">验证</button></form>
     ${account.account_status === 'active'
       ? `<form class="inline" method="post" action="/console/accounts/${encodeURIComponent(account.account_id)}/status"><input type="hidden" name="status" value="disabled"><button class="btn" type="submit">停用</button></form>`
       : `<form class="inline" method="post" action="/console/accounts/${encodeURIComponent(account.account_id)}/status"><input type="hidden" name="status" value="active"><button class="btn" type="submit">启用</button></form>`}
-  </td></tr>`).join('\n') || '<tr><td colspan="10" class="muted">暂无账号，请使用上方表单创建</td></tr>'}
+  </td></tr>`;
+  }).join('\n') || '<tr><td colspan="13" class="muted">暂无账号，请使用上方表单创建</td></tr>'}
   </table>
   <p class="muted">凭证永不入库不入日志；credential_ref 指向保存授权码的环境变量。“验证”会真实发起 IMAP 连接并回写连接状态。停用账号后新任务将被拒绝，进行中的任务自然完成。</p>`);
 }
