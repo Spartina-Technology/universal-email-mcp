@@ -712,7 +712,7 @@ jobs:
           echo "5) OAuth protected resource OK (resource=${issuer})"
           curl -s --max-time 30 "${url}/.well-known/oauth-authorization-server" > /tmp/asm.json
           for field in authorization_endpoint token_endpoint registration_endpoint revocation_endpoint; do
-            jq -e --arg f "$field" '.[$argf] | startswith("https://")' /tmp/asm.json > /dev/null \
+            jq -e --arg f "$field" '.[$f] | startswith("https://")' /tmp/asm.json > /dev/null \
               || { echo "::error::AS metadata 缺少 ${field}"; cat /tmp/asm.json; exit 1; }
           done
           echo "6) OAuth authorization server metadata OK"
