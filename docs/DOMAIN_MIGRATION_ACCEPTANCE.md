@@ -10,8 +10,11 @@
 | 2 | Vercel 项目域名绑定 | ✅ `email.spartina.tech`、`email-preview.spartina.tech`、`spartina.tech`、`www`、`spartina-tech.vercel.app` 均已 attach 且 verified=true，无 redirect、无分支绑定 | /v9/projects/spartina-tech/domains |
 | 3 | 现有 DNS 记录 | ❌ 两个子域 **NXDOMAIN**（status=3）——Owner 尚未在阿里云添加 | DoH email/email-preview |
 | 4 | cert_missing 根因 | ✅ 定位：DNS 记录缺失（非 Vercel 配置问题）；域名已在项目上，DNS 生效后证书自动签发 | 同上 |
-| 5 | 部署门禁改造（P4） | ✅ production attach 移至 Deep smoke 之后；smoke 新增 OAuth PRM/AS issuer==origin 校验；失败不获得正式域名，旧生产保持在线 | workflow 42e75d9 |
-| 6 | Preview 双别名（P1） | ✅ 每次 preview READY 后同时 alias `email-preview-spartina-tech.vercel.app` + `email-preview.spartina.tech`（后者 DNS 就绪前 best-effort） | workflow 42e75d9 |
+| 5 | 部署门禁改造（P4） | ✅ production attach 移至 Deep smoke 之后；smoke 新增 OAuth PRM/AS issuer==origin 校验；失败不获得正式域名，旧生产保持在线 | workflow 42e75d9 + 58b6f50 |
+| 6 | Preview 双别名（P1） | ✅ 每次 preview READY 后同时 alias `email-preview-spartina-tech.vercel.app` + `email-preview.spartina.tech`（后者 DNS 就绪前 best-effort） | run 48202278673 FIXED_ALIAS_ASSIGNED |
+| 10 | 门禁真实生效证据 | ✅ run 48201161347 生产 smoke 失败（jq 变量笔误，元数据本身正确）→ 域名未更新、旧生产部署继续服务 → 修复后 run 48202278673 全绿（smoke 1-6 全过 → attach 409 幂等成功） | 两 run 对照 |
+| 11 | 连续部署 URL 稳定性（P6） | ✅ 两次连续部署（48201161347 / 48202278673），正式 MCP 地址恒为 `https://email.spartina.tech/mcp`（DNS 生效前 `https://spartina-tech.vercel.app/mcp` 等价），无随机 URL 进入客户端配置 | run 日志 |
+| 12 | ChatGPT App 兼容性（P2/P5） | ✅ 生产 OAuth 此前无任何客户端使用（无 token 存量），issuer 切换至固定域名零迁移成本；ChatGPT App 只需创建一次（URL 固定） | V0.5 验收 + 本轮 |
 | 7 | OAuth Issuer 固定（P2） | ✅ issuer 由请求 origin 推导（src/auth/oauth-routes.ts），域名固定后永不漂移；生产 smoke 每次部署强制校验 | 代码 + smoke 步骤 5/6 |
 | 8 | 生产/预览数据隔离（P1） | ✅ 生产 email_engine 库 + 真实凭证 + 禁发/审批/Allowlist；Preview email_engine_preview + 无凭证 + 合成数据（既有 V0.5/P0-04 guard，单测覆盖） | V0.5 验收 |
 | 9 | 现有邮箱/CRM 不受影响 | ✅ 本轮全部为域名/工作流层改动，未触碰发送链路与 CRM | V0.6 运营 21 封正常 |
