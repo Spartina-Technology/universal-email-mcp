@@ -95,6 +95,20 @@ function readUntil(sock, marker, timeoutMs = 90000) {
   });
 }
 
+/** RFC 3501 modified UTF-7 decode（网易中文文件夹名如 &XfJT0ZAB- = 已发送） */
+function decodeMUtf7(s) {
+  if (!s.includes('&')) return s;
+  return s.replace(/&([A-Za-z0-9+,]*)-?/g, (m, b64) => {
+    if (b64 === '') return '&';
+    const base = b64.replace(/,/g, '/');
+    const pad = base.length % 4 === 2 ? '==' : base.length % 4 === 3 ? '=' : '';
+    try {
+      const bytes = Buffer.from(base + pad, 'base64');
+      return bytes.swap16().toString('utf16le');
+    } catch { return m; }
+  });
+}
+
 let n = 0;
 const cmd = (sock, payload, timeoutMs = 90000) => {
   const t = `v${++n}`;
@@ -120,18 +134,24 @@ async function main() {
   console.log(`login OK ${EMAIL}`);
 
   const list = await cmd(sock, 'LIST "" "*"');
-  const candidates = [...list.matchAll(/"([^"]+)"/g)].map((m) => m[1])
-    .filter((f) => /已发送|Sent/i.test(f) && !/草稿|Draft|垃圾|Junk|删除|Trash/i.test(f));
+  console.log(`LIST raw (first 600):\n${list.split('\r\n').slice(0, 12).join('\n').slice(0, 600)}`);
+  const decoded = [...list.matchAll(/"([^"]+)"/g)].map((m) => decodeMUtf7(m[1]));
+  const candidates = decoded
+    .filter((f) => /已发送|Sent/i.test(f) && !/草稿|Draft|垃圾|Junk|删除|Trash|SC/i.test(f));
   const sentName = candidates[0] ?? '已发送';
-  console.log(`sent folder candidates: ${JSON.stringify(candidates)} -> using "${sentName}"`);
+  const rawName = [...list.matchAll(/"([^"]+)"/g)].map((m) => m[1])[decoded.indexOf(sentName)] ?? sentName;
+  console.log(`decoded folders: ${JSON.stringify(decoded)} -> using "${sentName}" (raw ${rawName})`);
 
-  const sel = await cmd(sock, `SELECT ${JSON.stringify(sentName)}`);
+  const sel = await cmd(sock, `SELECT ${JSON.stringify(rawName)}`);
+  const selOk = /\bOK\b/.test(sel.split('\r\n').find((l) => l.startsWith('v3 ')) ?? '');
+  if (!selOk) throw new Error(`SELECT failed: ${sel.slice(-200)}`);
   const total = Number(sel.match(/\[(\d+) MESSAGES\]/)?.[1] ?? 0);
   console.log(`sent messages total: ${total}`);
 
   const sr = await cmd(sock, 'SEARCH SINCE 25-Nov-2026');
   const ids = (sr.split('\r\n').find((l) => l.startsWith('* SEARCH')) ?? '')
     .replace('* SEARCH', '').trim().split(/\s+/).filter(Boolean).map(Number);
+  if (!sr.includes('* SEARCH')) throw new Error(`SEARCH failed: ${sr.slice(-200)}`);
   console.log(`search SINCE 25-Nov-2026: ${ids.length} messages`);
 
   const found = new Map();
