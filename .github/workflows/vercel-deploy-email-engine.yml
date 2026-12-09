@@ -302,31 +302,38 @@ jobs:
                   # 实测结论（run 47918571238/47919215427）：
                   #   - API: POST /v2/deployments/{id}/aliases?teamId=…,
                   #     body {alias}（{name} key 会报 invalid_alias）
-                  #   - 自定义子域 email-preview.spartina.tech 需等 SSL 证书
-                  #     （cert_missing）；vercel.app 通配别名即时可用
-                  fixed_alias = 'email-preview-spartina-tech.vercel.app'
-                  assigned = False
-                  for path in (f'/v2/deployments/{dep_id}/aliases', f'/v2/aliases/{dep_id}'):
-                      alias_req = urllib.request.Request(
-                          f'https://api.vercel.com{path}?{team_query}',
-                          data=json.dumps({'alias': fixed_alias, 'redirect': None}).encode(),
-                          headers={'Authorization': f'Bearer {token}', 'Content-Type': 'application/json'},
-                          method='POST',
-                      )
-                      try:
-                          with urllib.request.urlopen(alias_req, timeout=60) as resp:
-                              alias_result = json.loads(resp.read())
-                          assigned = True
-                          print(f'FIXED_ALIAS_ASSIGNED={fixed_alias} -> {dep_id} (via {path}, uid={alias_result.get("uid", "-")})')
-                          break
-                      except urllib.error.HTTPError as e:
-                          detail = e.read().decode()[:400]
-                          if path.startswith('/v2/deployments'):
-                              continue  # try the /v2/aliases/{id} form before giving up
-                          print(f'::warning::固定域名别名失败 HTTP {e.code}: {detail}')
-                  if assigned:
-                      open('/tmp/preview-fixed-url.txt', 'w').write(f'https://{fixed_alias}')
-                      print(f'PREVIEW_FIXED_URL=https://{fixed_alias}')
+                  #   - 自定义子域需 DNS 记录（cname.vercel-dns.com）+ 证书签发
+                  #     完成；vercel.app 通配别名即时可用
+                  # V0.7：内部正式预览域 email-preview.spartina.tech 与
+                  # vercel.app 固定别名并存（DNS/证书就绪前 best-effort）。
+                  fixed_aliases = ['email-preview-spartina-tech.vercel.app', 'email-preview.spartina.tech']
+                  assigned_list = []
+                  for fixed_alias in fixed_aliases:
+                      assigned = False
+                      for path in (f'/v2/deployments/{dep_id}/aliases', f'/v2/aliases/{dep_id}'):
+                          alias_req = urllib.request.Request(
+                              f'https://api.vercel.com{path}?{team_query}',
+                              data=json.dumps({'alias': fixed_alias, 'redirect': None}).encode(),
+                              headers={'Authorization': f'Bearer {token}', 'Content-Type': 'application/json'},
+                              method='POST',
+                          )
+                          try:
+                              with urllib.request.urlopen(alias_req, timeout=60) as resp:
+                                  alias_result = json.loads(resp.read())
+                              assigned = True
+                              assigned_list.append(fixed_alias)
+                              print(f'FIXED_ALIAS_ASSIGNED={fixed_alias} -> {dep_id} (via {path}, uid={alias_result.get("uid", "-")})')
+                              break
+                          except urllib.error.HTTPError as e:
+                              detail = e.read().decode()[:400]
+                              if path.startswith('/v2/deployments'):
+                                  continue  # try the /v2/aliases/{id} form before giving up
+                              print(f'::warning::固定域名别名失败 {fixed_alias} HTTP {e.code}: {detail}')
+                      if assigned:
+                          open('/tmp/preview-fixed-url.txt', 'w').write(f'https://{fixed_alias}')
+                          print(f'PREVIEW_FIXED_URL=https://{fixed_alias}')
+                      else:
+                          print(f'::warning::{fixed_alias} 别名未指派（DNS/证书未就绪时为预期，vercel.app 固定别名不受影响）')
                   raise SystemExit(0)
               if ready in ('ERROR', 'CANCELED'):
                   print('::error::deployment 失败:', json.dumps(state.get('errorMessage') or state)[:2000])
@@ -653,29 +660,6 @@ jobs:
           PY
           echo "PROD_URL=$(cat /tmp/prod-url.txt)" >> "$GITHUB_STEP_SUMMARY"
 
-      - name: Attach domain
-        if: ${{ github.event.inputs.attach_domain == 'true' }}
-        env:
-          VERCEL_TOKEN: ${{ secrets.VERCEL_TOKEN }}
-          VERCEL_TEAM_ID: ${{ secrets.VERCEL_TEAM_ID }}
-        run: |
-          TEAM_SCOPE="${VERCEL_TEAM_ID:-${RESOLVED_TEAM_SCOPE:-}}"
-          TEAM_QUERY=''
-          if [ -n "${TEAM_SCOPE}" ]; then
-            if [[ "$TEAM_SCOPE" == team_* ]]; then TEAM_QUERY="teamId=${TEAM_SCOPE}&"; else TEAM_QUERY="slug=${TEAM_SCOPE}&"; fi
-          fi
-          code=$(curl -s -o /tmp/domain.json -w '%{http_code}' \
-            -X POST "https://api.vercel.com/v9/projects/${PROJECT_NAME}/domains?${TEAM_QUERY}" \
-            -H "Authorization: Bearer ${VERCEL_TOKEN}" \
-            -H "Content-Type: application/json" \
-            -d '{"name":"email.spartina.tech"}')
-          if [[ "$code" == 2* || "$code" == 409 ]]; then
-            echo "domain ready (HTTP ${code})"
-          else
-            echo "::warning::domain 绑定返回 HTTP ${code}（若 DNS 已指向其他 project 需 Owner 处理）"
-            cat /tmp/domain.json
-          fi
-
       - name: Deep smoke test (production)
         env:
           API_TOKEN: ${{ secrets.EMAIL_ENGINE_API_TOKEN }}
@@ -719,3 +703,47 @@ jobs:
           count=$(jq '.result.tools | length' /tmp/tools.json)
           [[ "$count" == "27" ]] || { echo "::error::tools/list 返回 ${count} 个工具（应为 27）"; cat /tmp/tools.json; exit 1; }
           echo "4) MCP tools/list OK (27 tools)"
+          # V0.7 P4：OAuth 元数据检查 —— issuer 必须与请求 origin 一致
+          # （固定域名后 issuer 永不随部署漂移）。
+          curl -s --max-time 30 "${url}/.well-known/oauth-protected-resource" > /tmp/prm.json
+          issuer=$(jq -r '.resource' /tmp/prm.json)
+          origin=$(echo "${url}" | sed -E 's#^(https://[^/]+).*#\1#')
+          [[ "${issuer}" == "${origin}" ]] || { echo "::error::OAuth PRM resource (${issuer}) 与请求 origin (${origin}) 不一致"; cat /tmp/prm.json; exit 1; }
+          echo "5) OAuth protected resource OK (resource=${issuer})"
+          curl -s --max-time 30 "${url}/.well-known/oauth-authorization-server" > /tmp/asm.json
+          for field in authorization_endpoint token_endpoint registration_endpoint revocation_endpoint; do
+            jq -e --arg f "$field" '.[$argf] | startswith("https://")' /tmp/asm.json > /dev/null \
+              || { echo "::error::AS metadata 缺少 ${field}"; cat /tmp/asm.json; exit 1; }
+          done
+          echo "6) OAuth authorization server metadata OK"
+
+      - name: Attach production domain (after acceptance, V0.7 P4)
+        if: ${{ github.event.inputs.attach_domain == 'true' }}
+        env:
+          VERCEL_TOKEN: ${{ secrets.VERCEL_TOKEN }}
+          VERCEL_TEAM_ID: ${{ secrets.VERCEL_TEAM_ID }}
+        run: |
+          TEAM_SCOPE="${VERCEL_TEAM_ID:-${RESOLVED_TEAM_SCOPE:-}}"
+          TEAM_QUERY=''
+          if [ -n "${TEAM_SCOPE}" ]; then
+            if [[ "$TEAM_SCOPE" == team_* ]]; then TEAM_QUERY="teamId=${TEAM_SCOPE}&"; else TEAM_QUERY="slug=${TEAM_SCOPE}&"; fi
+          fi
+          code=$(curl -s -o /tmp/domain.json -w '%{http_code}' \
+            -X POST "https://api.vercel.com/v9/projects/${PROJECT_NAME}/domains?${TEAM_QUERY}" \
+            -H "Authorization: Bearer ${VERCEL_TOKEN}" \
+            -H "Content-Type: application/json" \
+            -d '{"name":"email.spartina.tech"}')
+          if [[ "$code" == 2* || "$code" == 409 ]]; then
+            echo "domain ready (HTTP ${code})"
+          else
+            echo "::warning::domain 绑定返回 HTTP ${code}（若 DNS 已指向其他 project 需 Owner 处理）"
+            cat /tmp/domain.json
+          fi
+          # 自定义域名健康检查（DNS 在阿里云，由 Owner 维护；未生效时 best-effort）
+          for i in $(seq 1 6); do
+            code=$(curl -s -o /tmp/cdom.json -w '%{http_code}' --max-time 30 https://email.spartina.tech/api/v1/health || true)
+            [[ "$code" == "200" ]] && { echo "CUSTOM_DOMAIN_HEALTH=OK (attempt $i)"; exit 0; }
+            echo "attempt $i: HTTP ${code}（DNS/证书未生效，不阻塞部署）"
+            sleep 10
+          done
+          echo "::warning::https://email.spartina.tech 尚不可用（DNS NXDOMAIN 或证书签发中）。生产部署本身健康，域名生效后自动可用"
