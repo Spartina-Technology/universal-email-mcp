@@ -60,7 +60,7 @@ async function sendOne(accountId, to, subject, text, idemKey, attachments = unde
   const state = String(job?.status ?? 'UNKNOWN');
   const messageId = job?.provider_message_id ?? job?.providerMessageId ?? null;
   record(
-    `send ${accountId} → ${Array.isArray(to) ? to.join(',')}`,
+    `send ${accountId} → ${(Array.isArray(to) ? to : [to]).join(',')}`,
     state === 'SENT' ? 'PASS' : 'FAIL',
     `job_id=${jobId} state=${state} message_id=${messageId ?? '(none)'} error=${String(job?.last_error ?? '').slice(0, 110)}`,
   );
