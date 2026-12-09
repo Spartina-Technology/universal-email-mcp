@@ -270,7 +270,10 @@ export default async function handler(request: Request): Promise<Response> {
 
     // V0.5 OAuth routes — discovery is public; token issuance requires the
     // owner's console password on the consent page (no anonymous mail access).
-    const origin = url.origin;
+    // V0.7 P4: EMAIL_OAUTH_ISSUER pins the OAuth identity to the permanent
+    // enterprise domain so metadata/issuer/audience never drift with the
+    // deployment URL. Unset (preview/local) → derive from the request origin.
+    const origin = process.env.EMAIL_OAUTH_ISSUER ?? url.origin;
     const oauthDeps = {
       db: runtimeInstance.db,
       origin,

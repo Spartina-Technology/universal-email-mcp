@@ -484,6 +484,11 @@ jobs:
           CONSOLE_SESSION_SECRET: ${{ secrets.CONSOLE_SESSION_SECRET }}
           CONSOLE_PASSWORD: ${{ secrets.CONSOLE_PASSWORD }}
           EMAIL_JINHONG_CLIENT_PASSWORD: ${{ secrets.EMAIL_JINHONG_CLIENT_PASSWORD }}
+          EMAIL_JINHONG_SALES_02_CLIENT_PASSWORD: ${{ secrets.EMAIL_JINHONG_SALES_02_CLIENT_PASSWORD }}
+          EMAIL_JINHONG_SALES_03_CLIENT_PASSWORD: ${{ secrets.EMAIL_JINHONG_SALES_03_CLIENT_PASSWORD }}
+          EMAIL_JINHONG_SALES_04_CLIENT_PASSWORD: ${{ secrets.EMAIL_JINHONG_SALES_04_CLIENT_PASSWORD }}
+          EMAIL_JINHONG_SALES_05_CLIENT_PASSWORD: ${{ secrets.EMAIL_JINHONG_SALES_05_CLIENT_PASSWORD }}
+          EMAIL_AILANDAO_SALES_01_CLIENT_PASSWORD: ${{ secrets.EMAIL_AILANDAO_SALES_01_CLIENT_PASSWORD }}
           ENABLE_PRODUCTION_SEND: ${{ github.event.inputs.enable_production_send }}
           RECIPIENT_ALLOWLIST: ${{ github.event.inputs.recipient_allowlist }}
           SEND_SUBMISSION_LIMIT: ${{ github.event.inputs.send_submission_limit }}
@@ -551,6 +556,14 @@ jobs:
           upsert_env CONSOLE_PASSWORD "$CONSOLE_PASSWORD"
           upsert_env EMAIL_JINHONG_ADDRESS "jinhong.sales@spartina.tech"
           upsert_env EMAIL_JINHONG_CLIENT_PASSWORD "$EMAIL_JINHONG_CLIENT_PASSWORD"
+          # V0.7 P2：六账号凭证（与 registry credential_ref 一一对应）
+          upsert_env EMAIL_JINHONG_SALES_02_CLIENT_PASSWORD "$EMAIL_JINHONG_SALES_02_CLIENT_PASSWORD"
+          upsert_env EMAIL_JINHONG_SALES_03_CLIENT_PASSWORD "$EMAIL_JINHONG_SALES_03_CLIENT_PASSWORD"
+          upsert_env EMAIL_JINHONG_SALES_04_CLIENT_PASSWORD "$EMAIL_JINHONG_SALES_04_CLIENT_PASSWORD"
+          upsert_env EMAIL_JINHONG_SALES_05_CLIENT_PASSWORD "$EMAIL_JINHONG_SALES_05_CLIENT_PASSWORD"
+          upsert_env EMAIL_AILANDAO_SALES_01_CLIENT_PASSWORD "$EMAIL_AILANDAO_SALES_01_CLIENT_PASSWORD"
+          # V0.7 P4：OAuth issuer 永久固定到企业域名（preview 不注入，仍随请求 origin）
+          upsert_env EMAIL_OAUTH_ISSUER "https://email.spartina.tech"
           upsert_env EMAIL_ENGINE_REGION "$REGION"
           # P0-02：仅当 Owner 显式勾选 enable_production_send 才注入；否则主动删除
           if [ "${ENABLE_PRODUCTION_SEND:-false}" == "true" ]; then
@@ -703,19 +716,26 @@ jobs:
           count=$(jq '.result.tools | length' /tmp/tools.json)
           [[ "$count" == "27" ]] || { echo "::error::tools/list 返回 ${count} 个工具（应为 27）"; cat /tmp/tools.json; exit 1; }
           echo "4) MCP tools/list OK (27 tools)"
-          # V0.7 P4：OAuth 元数据检查 —— issuer 必须与请求 origin 一致
-          # （固定域名后 issuer 永不随部署漂移）。
+          # V0.7 P4：OAuth 元数据检查 —— PRM resource 必须等于 AS issuer 且为
+          # https。生产注入 EMAIL_OAUTH_ISSUER 后 issuer 固定为正式域名（可以
+          # 与本次 smoke 请求的 deployment URL 不同，那是预期行为而非漂移）。
           curl -s --max-time 30 "${url}/.well-known/oauth-protected-resource" > /tmp/prm.json
-          issuer=$(jq -r '.resource' /tmp/prm.json)
-          origin=$(echo "${url}" | sed -E 's#^(https://[^/]+).*#\1#')
-          [[ "${issuer}" == "${origin}" ]] || { echo "::error::OAuth PRM resource (${issuer}) 与请求 origin (${origin}) 不一致"; cat /tmp/prm.json; exit 1; }
-          echo "5) OAuth protected resource OK (resource=${issuer})"
           curl -s --max-time 30 "${url}/.well-known/oauth-authorization-server" > /tmp/asm.json
+          issuer_as=$(jq -r '.issuer' /tmp/asm.json)
+          resource=$(jq -r '.resource' /tmp/prm.json)
+          [[ "${issuer_as}" == "https://"* ]] || { echo "::error::AS issuer 非 https：${issuer_as}"; exit 1; }
+          [[ "${issuer_as}" == "${resource}" ]] || { echo "::error::PRM resource (${resource}) 与 AS issuer (${issuer_as}) 不一致"; exit 1; }
+          origin=$(echo "${url}" | sed -E 's#^(https://[^/]+).*#\1#')
+          if [[ "${issuer_as}" == "${origin}" ]]; then
+            echo "5) OAuth protected resource OK (issuer=request origin)"
+          else
+            echo "5) OAuth protected resource OK (pinned issuer=${issuer_as}, smoke request=${origin})"
+          fi
           for field in authorization_endpoint token_endpoint registration_endpoint revocation_endpoint; do
-            jq -e --arg f "$field" '.[$f] | startswith("https://")' /tmp/asm.json > /dev/null \
-              || { echo "::error::AS metadata 缺少 ${field}"; cat /tmp/asm.json; exit 1; }
+            jq -e --arg i "${issuer_as}" --arg f "$field" '.[$f] | startswith($i)' /tmp/asm.json > /dev/null \
+              || { echo "::error::AS metadata ${field} 未指向 issuer ${issuer_as}"; cat /tmp/asm.json; exit 1; }
           done
-          echo "6) OAuth authorization server metadata OK"
+          echo "6) OAuth authorization server metadata OK (endpoints bound to issuer)"
 
       - name: Attach production domain (after acceptance, V0.7 P4)
         if: ${{ github.event.inputs.attach_domain == 'true' }}
