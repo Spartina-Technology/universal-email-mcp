@@ -19,7 +19,33 @@
 | 8 | 生产/预览数据隔离（P1） | ✅ 生产 email_engine 库 + 真实凭证 + 禁发/审批/Allowlist；Preview email_engine_preview + 无凭证 + 合成数据（既有 V0.5/P0-04 guard，单测覆盖） | V0.5 验收 |
 | 9 | 现有邮箱/CRM 不受影响 | ✅ 本轮全部为域名/工作流层改动，未触碰发送链路与 CRM | V0.6 运营 21 封正常 |
 
-## 待 DNS 生效后执行的验收（P6 checklist，自动可跑）
+## V0.7 最终验收（DNS 生效后，全部通过）
+
+DNS 已由 Owner 在阿里云配置完成（两子域 CNAME → cname.vercel-dns.com），以下验收全部在 GitHub runner 执行：
+
+| # | 项 | 结果 | 证据 |
+| --- | --- | --- | --- |
+| 1 | DNS 解析 | ✅ email / email-preview → cname.vercel-dns.com，verified=true | DoH + Vercel domains API |
+| 2 | HTTPS 证书 | ✅ 正式域名 curl 200 + TLS 校验通过；preview 同 | probe run 48258894944 |
+| 3 | 六账号真实 IMAP/SMTP 认证 | ✅ 6/6 PASS（imap.qiye.163.com:993 / smtp.qiye.163.com:465） | run 48257460561 |
+| 4 | 凭证注入与轮换 | ✅ 6 密码注入 GitHub Secrets + Vercel 生产 env；锦宏01新密码验证通过后原子轮换（旧值备份 EMAIL_CLIENT_AUTH_PASSWORD） | runs 48257460561 / 48258143838 |
+| 5 | 生产部署 + 引擎 health | ✅ 6/6 imap=ok；统一收件箱 sync 正常（ailandao fetched=3 stored=3） | runs 48258143838 / 48259391209 |
+| 6 | OAuth Issuer 固定 | ✅ EMAIL_OAUTH_ISSUER=https://email.spartina.tech（api/index.ts pin，commit 4efaf10），preview issuer=自身 origin，隔离正确 | runs 48262320496 / 48258894944 |
+| 7 | 真实测试邮件 | ✅ 12 封 SENT：6 外部→Gmail（provider Message-ID）+ 5 内部 loop + 1 In-Reply-To 回执；附件 SHA256 往返一致；预算 {limit:15, used:12} | runs 48264037378 / 48267727826 |
+| 8 | 测试窗口关闭 | ✅ global_send_enabled=false 恢复，生产禁发策略回归 | run 48268689178 |
+| 9 | 正式域名 OAuth 全链路 | ✅ 28 PASS / 0 FAIL：discovery / DCR(含非法 redirect 400) / PKCE(plain 拒绝) / consent 密码模式 / code 单次使用 / token+refresh 轮换(重放 400) / 撤销 / audience / tools/list==27 / scope 403 / Bearer 回归 | run 48269008846（v07-p4） |
+| 10 | 连续部署 URL 稳定性 | ✅ 三次连续生产部署（48258143838 / 48262320496 / 48268689178）均 attach email.spartina.tech 成功且域名持续可用；正式 MCP 地址恒为 https://email.spartina.tech/mcp | run 日志 |
+| 11 | 部署门禁 | ✅ smoke 全绿才获得正式域名；失败部署不影响旧生产 | workflow 42e75d9 + 58b6f50 |
+
+最终状态（2026-12-09）：HEAD=08fe22e，最终生产 Deployment=dpl_4RtjcVoQiHJhUMawLEAm5ZwGaitB，CI=https://github.com/Yingda-Yu/universal-email-mcp/actions/runs/48268689178。
+
+## Owner 一次性接入说明
+
+- 正式 MCP 地址（唯一、永久）：`https://email.spartina.tech/mcp`
+- ChatGPT / Codex / TRAE / OpenCode 等客户端均只需配置该地址；OAuth 认证按客户端能力自动发现（issuer=https://email.spartina.tech）；已有 Bearer/API_TOKEN 通道不受影响。
+- 无需再创建 Preview 插件，无需随部署更换 URL；Preview 环境（email-preview.spartina.tech，免密合成数据）仅供内部测试，与生产完全隔离。
+
+## 历史：待 DNS 生效后执行的验收（P6 checklist，自动可跑）——已全部执行完毕
 
 前置：Owner 在阿里云 DNS 添加两条 CNAME（见 PERMANENT_DOMAIN_ARCHITECTURE.md §2）。Vercel 检测到 DNS 后自动签发 SSL（通常 <10 分钟）。
 
