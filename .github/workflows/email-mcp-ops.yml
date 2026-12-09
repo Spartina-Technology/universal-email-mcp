@@ -57,6 +57,14 @@ jobs:
           CRON_SECRET: ${{ secrets.CRON_SECRET }}
           # Read-only Vercel project env inspection (names only, never values).
           VERCEL_TOKEN: ${{ secrets.VERCEL_TOKEN }}
+          # V0.7 P2: six-account client authorization passwords (GitHub encrypted
+          # secrets -> runner env only; never printed, never logged).
+          EMAIL_JINHONG_CLIENT_PASSWORD: ${{ secrets.EMAIL_JINHONG_CLIENT_PASSWORD }}
+          EMAIL_JINHONG_SALES_02_CLIENT_PASSWORD: ${{ secrets.EMAIL_JINHONG_SALES_02_CLIENT_PASSWORD }}
+          EMAIL_JINHONG_SALES_03_CLIENT_PASSWORD: ${{ secrets.EMAIL_JINHONG_SALES_03_CLIENT_PASSWORD }}
+          EMAIL_JINHONG_SALES_04_CLIENT_PASSWORD: ${{ secrets.EMAIL_JINHONG_SALES_04_CLIENT_PASSWORD }}
+          EMAIL_JINHONG_SALES_05_CLIENT_PASSWORD: ${{ secrets.EMAIL_JINHONG_SALES_05_CLIENT_PASSWORD }}
+          EMAIL_AILANDAO_SALES_01_CLIENT_PASSWORD: ${{ secrets.EMAIL_AILANDAO_SALES_01_CLIENT_PASSWORD }}
           ACCOUNT_ID: jinhong-sales
           EMAIL_ADDR: jinhong.sales@spartina.tech
         run: node "scripts/v044/${{ github.event.inputs.script }}"
