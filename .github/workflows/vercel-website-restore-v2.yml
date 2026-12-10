@@ -1,0 +1,132 @@
+# Website restore v2 (P0-20261210) — files API 全量上传官网源码，Vercel 服务端构建。
+#
+# 背景（promote/rollback 404、deploy hook 404、gitSource 400 "repository can't be
+# found"——Vercel GitHub App 集成已断开）：
+#   唯一程序化恢复路径 = 把官网仓库源码通过 /v2/files + /v13/deployments 上传，
+#   以 framework=nextjs 让 Vercel 在服务端执行 npm install + next build。
+#
+# 前置 Secret：WEBSITE_REPO_TOKEN（具有 Spartina-Technology/SpartinaTech 读权限）。
+name: vercel-website-restore-v2
+
+on:
+  workflow_dispatch:
+
+permissions: {}
+
+env:
+  PROJECT: spartina-tech
+  WEBSITE_REPO: Spartina-Technology/SpartinaTech
+
+jobs:
+  restore:
+    name: Upload website source and deploy (production)
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - name: Checkout website repo
+        uses: actions/checkout@v4
+        with:
+          repository: ${{ env.WEBSITE_REPO }}
+          token: ${{ secrets.WEBSITE_REPO_TOKEN }}
+          fetch-depth: 1
+
+      - name: Upload source files and deploy production
+        env:
+          VERCEL_TOKEN: ${{ secrets.VERCEL_TOKEN }}
+        run: |
+          set -euo pipefail
+          python3 <<'PY'
+          import hashlib, json, os, pathlib, time, urllib.parse, urllib.request
+
+          token = os.environ['VERCEL_TOKEN']
+          project = os.environ['PROJECT']
+          root = pathlib.Path('.')
+          commit = os.popen('git rev-parse HEAD').read().strip()[:12]
+
+          def api(path, method='GET', body=None, raw=None, ctype='application/json'):
+              data = raw if raw is not None else (json.dumps(body).encode() if body is not None else None)
+              req = urllib.request.Request(
+                  f'https://api.vercel.com{path}',
+                  headers={'Authorization': f'Bearer {token}', 'Content-Type': ctype},
+                  method=method,
+                  data=data,
+              )
+              try:
+                  with urllib.request.urlopen(req, timeout=120) as r:
+                      return r.status, json.loads(r.read() or b'{}')
+              except urllib.error.HTTPError as e:
+                  return e.code, json.loads(e.read() or b'{}')
+
+          SKIP = {'.git', 'node_modules', '.next', '.vercel'}
+          files = []
+          for p in sorted(root.rglob('*')):
+              if not p.is_file() or any(part in SKIP for part in p.parts):
+                  continue
+              data = p.read_bytes()
+              files.append({
+                  'file': str(p.relative_to(root)),
+                  'sha': hashlib.sha1(data).hexdigest(),
+                  'size': len(data),
+              })
+          total = sum(f['size'] for f in files)
+          print(f'{len(files)} files, {total/1e6:.1f} MB, commit={commit}')
+
+          # 1. 预检：哪些文件 Vercel 还没有
+          code, res = api('/v2/files?upsert=true', 'POST', [{'sha': f['sha'], 'size': f['size']} for f in files])
+          assert code in (200, 201), f'/v2/files 预检失败 HTTP {code}: {json.dumps(res)[:400]}'
+          todo = res.get('files') or {}
+          missing = [f for f in files if todo.get(f['sha'], {}).get('url')]
+          print(f'需上传 {len(missing)} 个文件')
+
+          # 2. 上传缺失文件（raw body，x-vercel-digest=sha1）
+          for i, f in enumerate(missing):
+              data = (root / f['file']).read_bytes()
+              code, res2 = api(f"/v2/files?filename={urllib.parse.quote(f['file'])}&upsert=true", 'POST', raw=data, ctype='application/octet-stream')
+              if code not in (200, 201):
+                  print(f"upload {f['file']} HTTP {code}: {json.dumps(res2)[:200]}")
+                  assert False, '上传失败'
+              if (i + 1) % 25 == 0:
+                  print(f'uploaded {i+1}/{len(missing)}')
+
+          # 3. 创建生产部署（framework=nextjs，服务端构建；不覆盖 install/build 命令）
+          code, dep = api('/v13/deployments?skipAutoDetectionConfirmation=1', 'POST', {
+              'name': project,
+              'target': 'production',
+              'files': [{'file': f['file'], 'sha': f['sha'], 'size': f['size']} for f in files],
+              'meta': {'githubCommitSha': os.popen('git rev-parse HEAD').read().strip(), 'githubCommitRef': 'main', 'githubCommitMessage': f'incident restore {commit} (files API)'},
+          })
+          assert code in (200, 201), f'deployment 创建失败 HTTP {code}: {json.dumps(dep)[:600]}'
+          dep_id = dep['id']
+          print(f'deployment {dep_id} -> https://{dep["url"]}')
+
+          # 4. 轮询 READY
+          deadline = time.time() + 900
+          while time.time() < deadline:
+              code, d = api(f'/v13/deployments/{dep_id}')
+              state = d.get('readyState')
+              print(f'status: {state}')
+              if state == 'READY':
+                  print(f'WEBSITE_BUILD_READY={dep_id}')
+                  break
+              if state in ('ERROR', 'CANCELED'):
+                  print('::error::构建失败: ' + json.dumps(d.get('errorMessage') or d)[:1500])
+                  raise SystemExit(1)
+              time.sleep(20)
+          else:
+              raise SystemExit('构建等待超时（15 分钟）')
+          PY
+
+      - name: Verify website on production domains
+        run: |
+          set -euo pipefail
+          for i in $(seq 1 10); do
+            code=$(curl -s -o /tmp/w.html -w '%{http_code}' --max-time 30 https://www.spartina.tech/ || true)
+            [[ "$code" == "200" ]] && break
+            echo "attempt $i: HTTP $code"; sleep 10
+          done
+          grep -oE '<title>[^<]*</title>' /tmp/w.html | head -1
+          grep -qi "Spartina Technology" /tmp/w.html || { echo "::error::www.spartina.tech 未返回官网内容"; head -c 400 /tmp/w.html; exit 1; }
+          echo "WEBSITE_RESTORED on www.spartina.tech"
+          curl -s -o /dev/null -w 'apex HTTP %{http_code} -> %{redirect_url}\n' --max-time 30 https://spartina.tech/
+          curl -s -o /tmp/va.html -w 'vercel.app HTTP %{http_code}\n' --max-time 30 https://spartina-tech.vercel.app/ || true
+          grep -oE '<title>[^<]*</title>' /tmp/va.html 2>/dev/null | head -1 || true
