@@ -1,0 +1,140 @@
+<mxfile host="Electron" agent="universal-email-mcp-v2">
+  <diagram id="universal-email-mcp-arch" name="Universal Email MCP Control Plane">
+    <mxGraphModel dx="1440" dy="720" grid="1" gridSize="10" guides="1" tooltips="1" connect="1" arrows="1" fold="1" page="1" pageScale="1" pageWidth="1440" pageHeight="720" background="#ffffff">
+      <root>
+        <mxCell id="0" />
+        <mxCell id="1" parent="0" />
+
+        <mxCell id="hdr_title" parent="1" style="text;html=1;fontSize=19;fontStyle=1;align=left;verticalAlign=middle;fontColor=#0f172a;" value="Universal Email MCP — GitHub Actions Control Plane, Vercel Isolation &amp; Live Acceptance" vertex="1">
+          <mxGeometry x="28" y="10" width="960" height="30" as="geometry" />
+        </mxCell>
+
+        <!-- LEFT PANEL -->
+        <mxCell id="laneA" parent="1" style="fillColor=#f8fafc;strokeColor=#b3cde8;strokeWidth=1.5;rounded=1;arcSize=4;" value="" vertex="1">
+          <mxGeometry x="28" y="48" width="874" height="148" as="geometry" />
+        </mxCell>
+        <mxCell id="laneA_strip" parent="1" style="fillColor=#1071e5;strokeColor=#1071e5;fontColor=#ffffff;fontSize=12;fontStyle=1;horizontal=0;rounded=1;" value="GitHub Main" vertex="1">
+          <mxGeometry x="28" y="48" width="32" height="148" as="geometry" />
+        </mxCell>
+
+        <mxCell id="laneB" parent="1" style="fillColor=#f8fafc;strokeColor=#b3cde8;strokeWidth=1.5;rounded=1;arcSize=4;" value="" vertex="1">
+          <mxGeometry x="28" y="218" width="874" height="240" as="geometry" />
+        </mxCell>
+        <mxCell id="laneB_strip" parent="1" style="fillColor=#1071e5;strokeColor=#1071e5;fontColor=#ffffff;fontSize=12;fontStyle=1;horizontal=0;rounded=1;" value="Vercel Target" vertex="1">
+          <mxGeometry x="28" y="218" width="32" height="240" as="geometry" />
+        </mxCell>
+
+        <mxCell id="laneC" parent="1" style="fillColor=#f8fafc;strokeColor=#b3cde8;strokeWidth=1.5;rounded=1;arcSize=4;" value="" vertex="1">
+          <mxGeometry x="28" y="480" width="874" height="184" as="geometry" />
+        </mxCell>
+        <mxCell id="laneC_strip" parent="1" style="fillColor=#1071e5;strokeColor=#1071e5;fontColor=#ffffff;fontSize=12;fontStyle=1;horizontal=0;rounded=1;" value="State &amp; Mail" vertex="1">
+          <mxGeometry x="28" y="480" width="32" height="184" as="geometry" />
+        </mxCell>
+
+        <!-- Lane A Workflows on main -->
+        <mxCell id="gh_ci" parent="1" style="shape=document;size=0.18;fillColor=#f1f5f9;strokeColor=#475569;strokeWidth=1.8;fontSize=11.5;fontColor=#0f172a;html=1;" value="&lt;b&gt;ci.yml Gate&lt;/b&gt;&lt;br&gt;Conditional Node 22 CI&lt;br&gt;(when package.json lands)" vertex="1">
+          <mxGeometry x="78" y="72" width="214" height="96" as="geometry" />
+        </mxCell>
+        <mxCell id="gh_dep" parent="1" style="shape=process;size=12;fillColor=#eff6ff;strokeColor=#2563eb;strokeWidth=1.8;fontSize=11.5;fontColor=#0f172a;html=1;" value="&lt;b&gt;vercel-deploy-email-engine.yml&lt;/b&gt;&lt;br&gt;POST /v13/deployments&lt;br&gt;esbuild api/serverless.cjs" vertex="1">
+          <mxGeometry x="340" y="72" width="256" height="96" as="geometry" />
+        </mxCell>
+        <mxCell id="gh_cron" parent="1" style="shape=mxgraph.flowchart.multi-document;fillColor=#ecfdf5;strokeColor=#059669;strokeWidth=1.8;fontSize=11.5;fontColor=#0f172a;html=1;" value="&lt;b&gt;Cron, Ops &amp;amp; Acceptance&lt;/b&gt;&lt;br&gt;5m Scheduler · Daily Report&lt;br&gt;live-acceptance.mjs · v044" vertex="1">
+          <mxGeometry x="646" y="70" width="236" height="100" as="geometry" />
+        </mxCell>
+
+        <!-- Lane B Vercel Pool -->
+        <mxCell id="pool_vc" parent="1" style="rounded=1;fillColor=none;strokeColor=#64748b;strokeWidth=1.5;dashed=1;dashPattern=6 4;verticalAlign=top;align=left;spacingLeft=12;spacingTop=6;fontSize=11.5;fontStyle=1;fontColor=#334155;" value="Deployed Vercel Serverless Plane (spartina-tech · region iad1 · framework=null)" vertex="1">
+          <mxGeometry x="78" y="256" width="804" height="182" as="geometry" />
+        </mxCell>
+        <mxCell id="vc_prev" parent="1" style="ellipse;fillColor=#f1f5f9;strokeColor=#475569;strokeWidth=1.8;fontSize=11.5;fontColor=#0f172a;html=1;" value="&lt;b&gt;PR Preview Target&lt;/b&gt;&lt;br&gt;&lt;i&gt;global_send_enabled=false&lt;/i&gt;" vertex="1">
+          <mxGeometry x="96" y="308" width="218" height="94" as="geometry" />
+        </mxCell>
+        <mxCell id="vc_prod" parent="1" style="shape=hexagon;size=18;fillColor=#ecfdf5;strokeColor=#059669;strokeWidth=1.8;fontSize=11.5;fontColor=#0f172a;html=1;" value="&lt;b&gt;Production MCP &amp;amp; Cron&lt;/b&gt;&lt;br&gt;&lt;i&gt;POST /mcp&lt;/i&gt; (27 Tools)&lt;br&gt;&lt;i&gt;/api/v1/cron/*&lt;/i&gt;" vertex="1">
+          <mxGeometry x="356" y="302" width="244" height="106" as="geometry" />
+        </mxCell>
+        <mxCell id="vc_acc" parent="1" style="shape=process;size=12;fillColor=#eef2ff;strokeColor=#4f46e5;strokeWidth=1.8;fontSize=11;fontColor=#0f172a;html=1;" value="&lt;b&gt;live-acceptance.mjs&lt;/b&gt;&lt;br&gt;Checks 27 tools + DB persist&lt;br&gt;&lt;i&gt;maskAddress&lt;/i&gt; + SHA-256 log" vertex="1">
+          <mxGeometry x="642" y="308" width="224" height="94" as="geometry" />
+        </mxCell>
+
+        <mxCell id="arrow_dep" edge="1" parent="1" source="gh_dep" style="shape=flexArrow;blockArrow=down;fillColor=#faf7f0;strokeColor=#2563eb;strokeWidth=1.8;width=12;exitX=0.5;exitY=1.0;entryX=0.49;entryY=0.0;" target="pool_vc" value="">
+          <mxGeometry relative="1" as="geometry" />
+        </mxCell>
+
+        <!-- Lane C External State & Mailboxes -->
+        <mxCell id="ext_db" parent="1" style="shape=cylinder3;size=14;fillColor=#eff6ff;strokeColor=#2563eb;strokeWidth=1.8;fontSize=11.5;fontColor=#0f172a;html=1;" value="&lt;b&gt;Neon PostgreSQL&lt;/b&gt;&lt;br&gt;&lt;i&gt;email_engine_preview&lt;/i&gt; (PR)&lt;br&gt;&lt;i&gt;email_engine&lt;/i&gt; (Production)" vertex="1">
+          <mxGeometry x="150" y="514" width="250" height="114" as="geometry" />
+        </mxCell>
+        <mxCell id="ext_mail" parent="1" style="shape=cloud;fillColor=#fffbeb;strokeColor=#d97706;strokeWidth=1.8;fontSize=11.5;fontColor=#0f172a;html=1;" value="&lt;b&gt;Enterprise IMAP / SMTP&lt;/b&gt;&lt;br&gt;INBOX / Sent &amp;amp; allowlist&lt;br&gt;(Prod secret only)" vertex="1">
+          <mxGeometry x="530" y="514" width="276" height="114" as="geometry" />
+        </mxCell>
+
+        <!-- Left Panel Edges -->
+        <mxCell id="e_cron_acc" edge="1" parent="1" source="gh_cron" style="edgeStyle=orthogonalEdgeStyle;strokeColor=#059669;strokeWidth=2.3;fontSize=10.5;labelBackgroundColor=#ffffff;exitX=0.5;exitY=1.0;entryX=0.54;entryY=0.0;" target="vc_acc" value="&lt;b&gt;③ Cron / Runner&lt;/b&gt;">
+          <mxGeometry relative="1" as="geometry" />
+        </mxCell>
+        <mxCell id="e_acc_prod" edge="1" parent="1" source="vc_acc" style="edgeStyle=orthogonalEdgeStyle;strokeColor=#4f46e5;strokeWidth=2.2;exitX=0.0;exitY=0.5;entryX=1.0;entryY=0.5;" target="vc_prod" value="">
+          <mxGeometry relative="1" as="geometry" />
+        </mxCell>
+        <mxCell id="e_prev_db" edge="1" parent="1" source="vc_prev" style="edgeStyle=orthogonalEdgeStyle;strokeColor=#475569;strokeWidth=2.1;fontSize=10.5;labelBackgroundColor=#ffffff;exitX=0.5;exitY=1.0;entryX=0.22;entryY=0.0;" target="ext_db" value="&lt;b&gt;② Preview DB&lt;/b&gt;">
+          <mxGeometry relative="1" as="geometry" />
+        </mxCell>
+        <mxCell id="e_prod_db" edge="1" parent="1" source="vc_prod" style="edgeStyle=orthogonalEdgeStyle;strokeColor=#2563eb;strokeWidth=2.2;exitX=0.28;exitY=1.0;entryX=0.80;entryY=0.0;" target="ext_db" value="">
+          <mxGeometry relative="1" as="geometry" />
+        </mxCell>
+        <mxCell id="e_prod_mail" edge="1" parent="1" source="vc_prod" style="edgeStyle=orthogonalEdgeStyle;strokeColor=#d97706;strokeWidth=2.2;dashed=1;dashPattern=6 4;fontSize=10.5;labelBackgroundColor=#ffffff;exitX=0.72;exitY=1.0;entryX=0.5;entryY=0.0;" target="ext_mail" value="&lt;b&gt;④ Auth Send / IMAP&lt;/b&gt;">
+          <mxGeometry relative="1" as="geometry" />
+        </mxCell>
+
+        <!-- RIGHT PANEL -->
+        <mxCell id="panel" parent="1" style="rounded=1;arcSize=4;dashed=1;dashPattern=8 8;fillColor=#f8fafc;strokeColor=#64748b;strokeWidth=1.8;verticalAlign=top;fontSize=13;fontStyle=1;fontColor=#0f172a;spacingTop=8;" value="Zoom-In: Deployment Isolation &amp; Send Boundary Gate" vertex="1">
+          <mxGeometry x="920" y="48" width="492" height="616" as="geometry" />
+        </mxCell>
+        <mxCell id="z_pr" parent="1" style="rhombus;fillColor=#eff6ff;strokeColor=#2563eb;strokeWidth=1.8;fontSize=10.5;fontColor=#0f172a;html=1;" value="&lt;b&gt;PR Preview?&lt;/b&gt;&lt;br&gt;Target env check" vertex="1">
+          <mxGeometry x="946" y="96" width="224" height="86" as="geometry" />
+        </mxCell>
+        <mxCell id="z_prev_iso" parent="1" style="ellipse;fillColor=#ecfdf5;strokeColor=#059669;strokeWidth=1.6;fontSize=10.5;fontColor=#0f172a;html=1;" value="&lt;b&gt;Preview Isolated&lt;/b&gt;&lt;br&gt;Zero SMTP Secrets" vertex="1">
+          <mxGeometry x="1236" y="110" width="156" height="58" as="geometry" />
+        </mxCell>
+        <mxCell id="z_send" parent="1" style="rhombus;fillColor=#eff6ff;strokeColor=#2563eb;strokeWidth=1.8;fontSize=10.5;fontColor=#0f172a;html=1;" value="&lt;b&gt;enable_prod_send?&lt;/b&gt;&lt;br&gt;Explicit dispatch" vertex="1">
+          <mxGeometry x="946" y="216" width="224" height="86" as="geometry" />
+        </mxCell>
+        <mxCell id="z_del" parent="1" style="rounded=1;arcSize=8;fillColor=#fef2f2;strokeColor=#b85450;strokeWidth=1.6;dashed=1;dashPattern=6 4;fontSize=10.5;fontColor=#7f1d1d;html=1;" value="&lt;b&gt;delete_env()&lt;/b&gt;&lt;br&gt;Purges 5 Send Keys" vertex="1">
+          <mxGeometry x="1236" y="230" width="156" height="58" as="geometry" />
+        </mxCell>
+        <mxCell id="z_window" parent="1" style="shape=process;size=12;fillColor=#ecfdf5;strokeColor=#059669;strokeWidth=1.8;fontSize=11;fontColor=#0f172a;html=1;" value="&lt;b&gt;Bounded Production Send Policy&lt;/b&gt;&lt;br&gt;Allowlist + Submission Limit + Window Key + Expiry" vertex="1">
+          <mxGeometry x="946" y="338" width="446" height="72" as="geometry" />
+        </mxCell>
+        <mxCell id="z_smoke" parent="1" style="shape=document;size=0.18;fillColor=#eef2ff;strokeColor=#4f46e5;strokeWidth=1.8;fontSize=11;fontColor=#0f172a;html=1;" value="&lt;b&gt;Deep Smoke &amp;amp; Acceptance Verification&lt;/b&gt;&lt;br&gt;boot → health → system/health → tools/list === 27" vertex="1">
+          <mxGeometry x="946" y="438" width="446" height="80" as="geometry" />
+        </mxCell>
+        <mxCell id="z_pii" parent="1" style="rounded=1;arcSize=8;fillColor=#fffbeb;strokeColor=#d97706;strokeWidth=1.6;dashed=1;dashPattern=6 4;fontSize=11;fontColor=#0f172a;html=1;" value="&lt;b&gt;Zero-Secret Evidence Output&lt;/b&gt;&lt;br&gt;maskAddress() + SHA-256 body fingerprint (zero raw email text)" vertex="1">
+          <mxGeometry x="946" y="544" width="446" height="72" as="geometry" />
+        </mxCell>
+
+        <!-- Right Panel Edges -->
+        <mxCell id="ez1_p" edge="1" parent="1" source="z_pr" style="edgeStyle=orthogonalEdgeStyle;strokeColor=#059669;strokeWidth=2;fontSize=10;labelBackgroundColor=#ffffff;exitX=1.0;exitY=0.5;entryX=0.0;entryY=0.5;" target="z_prev_iso" value="yes">
+          <mxGeometry relative="1" as="geometry" />
+        </mxCell>
+        <mxCell id="ez1_pr" edge="1" parent="1" source="z_pr" style="edgeStyle=orthogonalEdgeStyle;strokeColor=#2563eb;strokeWidth=2;fontSize=10;labelBackgroundColor=#ffffff;exitX=0.5;exitY=1.0;entryX=0.5;entryY=0.0;" target="z_send" value="prod">
+          <mxGeometry relative="1" as="geometry" />
+        </mxCell>
+        <mxCell id="ez2_no" edge="1" parent="1" source="z_send" style="edgeStyle=orthogonalEdgeStyle;strokeColor=#b85450;strokeWidth=2;dashed=1;dashPattern=6 4;fontSize=10;labelBackgroundColor=#ffffff;exitX=1.0;exitY=0.5;entryX=0.0;entryY=0.5;" target="z_del" value="false">
+          <mxGeometry relative="1" as="geometry" />
+        </mxCell>
+        <mxCell id="ez2_yes" edge="1" parent="1" source="z_send" style="edgeStyle=orthogonalEdgeStyle;strokeColor=#059669;strokeWidth=2;fontSize=10;labelBackgroundColor=#ffffff;exitX=0.5;exitY=1.0;entryX=0.25;entryY=0.0;" target="z_window" value="true">
+          <mxGeometry relative="1" as="geometry" />
+        </mxCell>
+        <mxCell id="ez_ws" edge="1" parent="1" source="z_window" style="edgeStyle=orthogonalEdgeStyle;strokeColor=#4f46e5;strokeWidth=2;exitX=0.5;exitY=1.0;entryX=0.5;entryY=0.0;" target="z_smoke" value="">
+          <mxGeometry relative="1" as="geometry" />
+        </mxCell>
+        <mxCell id="ez_sp" edge="1" parent="1" source="z_smoke" style="edgeStyle=orthogonalEdgeStyle;strokeColor=#d97706;strokeWidth=2;exitX=0.5;exitY=1.0;entryX=0.5;entryY=0.0;" target="z_pii" value="">
+          <mxGeometry relative="1" as="geometry" />
+        </mxCell>
+
+        <mxCell id="ftr_legend" parent="1" style="text;html=1;fontSize=11;align=left;verticalAlign=middle;fontColor=#334155;" value="&lt;font color=&quot;#1e293b&quot;&gt;&lt;b&gt;━━&lt;/b&gt;&lt;/font&gt;&amp;nbsp;workflow deploy &amp;amp; verified probe&amp;nbsp;&amp;nbsp;&amp;nbsp;&amp;nbsp;&amp;nbsp;&amp;nbsp;&lt;font color=&quot;#b85450&quot;&gt;&lt;b&gt;┅┅&lt;/b&gt;&lt;/font&gt;&amp;nbsp;fail-closed send key deletion&amp;nbsp;&amp;nbsp;&amp;nbsp;&amp;nbsp;&amp;nbsp;&amp;nbsp;&lt;font color=&quot;#d97706&quot;&gt;&lt;b&gt;■&lt;/b&gt;&lt;/font&gt;&amp;nbsp;authenticated IMAP/SMTP boundary" vertex="1">
+          <mxGeometry x="28" y="678" width="1384" height="28" as="geometry" />
+        </mxCell>
+      </root>
+    </mxGraphModel>
+  </diagram>
+</mxfile>

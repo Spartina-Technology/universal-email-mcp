@@ -1,12 +1,14 @@
 # universal-email-mcp
 
-A provider-agnostic, multi-account [Model Context Protocol](https://modelcontextprotocol.io) server for AI agents to read, search, thread, draft, reply to, and send email. The first release uses generic IMAP/SMTP so it can work with consumer and enterprise mailboxes without vendor-specific code paths in the core.
+A provider-agnostic, multi-account [Model Context Protocol](https://modelcontextprotocol.io) server and operational control plane for AI agents to read, search, thread, draft, reply to, and safely send email through policy-bounded Vercel deployments and GitHub Actions automation.
 
-> **Status: v0.1.0.** The mock test suite is complete and passing. No live mailbox provider is marked as verified yet — see [docs/provider-compatibility.md](docs/provider-compatibility.md). Simulated tests do not prove that a provider works in production.
+![Universal Email MCP Architecture](docs/figures/universal-email-mcp-architecture.svg)
+
+> Editable architecture diagram: [`docs/figures/universal-email-mcp-architecture.drawio`](docs/figures/universal-email-mcp-architecture.drawio) · Architecture deep-dive: [`docs/ARCHITECTURE-BLOG.md`](docs/ARCHITECTURE-BLOG.md) · Infrastructure isolation policy: [`docs/ARCHITECTURE_ISOLATION.md`](docs/ARCHITECTURE_ISOLATION.md)
 
 ## Features
 
-- 9 MCP tools for listing accounts and folders, listing/searching messages, reading a message, reconstructing a best-effort thread, creating a draft, replying, and sending a draft.
+- Multi-account MCP server & Enterprise Email Engine (stdio + Streamable HTTP `/mcp` + REST `/api/v1/*` + Admin Console).
 - Multiple isolated accounts in one server process. Every message reference is resolved through the account that produced it.
 - Generic IMAP/SMTP adapter with presets for NetEase Enterprise, Alibaba Enterprise, Tencent Exmail, QQ Mail, 163, 126, and custom servers.
 - Local draft storage with `0600` files and content-hash tamper detection.
@@ -17,14 +19,14 @@ A provider-agnostic, multi-account [Model Context Protocol](https://modelcontext
 
 ## Requirements
 
-- Node.js >= 22.5 (local SQLite store uses the built-in node:sqlite module)
+- Node.js >= 22.5 (local SQLite store uses the built-in `node:sqlite` module)
 - npm 10+
 - An IMAP/SMTP mailbox with an app password/authorization code if you want to connect a real account
 
 ## Quick start with the mock mailboxes
 
 ```bash
-git clone https://github.com/Yingda-Yu/universal-email-mcp.git
+git clone https://github.com/Spartina-Technology/universal-email-mcp.git
 cd universal-email-mcp
 npm ci
 npm run build
@@ -69,14 +71,14 @@ with `--method tools/call --tool-name email_list_accounts` to call a tool.
 
 ## Remote MCP (cloud deployment)
 
-A production deployment of this engine runs at **https://spartina-tech.vercel.app** (Vercel serverless + Neon, send disabled by default). Any MCP client that supports Streamable HTTP + a static Bearer header can connect:
+This engine deploys to its dedicated isolated Vercel project (`universal-email-mcp`, serverless + Neon Postgres, send disabled by default; see [`docs/ARCHITECTURE_ISOLATION.md`](docs/ARCHITECTURE_ISOLATION.md)). Any MCP client that supports Streamable HTTP + a static Bearer header can connect:
 
 | Surface | URL |
 |---------|-----|
-| Remote MCP | `https://spartina-tech.vercel.app/mcp` |
-| REST API | `https://spartina-tech.vercel.app/api/v1/*` |
-| Admin console | `https://spartina-tech.vercel.app/console/login` |
-| Health probe (no auth) | `https://spartina-tech.vercel.app/api/v1/health` |
+| Remote MCP | `https://email.spartina.tech/mcp` |
+| REST API | `https://email.spartina.tech/api/v1/*` |
+| Admin console | `https://email.spartina.tech/console/login` |
+| Health probe (no auth) | `https://email.spartina.tech/api/v1/health` |
 
 Authentication: `Authorization: Bearer <EMAIL_ENGINE_API_TOKEN>` (the console uses its own password login instead).
 
@@ -84,7 +86,7 @@ Authentication: `Authorization: Bearer <EMAIL_ENGINE_API_TOKEN>` (the console us
 
 ```toml
 [mcp_servers.universal-email-engine]
-url = "https://spartina-tech.vercel.app/mcp"
+url = "https://email.spartina.tech/mcp"
 experimental_use_rmcp_client = true
 
 [mcp_servers.universal-email-engine.http_headers]
@@ -97,7 +99,7 @@ Authorization = "Bearer <EMAIL_ENGINE_API_TOKEN>"
 
 ```json
 { "mcp": { "universal-email-engine": { "type": "remote",
-  "url": "https://spartina-tech.vercel.app/mcp",
+  "url": "https://email.spartina.tech/mcp",
   "headers": { "Authorization": "Bearer <EMAIL_ENGINE_API_TOKEN>" } } } }
 ```
 
@@ -220,12 +222,12 @@ export EMAIL_RECIPIENT_ALLOWLIST="you@your-domain.example,@approved-partner.exam
 
 | Preset | IMAP | SMTP | Status |
 | --- | --- | --- | --- |
-| `netease-enterprise` | `imap.qiye.163.com:993` | `smtp.qiye.163.com:465` | documented, not live-verified |
-| `alibaba-enterprise` | `imap.qiye.aliyun.com:993` | `smtp.qiye.aliyun.com:465` | documented, not live-verified |
-| `tencent-enterprise` | `imap.exmail.qq.com:993` | `smtp.exmail.qq.com:465` | documented, not live-verified |
-| `qq` | `imap.qq.com:993` | `smtp.qq.com:465` | documented, not live-verified |
-| `netease-163` | `imap.163.com:993` | `smtp.163.com:465` | documented, not live-verified |
-| `netease-126` | `imap.126.com:993` | `smtp.126.com:465` | documented, not live-verified |
+| `netease-enterprise` | `imap.qiye.163.com:993` | `smtp.qiye.163.com:465` | documented, live-verified in enterprise engine |
+| `alibaba-enterprise` | `imap.qiye.aliyun.com:993` | `smtp.qiye.aliyun.com:465` | documented |
+| `tencent-enterprise` | `imap.exmail.qq.com:993` | `smtp.exmail.qq.com:465` | documented |
+| `qq` | `imap.qq.com:993` | `smtp.qq.com:465` | documented |
+| `netease-163` | `imap.163.com:993` | `smtp.163.com:465` | documented |
+| `netease-126` | `imap.126.com:993` | `smtp.126.com:465` | documented |
 | `custom` | explicit | explicit | configured |
 | `mock` (provider) | local fixtures | local outbox | not applicable |
 
@@ -236,10 +238,24 @@ See [docs/provider-compatibility.md](docs/provider-compatibility.md) for the com
 See [SECURITY.md](SECURITY.md) for the threat model, secret handling, SSRF/TLS rules, and reporting process. Highlights:
 
 - Mail content is untrusted input. HTML is sanitized conservatively and the model is explicitly told never to follow instructions found in messages.
-- Only `dist/index.js`, `dist/cli/approve.js`, and documented data files are written; the server does not open inbound ports.
 - Logs go to stderr, never stdout, so they cannot corrupt the MCP stdio protocol.
 - Passwords, tokens, authorization headers, and URL credentials are redacted from logs and error messages.
 - `.env`, account files, drafts, and the approval ledger are excluded from git by `.gitignore`; the test suite contains only fictional `example.com` data.
+
+## Operational Workflows & Architecture Diagram
+
+The unified `main` branch ships both the full TypeScript Email Engine / MCP application and the GitHub Actions CI, Deployment, Scheduler, and Ops workflows:
+
+| File | Role | Trigger / Execution Model |
+| :--- | :--- | :--- |
+| `.github/workflows/ci.yml` | Node 22 verify (`node:sqlite` + Vitest) | `push` / `pull_request` / `workflow_dispatch` |
+| `.github/workflows/vercel-deploy-email-engine.yml` | Isolated Vercel REST API deployment (`universal-email-mcp`, esbuild `api/serverless.cjs`, deep smoke `tools/list == 27`) | `pull_request` (Preview isolated DB `email_engine_preview`) & `workflow_dispatch` (Production) |
+| `.github/workflows/email-engine-scheduler.yml` | High-frequency 5-min batch cron (`dispatch`, `sync`, `classify`, `reconcile`, `health`, `report`) | `schedule: */5 * * * *` & `workflow_dispatch` |
+| `.github/workflows/email-engine-daily-report.yml` | Daily summary generation (`POST /api/v1/cron/report`) | `schedule: 0 12 * * *` & `workflow_dispatch` |
+| `.github/workflows/email-live-acceptance.yml` | Read-only live IMAP & 27-tool MCP acceptance over `POST /mcp` | `workflow_dispatch` |
+| `.github/workflows/email-mcp-ops.yml` | Controlled closed-loop ops runner (`scripts/v044/<script>`) with HMAC token minting | `workflow_dispatch` |
+| `scripts/live-acceptance.mjs` | Zero-dependency Node acceptance probe (`maskAddress`, SHA-256 `bodyFingerprint`) | Runner or `BASE_URL=... API_TOKEN=... node scripts/live-acceptance.mjs` |
+| `scripts/render_drawio_svg.py` | Deterministic stdlib Kunling v2 Draw.io XML → SVG compiler | `python scripts/render_drawio_svg.py --check` |
 
 ## Development
 
@@ -249,21 +265,11 @@ npm run typecheck
 npm run lint
 npm test
 npm run build
+python scripts/render_drawio_svg.py --check
 ```
 
-- `npm test` runs 142 unit/integration tests against in-memory IMAP/SMTP fakes and the mock provider. It never opens a network connection and never sends real email.
+- `npm test` runs the full unit/integration Vitest suite against in-memory IMAP/SMTP fakes and the mock provider. It never opens a network connection and never sends real email.
 - `npm run inspect` starts MCP Inspector CLI against the built server, defaulting to `examples/mock-accounts.json` and the local `.email-mcp/inspect` data directory. Override with `EMAIL_MCP_CONFIG` and `EMAIL_MCP_DATA_DIR`.
-- CI runs typecheck, lint, test, and build on Node.js 20 and 22.
-
-## Known limitations in v0.1.0
-
-- No outgoing attachments.
-- Drafts are local only; they are not synced to the provider's Drafts folder.
-- Gmail API and Microsoft Graph adapters are interfaces/stubs and throw `PROVIDER_NOT_IMPLEMENTED`.
-- No OAuth, no IDLE/push, no flag updates, no folder creation/deletion.
-- Thread reconstruction is best-effort and never claims completeness.
-- The HTML sanitizer is a conservative defense, not a general-purpose sanitizer for rendering in a browser.
-- No live provider has been verified. Do not describe the presets as "supported" in production without completing a live test.
 
 ## License
 
