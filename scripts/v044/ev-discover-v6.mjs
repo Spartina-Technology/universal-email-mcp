@@ -72,6 +72,26 @@ for (const [path, meta] of details) {
         email: null, email_source: null, collected_at: new Date().toISOString() });
       stats.sites++;
     }
+  } else {
+    // No official website exposed in static HTML (SPA hides it behind an API):
+    // keep the REAL company as a directory-sourced candidate, keyed by its
+    // stable directory id. Website/email enrichment is a follow-up stage.
+    const slug = path.split('/').pop() || '';
+    const idMatch = slug.match(/-(\d+)$/);
+    const readable = slug.replace(/-?\d+$/, '').split('-')
+      .map((w) => w ? w[0].toUpperCase() + w.slice(1) : '').join(' ').slice(0, 90);
+    const key = `europages:${idMatch ? idMatch[1] : slug}`;
+    if (!companies.has(key)) {
+      companies.set(key, {
+        name: name && name !== path ? name : readable,
+        domain: '', website: '', directory_ref: key,
+        country: meta.country, source: 'europages_company_detail',
+        source_url: 'https://www.europages.co.uk' + path, query: `directory:${meta.country}`,
+        email: null, email_source: null, collected_at: new Date().toISOString(),
+        needs_website_enrichment: true,
+      });
+      stats.sites++;
+    }
   }
   await new Promise((r) => setTimeout(r, 350));
 }
