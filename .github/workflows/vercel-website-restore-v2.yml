@@ -72,7 +72,7 @@ jobs:
           print(f'{len(files)} files, {total/1e6:.1f} MB, commit={commit}')
 
           # 1. 预检：哪些文件 Vercel 还没有
-          code, res = api('/v2/files?upsert=true', 'POST', [{'sha': f['sha'], 'size': f['size']} for f in files])
+          code, res = api('/v2/files?upsert=true', 'POST', [{'sha': f['sha'], 'digest': f['sha'], 'size': f['size']} for f in files])
           assert code in (200, 201), f'/v2/files 预检失败 HTTP {code}: {json.dumps(res)[:400]}'
           todo = res.get('files') or {}
           missing = [f for f in files if todo.get(f['sha'], {}).get('url')]
