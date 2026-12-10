@@ -34,7 +34,7 @@ for (const acct of only) {
     } catch (e) { body = `[read failed: ${String(e).slice(0, 100)}]`; }
     let classification = null;
     try {
-      const c = await callTool('email_reply_classify', { subject, body });
+      const c = await callTool('email_reply_classify', { subject, text: body });
       classification = c.json;
     } catch (e) { classification = { error: String(e).slice(0, 100) }; }
     out.push({ account_id: acct, message_id: m.message_id, subject, from, date,
