@@ -29,6 +29,18 @@ jobs:
               except urllib.error.HTTPError as e:
                   return e.code, json.loads(e.read() or b'{}')
 
+          # 先取 team 项目列表中的 teamId
+          code0, res0 = api('/v9/projects?slug=spartina-tech&limit=20')
+          team_id = (res0.get('projects') or [{}])[0].get('teamId') if code0 == 200 else None
+          print(f'--- inferred teamId: {team_id}')
+          if team_id:
+              c, r = api(f'/v9/projects/universal-email-mcp?teamId={team_id}')
+              print(f'--- GET project?teamId: HTTP {c} ' + (f"id={r.get('id')}" if c == 200 else json.dumps(r)[:200]))
+              c, r = api(f'/v9/projects?teamId={team_id}&limit=20')
+              if c == 200:
+                  for p in r.get('projects', []):
+                      print(f"  team project: {p.get('name')} id={p.get('id')}")
+
           for label, path in [
               ('plain GET project', '/v9/projects/universal-email-mcp'),
               ('GET project?slug=spartina-tech', '/v9/projects/universal-email-mcp?slug=spartina-tech'),
@@ -39,8 +51,9 @@ jobs:
               print(f'--- {label}: HTTP {code}')
               if code == 200:
                   if 'projects' in res:
+                      print('  RAW keys: ' + ','.join(res.keys()))
                       for p in res.get('projects', []):
-                          print(f"  project: {p.get('name')} id={p.get('id')}")
+                          print(f"  project: {p.get('name')} id={p.get('id')} teamId?={p.get('teamId')}")
                   elif 'id' in res:
                       print(f"  id={res.get('id')} name={res.get('name')} type={res.get('type')} username={(res.get('user') or {}).get('username') if label=='GET user' else ''}")
                   else:
