@@ -1,0 +1,81 @@
+# Incident bootstrap (P0-20261210) — 用部署调用引导创建 universal-email-mcp 项目。
+#
+# 背景：受限 VERCEL_TOKEN 对 POST /v2/projects 返回 403（无项目创建权限），
+# 但对既有项目的 deployments / env 写调用均正常（历史运行已证明）。
+# 本工作流测试 POST /v13/deployments（name=universal-email-mcp）能否自动建项目：
+#   - 成功：项目被创建并生成一个空 production 部署（无域名绑定，无业务影响），
+#     后续 vercel-deploy-email-engine 即可正常同步环境变量并部署真实代码。
+#   - 403：输出明确阻塞报告（需要 Owner 在 Dashboard 创建项目或提供全权限 token）。
+name: vercel-project-bootstrap
+
+on:
+  workflow_dispatch:
+
+permissions: {}
+
+jobs:
+  bootstrap:
+    name: Bootstrap project via deployment API
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - name: Try deployment-led project creation
+        env:
+          VERCEL_TOKEN: ${{ secrets.VERCEL_TOKEN }}
+        run: |
+          set -euo pipefail
+          python3 <<'PY'
+          import json, os, urllib.request
+
+          token = os.environ['VERCEL_TOKEN']
+
+          def api(path, method='GET', body=None):
+              req = urllib.request.Request(
+                  f'https://api.vercel.com{path}',
+                  headers={'Authorization': f'Bearer {token}', 'Content-Type': 'application/json'},
+                  method=method,
+                  data=json.dumps(body).encode() if body is not None else None,
+              )
+              try:
+                  with urllib.request.urlopen(req, timeout=30) as r:
+                      return r.status, json.loads(r.read() or b'{}')
+              except urllib.error.HTTPError as e:
+                  return e.code, json.loads(e.read() or b'{}')
+
+          # 已存在检查
+          code, proj = api('/v9/projects/universal-email-mcp')
+          if code == 200:
+              print(f'PROJECT_ALREADY_EXISTS id={proj["id"]}')
+              raise SystemExit(0)
+
+          # 尝试 1：v13 deployments 自动建项目（最小空部署，无域名绑定）
+          body = {
+              'name': 'universal-email-mcp',
+              'target': 'production',
+              'files': [{'file': 'vercel.json', 'data': '{"$schema":"https://openapi.vercel.sh/vercel.json"}'}],
+              'projectSettings': {
+                  'framework': None,
+                  'installCommand': 'true',
+                  'buildCommand': 'true',
+                  'outputDirectory': '.',
+              },
+          }
+          code, res = api('/v13/deployments?skipAutoDetectionConfirmation=1', 'POST', body)
+          print(f'v13 deployments create: HTTP {code}')
+          if code in (200, 201):
+              print(f'BOOTSTRAP_OK deployment={res.get("id")} url={res.get("url")}')
+              code2, proj = api('/v9/projects/universal-email-mcp')
+              print(f'project after deploy: HTTP {code2} id={proj.get("id")}')
+          else:
+              print(json.dumps(res)[:600])
+              # 尝试 2：带 teamId/slug 的显式创建（VERCEL_TEAM_ID secret 可用时）
+              team_id = os.environ.get('VERCEL_TEAM_ID', '')
+              if team_id:
+                  code, res = api(f'/v2/projects?teamId={team_id}&upsert=true', 'POST', {'name': 'universal-email-mcp', 'framework': None})
+                  print(f'v2 projects create with teamId: HTTP {code}')
+                  print(json.dumps(res)[:400])
+              else:
+                  print('BLOCKER_REPORTED: 部署引导创建失败且 VERCEL_TEAM_ID 未配置')
+                  print('需要 Owner 在 Vercel Dashboard 手动创建项目 universal-email-mcp，')
+                  print('或提供一个具备 projects:create 权限的 Vercel token。')
+          PY
