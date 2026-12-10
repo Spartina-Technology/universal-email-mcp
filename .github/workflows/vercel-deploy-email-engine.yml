@@ -32,10 +32,14 @@ name: vercel-deploy-email-engine
 on:
   workflow_dispatch:
     inputs:
+      deploy_production:
+        description: 'Explicitly opt in to the Production job'
+        type: boolean
+        default: false
       attach_domain:
         description: '部署后绑定 email.spartina.tech'
         type: boolean
-        default: true
+        default: false
       deploy_preview:
         description: '同时部署 Preview（独立测试库 email_engine_preview，禁真实发送）'
         type: boolean
@@ -67,6 +71,7 @@ permissions: {}
 
 env:
   PROJECT_NAME: universal-email-mcp
+  PROJECT_ID: prj_CEEs18nyWix8trMipydr4VNDgWmr
   REGION: iad1
 
 jobs:
@@ -181,14 +186,9 @@ jobs:
           get_code=$(curl -s -o /tmp/project.json -w '%{http_code}' --max-time 30 \
             "https://api.vercel.com/v9/projects/${PROJECT_NAME}?${TEAM_QUERY}" \
             -H "Authorization: Bearer ${VERCEL_TOKEN}")
-          if [[ "$get_code" != 2* ]]; then
-            code=$(curl -s -o /tmp/project.json -w '%{http_code}' --max-time 30 \
-              -X POST "https://api.vercel.com/v2/projects?${TEAM_QUERY}upsert=true" \
-              -H "Authorization: Bearer ${VERCEL_TOKEN}" \
-              -H "Content-Type: application/json" \
-              -d '{"name":"'"$PROJECT_NAME"'","framework":null}')
-            [[ "$code" == 2* || "$code" == "409" ]] || { echo "::error::project 确认失败 HTTP ${code}"; cat /tmp/project.json; exit 1; }
-          fi
+          [[ "$get_code" == 2* ]] || { echo "::error::Existing Preview project lookup failed HTTP ${get_code}; project creation is forbidden"; exit 1; }
+          jq -e --arg id "$PROJECT_ID" --arg name "$PROJECT_NAME" '.id == $id and .name == $name' /tmp/project.json > /dev/null \
+            || { echo "::error::Preview project identity mismatch"; exit 1; }
           case "$preview_url" in
             postgresql://*neon.tech*) echo "preview URL 形态校验通过（neon 连接串，目标库名前缀已确认，值不打印）" ;;
             *) echo "::error::NEON_DATABASE_URL Secret 的值不是有效 Neon 连接串（疑似仍为占位符）。请在 Owner 自己的普通终端运行 set-actions-secrets.sh 修复后再触发部署"; exit 1 ;;
@@ -240,6 +240,7 @@ jobs:
 
           body = {
               'name': project,
+              'project': os.environ['PROJECT_ID'],
               # v13 API 只接受 production/staging；预览部署省略 target
               **({'target': target} if target == 'production' else {}),
               'files': files,
@@ -277,6 +278,8 @@ jobs:
                   state = json.loads(resp.read())
               ready = state.get('readyState')
               print(f"status: {ready}")
+              if state.get('projectId') != os.environ['PROJECT_ID'] or state.get('target') is not None:
+                  raise SystemExit('::error::Deployment must belong to the expected project and have Preview target (null)')
               if ready == 'READY':
                   final_url = state.get('url') or url
                   open('/tmp/preview-url.txt', 'w').write(f'https://{final_url}')
@@ -314,28 +317,30 @@ jobs:
           code=$(curl -s -o /tmp/sys.json -w '%{http_code}' --max-time 60 \
             -H "Authorization: Bearer ${API_TOKEN}" "${url}/api/v1/system/health")
           [[ "$code" == "200" ]] || { echo "::error::system/health HTTP ${code}"; head -c 400 /tmp/sys.json; exit 1; }
-          jq -e '.database | startswith("email_engine_preview")' /tmp/sys.json > /dev/null \
+          jq -e '.database == "email_engine_preview"' /tmp/sys.json > /dev/null \
             || { echo "::error::隔离证据失败：preview 未使用 email_engine_preview"; cat /tmp/sys.json; exit 1; }
           jq -e '.policy.global_send_enabled == false' /tmp/sys.json > /dev/null \
             || { echo "::error::禁发证据失败：preview global_send_enabled != false"; cat /tmp/sys.json; exit 1; }
           echo "2) DB isolation OK ($(jq -r .database /tmp/sys.json)), send disabled OK"
           # 3) MCP initialize
-          curl -s --max-time 60 -X POST "${url}/mcp" \
+          code=$(curl -s --max-time 60 -w '%{http_code}' -X POST "${url}/mcp" \
             -H "Authorization: Bearer ${API_TOKEN}" \
             -H 'content-type: application/json' \
             -H 'accept: application/json, text/event-stream' \
             -d '{"jsonrpc":"2.0","id":1,"method":"initialize","params":{"protocolVersion":"2025-03-26","capabilities":{},"clientInfo":{"name":"deploy-smoke","version":"0.0.0"}}}' \
-            > /tmp/init.json
+            -o /tmp/init.json)
+          [[ "$code" == "200" ]] || { echo "::error::MCP initialize HTTP ${code}"; exit 1; }
           jq -e '.result.serverInfo.name == "universal-email-mcp"' /tmp/init.json > /dev/null \
             || { echo "::error::MCP initialize 失败"; cat /tmp/init.json; exit 1; }
           echo "3) MCP initialize OK"
           # 4) tools/list 必须返回全部 27 个真实注册工具
-          curl -s --max-time 60 -X POST "${url}/mcp" \
+          code=$(curl -s --max-time 60 -w '%{http_code}' -X POST "${url}/mcp" \
             -H "Authorization: Bearer ${API_TOKEN}" \
             -H 'content-type: application/json' \
             -H 'accept: application/json, text/event-stream' \
             -d '{"jsonrpc":"2.0","id":2,"method":"tools/list"}' \
-            > /tmp/tools.json
+            -o /tmp/tools.json)
+          [[ "$code" == "200" ]] || { echo "::error::MCP tools/list HTTP ${code}"; exit 1; }
           count=$(jq '.result.tools | length' /tmp/tools.json)
           [[ "$count" == "27" ]] || { echo "::error::tools/list 返回 ${count} 个工具（应为 27）"; cat /tmp/tools.json; exit 1; }
           jq -r '.result.tools[].name' /tmp/tools.json | sed 's/^/   - /'
@@ -350,7 +355,7 @@ jobs:
     runs-on: ubuntu-latest
     timeout-minutes: 20
     environment: production
-    if: ${{ github.event_name == 'workflow_dispatch' }}
+    if: ${{ github.event_name == 'workflow_dispatch' && github.event.inputs.deploy_production == 'true' }}
     steps:
       - uses: actions/checkout@v4
 
@@ -478,14 +483,9 @@ jobs:
           get_code=$(curl -s -o /tmp/project.json -w '%{http_code}' --max-time 30 \
             "https://api.vercel.com/v9/projects/${PROJECT_NAME}?${TEAM_QUERY}" \
             -H "Authorization: Bearer ${VERCEL_TOKEN}")
-          if [[ "$get_code" != 2* ]]; then
-            code=$(curl -s -o /tmp/project.json -w '%{http_code}' --max-time 30 \
-              -X POST "https://api.vercel.com/v2/projects?${TEAM_QUERY}upsert=true" \
-              -H "Authorization: Bearer ${VERCEL_TOKEN}" \
-              -H "Content-Type: application/json" \
-              -d '{"name":"'"$PROJECT_NAME"'","framework":null}')
-            [[ "$code" == 2* || "$code" == "409" ]] || { echo "::error::project 确认失败 HTTP ${code}"; cat /tmp/project.json; exit 1; }
-          fi
+          [[ "$get_code" == 2* ]] || { echo "::error::Existing Production project lookup failed HTTP ${get_code}; project creation is forbidden"; exit 1; }
+          jq -e --arg id "$PROJECT_ID" --arg name "$PROJECT_NAME" '.id == $id and .name == $name' /tmp/project.json > /dev/null \
+            || { echo "::error::Production project identity mismatch"; exit 1; }
           case "$prod_url" in
             postgresql://*neon.tech*) echo "prod URL 形态校验通过" ;;
             *) echo "::error::NEON_DATABASE_URL Secret 的值不是有效 Neon 连接串（疑似仍为占位符）。请在 Owner 自己的普通终端运行 set-actions-secrets.sh 修复"; exit 1 ;;
@@ -552,6 +552,7 @@ jobs:
 
           body = {
               'name': project,
+              'project': os.environ['PROJECT_ID'],
               'target': target,
               'files': files,
               'projectSettings': {
@@ -588,6 +589,8 @@ jobs:
                   state = json.loads(resp.read())
               ready = state.get('readyState')
               print(f"status: {ready}")
+              if state.get('projectId') != os.environ['PROJECT_ID']:
+                  raise SystemExit('::error::Production deployment projectId mismatch')
               if ready == 'READY':
                   final_url = state.get('url') or url
                   open('/tmp/prod-url.txt', 'w').write(f'https://{final_url}')

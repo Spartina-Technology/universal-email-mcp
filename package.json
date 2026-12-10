@@ -27,6 +27,9 @@
   },
   "scripts": {
     "build": "tsc -p tsconfig.build.json && node scripts/write-engine-shim.mjs",
+    "build:serverless": "node scripts/build-serverless-bundle.mjs",
+    "vercel-build": "node -e \"import('node:fs').then(async({existsSync})=>{if(existsSync('scripts/build-serverless-bundle.mjs'))await import('./scripts/build-serverless-bundle.mjs')})\"",
+    "postinstall": "node -e \"if(process.env.VERCEL==='1')import('node:fs').then(async({existsSync})=>{if(existsSync('scripts/build-serverless-bundle.mjs'))await import('./scripts/build-serverless-bundle.mjs')})\"",
     "dev": "tsx src/index.ts",
     "start": "node dist/index.js",
     "typecheck": "tsc --noEmit",
