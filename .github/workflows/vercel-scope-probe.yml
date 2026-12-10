@@ -1,0 +1,50 @@
+# Probe Vercel token scope for the new project (P0-20261210 isolation).
+name: vercel-scope-probe
+on:
+  workflow_dispatch:
+permissions: {}
+jobs:
+  probe:
+    runs-on: ubuntu-latest
+    timeout-minutes: 8
+    steps:
+      - name: Probe project access patterns
+        env:
+          VERCEL_TOKEN: ${{ secrets.VERCEL_TOKEN }}
+        run: |
+          set -euo pipefail
+          python3 <<'PY'
+          import json, os, urllib.request
+
+          token = os.environ['VERCEL_TOKEN']
+
+          def api(path):
+              req = urllib.request.Request(
+                  f'https://api.vercel.com{path}',
+                  headers={'Authorization': f'Bearer {token}'},
+              )
+              try:
+                  with urllib.request.urlopen(req, timeout=30) as r:
+                      return r.status, json.loads(r.read() or b'{}')
+              except urllib.error.HTTPError as e:
+                  return e.code, json.loads(e.read() or b'{}')
+
+          for label, path in [
+              ('plain GET project', '/v9/projects/universal-email-mcp'),
+              ('GET project?slug=spartina-tech', '/v9/projects/universal-email-mcp?slug=spartina-tech'),
+              ('GET projects list?slug=spartina-tech', '/v9/projects?slug=spartina-tech&limit=20'),
+              ('GET user', '/v2/user'),
+          ]:
+              code, res = api(path)
+              print(f'--- {label}: HTTP {code}')
+              if code == 200:
+                  if 'projects' in res:
+                      for p in res.get('projects', []):
+                          print(f"  project: {p.get('name')} id={p.get('id')}")
+                  elif 'id' in res:
+                      print(f"  id={res.get('id')} name={res.get('name')} type={res.get('type')} username={(res.get('user') or {}).get('username') if label=='GET user' else ''}")
+                  else:
+                      print(json.dumps(res)[:200])
+              else:
+                  print('  ' + json.dumps(res)[:300])
+          PY
