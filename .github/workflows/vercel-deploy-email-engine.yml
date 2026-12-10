@@ -145,7 +145,8 @@ jobs:
               "https://api.vercel.com/v9/projects/${PROJECT_NAME}" \
               -H "Authorization: Bearer ${VERCEL_TOKEN}")
             [[ "$personal_code" == 2* ]] && echo "vercel scope: personal account" \
-              || { echo "::error::token 无法访问项目 ${PROJECT_NAME}"; exit 1; }
+              || { [[ "$personal_code" == "404" ]] && echo "vercel scope: 项目 ${PROJECT_NAME} 尚不存在，将在环境同步步骤创建" \
+                || { echo "::error::token 无法访问项目 ${PROJECT_NAME}（HTTP ${personal_code}）"; exit 1; }; }
           fi
 
       - name: Sync preview environment variables
@@ -416,7 +417,8 @@ jobs:
               "https://api.vercel.com/v9/projects/${PROJECT_NAME}" \
               -H "Authorization: Bearer ${VERCEL_TOKEN}")
             [[ "$personal_code" == 2* ]] && echo "vercel scope: personal account" \
-              || { echo "::error::token 无法访问项目 ${PROJECT_NAME}"; exit 1; }
+              || { [[ "$personal_code" == "404" ]] && echo "vercel scope: 项目 ${PROJECT_NAME} 尚不存在，将在环境同步步骤创建" \
+                || { echo "::error::token 无法访问项目 ${PROJECT_NAME}（HTTP ${personal_code}）"; exit 1; }; }
           fi
 
       - name: Sync production environment variables
