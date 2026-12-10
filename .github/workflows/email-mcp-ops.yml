@@ -49,6 +49,52 @@ jobs:
           RUN_ID: ${{ github.event.inputs.run_id }}
           API_TOKEN: ${{ secrets.EMAIL_ENGINE_API_TOKEN }}
           CONSOLE_SESSION_SECRET: ${{ secrets.CONSOLE_SESSION_SECRET }}
+          # V0.5: OAuth consent-page confirmation (acceptance harness acts as
+          # the Owner on PREVIEW ONLY; production authorization stays manual).
+          CONSOLE_PASSWORD: ${{ secrets.CONSOLE_PASSWORD }}
+          # V0.4.4: GitHub schedule ticks are heavily delayed, so send scripts
+          # drive /api/v1/cron/dispatch directly after job submission.
+          CRON_SECRET: ${{ secrets.CRON_SECRET }}
+          # Read-only Vercel project env inspection (names only, never values).
+          VERCEL_TOKEN: ${{ secrets.VERCEL_TOKEN }}
+          # V0.7 P2: six-account client authorization passwords (GitHub encrypted
+          # secrets -> runner env only; never printed, never logged).
+          EMAIL_JINHONG_CLIENT_PASSWORD: ${{ secrets.EMAIL_JINHONG_CLIENT_PASSWORD }}
+          EMAIL_JINHONG_SALES_02_CLIENT_PASSWORD: ${{ secrets.EMAIL_JINHONG_SALES_02_CLIENT_PASSWORD }}
+          EMAIL_JINHONG_SALES_03_CLIENT_PASSWORD: ${{ secrets.EMAIL_JINHONG_SALES_03_CLIENT_PASSWORD }}
+          EMAIL_JINHONG_SALES_04_CLIENT_PASSWORD: ${{ secrets.EMAIL_JINHONG_SALES_04_CLIENT_PASSWORD }}
+          EMAIL_JINHONG_SALES_05_CLIENT_PASSWORD: ${{ secrets.EMAIL_JINHONG_SALES_05_CLIENT_PASSWORD }}
+          EMAIL_AILANDAO_SALES_01_CLIENT_PASSWORD: ${{ secrets.EMAIL_AILANDAO_SALES_01_CLIENT_PASSWORD }}
           ACCOUNT_ID: jinhong-sales
           EMAIL_ADDR: jinhong.sales@spartina.tech
+          EV_OUT: /tmp/ev-prospects.json
+          EV_QUERIES: ${{ env.EV_QUERIES }}
+          EV_ALL_ACCOUNTS: ${{ env.EV_ALL_ACCOUNTS }}
         run: node "scripts/v044/${{ github.event.inputs.script }}"
+
+      - name: Upload evergreen discovery artifact
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: ev-prospects-${{ github.run_id }}
+          path: /tmp/ev-prospects.json
+          if-no-files-found: ignore
+          retention-days: 7
+
+      - name: Upload evergreen inbound artifact
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: ev-inbound-${{ github.run_id }}
+          path: /tmp/ev-inbound.json
+          if-no-files-found: ignore
+          retention-days: 7
+
+      - name: Upload evergreen SERP artifact
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: ev-serp-${{ github.run_id }}
+          path: /tmp/ev-serp.json
+          if-no-files-found: ignore
+          retention-days: 7
