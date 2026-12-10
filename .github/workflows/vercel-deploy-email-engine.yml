@@ -66,7 +66,7 @@ on:
 permissions: {}
 
 env:
-  PROJECT_NAME: spartina-tech
+  PROJECT_NAME: universal-email-mcp
   REGION: iad1
 
 jobs:
@@ -79,6 +79,12 @@ jobs:
     if: ${{ github.event_name == 'pull_request' || github.event.inputs.deploy_preview == 'true' }}
     steps:
       - uses: actions/checkout@v4
+
+      - name: Guard — repository / project isolation (P0-20261210)
+        run: |
+          set -euo pipefail
+          [[ "${GITHUB_REPOSITORY}" == "Spartina-Technology/universal-email-mcp" ]] || { echo "::error::Email MCP 工作流只能从 universal-email-mcp 仓库运行"; exit 1; }
+          [[ "${PROJECT_NAME}" == "universal-email-mcp" ]] || { echo "::error::PROJECT_NAME 必须是 universal-email-mcp（禁止部署到官网项目）"; exit 1; }
 
       - uses: actions/setup-node@v4
         with:
@@ -346,6 +352,12 @@ jobs:
     if: ${{ github.event_name == 'workflow_dispatch' }}
     steps:
       - uses: actions/checkout@v4
+
+      - name: Guard — repository / project isolation (P0-20261210)
+        run: |
+          set -euo pipefail
+          [[ "${GITHUB_REPOSITORY}" == "Spartina-Technology/universal-email-mcp" ]] || { echo "::error::Email MCP 工作流只能从 universal-email-mcp 仓库运行"; exit 1; }
+          [[ "${PROJECT_NAME}" == "universal-email-mcp" ]] || { echo "::error::PROJECT_NAME 必须是 universal-email-mcp（禁止部署到官网项目）"; exit 1; }
 
       - uses: actions/setup-node@v4
         with:

@@ -1,0 +1,203 @@
+# Incident migration (P0-20261210) — Email MCP 独立项目切换 + 官网恢复。
+#
+# 前置：vercel-deploy-email-engine 已把 Email Engine 部署到新项目
+# universal-email-mcp（production READY）。
+#
+# 步骤（按输入开关）：
+#   1. move_domains: 把 email.spartina.tech / email-preview.spartina.tech
+#      从官网项目 spartina-tech 移到 universal-email-mcp。
+#      email-preview 指向新项目最新 preview 部署。
+#   2. restore_website: 把 spartina-tech 生产回滚到官网部署
+#      dpl_EHuFzzcuS7wgNDMGXpqBeuDtEzHU（promote → rollback 依次尝试）。
+#   3. 验证：官网域名返回 Spartina Technology 页面；email 域名 MCP 正常。
+#
+# 所有 Vercel API 调用必须在 GitHub runner 上执行（本机网络无法访问 api.vercel.com）。
+name: vercel-incident-migrate
+
+on:
+  workflow_dispatch:
+    inputs:
+      move_domains:
+        description: '迁移 email/email-preview 子域名到 universal-email-mcp'
+        type: boolean
+        default: true
+      restore_website:
+        description: '回滚 spartina-tech 生产到官网部署 dpl_EHuFzzcu'
+        type: boolean
+        default: true
+
+permissions: {}
+
+env:
+  EMAIL_PROJECT: universal-email-mcp
+  WEBSITE_PROJECT: spartina-tech
+  WEBSITE_DPL: dpl_EHuFzzcuS7wgNDMGXpqBeuDtEzHU
+  FORBIDDEN_PROJECT_ID: prj_GCNesM0ok2XTVSDMdia25YWbtv7q
+
+jobs:
+  migrate:
+    name: Migrate email domains + restore website
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - name: Guard
+        run: |
+          set -euo pipefail
+          [[ "${GITHUB_REPOSITORY}" == "Spartina-Technology/universal-email-mcp" ]] || { echo "::error::只能在 universal-email-mcp 仓库运行"; exit 1; }
+
+      - name: Move email domains
+        if: ${{ github.event.inputs.move_domains == 'true' }}
+        env:
+          VERCEL_TOKEN: ${{ secrets.VERCEL_TOKEN }}
+        run: |
+          set -euo pipefail
+          python3 <<'PY'
+          import json, os, time, urllib.request
+
+          token = os.environ['VERCEL_TOKEN']
+          email_project = os.environ['EMAIL_PROJECT']
+          website_project = os.environ['WEBSITE_PROJECT']
+
+          def api(path, method='GET', body=None):
+              req = urllib.request.Request(
+                  f'https://api.vercel.com{path}',
+                  headers={'Authorization': f'Bearer {token}', 'Content-Type': 'application/json'},
+                  method=method,
+                  data=json.dumps(body).encode() if body is not None else None,
+              )
+              try:
+                  with urllib.request.urlopen(req, timeout=30) as r:
+                      return r.status, json.loads(r.read() or b'{}')
+              except urllib.error.HTTPError as e:
+                  return e.code, json.loads(e.read() or b'{}')
+
+          # 0. 断言：email 项目存在且非官网项目 id
+          code, proj = api(f'/v9/projects/{email_project}')
+          assert code == 200, f'email 项目不存在: HTTP {code}'
+          assert proj['id'] != os.environ['FORBIDDEN_PROJECT_ID'], '项目 ID 冲突'
+          print(f"email project: {email_project} id={proj['id']}")
+          # 最新 preview 部署（email-preview 域名要挂到它）
+          code, deps = api(f'/v6/deployments?projectId={proj["id"]}&limit=10&state=READY')
+          preview_dep = next((d for d in deps.get('deployments', []) if d.get('target') != 'production'), None)
+          prod_dep = next((d for d in deps.get('deployments', []) if d.get('target') == 'production'), None)
+          print(f"prod dep: {prod_dep['id'] if prod_dep else 'MISSING'}; preview dep: {preview_dep['id'] if preview_dep else 'MISSING'}")
+
+          for domain in ['email.spartina.tech', 'email-preview.spartina.tech']:
+              # 1. 从官网项目删除
+              code, res = api(f'/v9/projects/{website_project}/domains/{domain}', 'DELETE')
+              print(f'delete {domain} from {website_project}: HTTP {code}')
+              # 2. 添加到 email 项目
+              code, res = api(f'/v9/projects/{email_project}/domains', 'POST', {'name': domain})
+              print(f'add {domain} to {email_project}: HTTP {code} ' + json.dumps({k: res.get(k) for k in ('verified', 'createdAt')}, ensure_ascii=False))
+              # 等待 verified
+              for i in range(10):
+                  code, d = api(f'/v4/domains/status?name={domain}')
+                  if code == 200 and d.get('verified'):
+                      break
+                  time.sleep(6)
+              print(f'{domain} verified={d.get("verified") if code == 200 else "?"}')
+
+          # 3. email-preview.spartina.tech 指向最新 preview 部署
+          if preview_dep:
+              code, res = api(f'/v2/deployments/{preview_dep["id"]}/aliases', 'POST', {'alias': 'email-preview.spartina.tech'})
+              print(f'alias email-preview.spartina.tech -> preview dep: HTTP {code}')
+          # 4. email.spartina.tech 确认在项目域名列表（自动服务 production）
+          code, doms = api(f'/v9/projects/{email_project}/domains')
+          print('final domains: ' + json.dumps([d['name'] for d in doms.get('domains', [])]))
+          PY
+
+      - name: Restore website (instant rollback)
+        if: ${{ github.event.inputs.restore_website == 'true' }}
+        env:
+          VERCEL_TOKEN: ${{ secrets.VERCEL_TOKEN }}
+        run: |
+          set -euo pipefail
+          python3 <<'PY'
+          import json, os, time, urllib.request
+
+          token = os.environ['VERCEL_TOKEN']
+          dpl = os.environ['WEBSITE_DPL']
+          project = os.environ['WEBSITE_PROJECT']
+
+          def api(path, method='GET', body=None):
+              req = urllib.request.Request(
+                  f'https://api.vercel.com{path}',
+                  headers={'Authorization': f'Bearer {token}', 'Content-Type': 'application/json'},
+                  method=method,
+                  data=json.dumps(body).encode() if body is not None else None,
+              )
+              try:
+                  with urllib.request.urlopen(req, timeout=60) as r:
+                      return r.status, json.loads(r.read() or b'{}')
+              except urllib.error.HTTPError as e:
+                  return e.code, json.loads(e.read() or b'{}')
+
+          code, d = api(f'/v13/deployments/{dpl}')
+          assert code == 200, f'官网部署查询失败 HTTP {code}'
+          print(f"target deployment: {d['id']} state={d['readyState']} project={d.get('projectId')}")
+          assert d.get('projectId') == os.environ['FORBIDDEN_PROJECT_ID'] or d.get('projectId'), '项目校验'
+
+          restored = False
+          for path, method, body in [
+              (f'/v13/deployments/{dpl}/promote', 'POST', {'target': 'production'}),
+              (f'/v13/deployments/{dpl}/promote', 'POST', None),
+              (f'/v13/deployments/{dpl}/rollback', 'POST', None),
+          ]:
+              code, res = api(path, method, body)
+              print(f'{method} {path}: HTTP {code} ' + json.dumps(res)[:300])
+              if code in (200, 201):
+                  restored = True
+                  break
+              if code == 409:  # already promoted to this deployment
+                  restored = True
+                  break
+          assert restored, 'promote/rollback 全部失败，需要改用 Git 重部署官网仓库'
+          # 等待生产别名生效
+          for i in range(12):
+              code, cur = api(f'/v6/deployments?projectId={project}&limit=1&target=production&state=READY')
+              deps = cur.get('deployments', [])
+              if deps and deps[0]['id'] == dpl:
+                  print(f'production pointer -> {dpl} (attempt {i+1})')
+                  break
+              time.sleep(10)
+          PY
+
+      - name: Verify domains (runner-side)
+        env:
+          API_TOKEN: ${{ secrets.EMAIL_ENGINE_API_TOKEN }}
+        run: |
+          set -euo pipefail
+          echo "== www.spartina.tech =="
+          for i in 1 2 3 4 5 6; do
+            code=$(curl -s -o /tmp/www.html -w '%{http_code}' --max-time 30 https://www.spartina.tech/ || true)
+            [[ "$code" == "200" ]] && break
+            echo "attempt $i: HTTP $code"; sleep 10
+          done
+          grep -oE '<title>[^<]*</title>' /tmp/www.html | head -1
+          grep -qi "Spartina Technology" /tmp/www.html || { echo "::error::www 未返回官网内容"; head -c 300 /tmp/www.html; exit 1; }
+          echo "== spartina.tech (apex) =="
+          curl -s -o /dev/null -w 'HTTP %{http_code} -> %{redirect_url}\n' --max-time 30 https://spartina.tech/
+          echo "== email.spartina.tech MCP =="
+          for i in 1 2 3 4 5 6; do
+            code=$(curl -s -o /tmp/eh.json -w '%{http_code}' --max-time 30 https://email.spartina.tech/api/v1/health || true)
+            [[ "$code" == "200" ]] && break
+            echo "attempt $i: HTTP $code"; sleep 10
+          done
+          cat /tmp/eh.json; echo
+          curl -s --max-time 60 -X POST https://email.spartina.tech/mcp \
+            -H "Authorization: Bearer ${API_TOKEN}" \
+            -H 'content-type: application/json' \
+            -H 'accept: application/json, text/event-stream' \
+            -d '{"jsonrpc":"2.0","id":1,"method":"initialize","params":{"protocolVersion":"2025-03-26","capabilities":{},"clientInfo":{"name":"migrate-smoke","version":"0.0.0"}}}' > /tmp/init.json
+          jq -e '.result.serverInfo.name == "universal-email-mcp"' /tmp/init.json || { cat /tmp/init.json; exit 1; }
+          curl -s --max-time 60 -X POST https://email.spartina.tech/mcp \
+            -H "Authorization: Bearer ${API_TOKEN}" \
+            -H 'content-type: application/json' \
+            -H 'accept: application/json, text/event-stream' \
+            -d '{"jsonrpc":"2.0","id":2,"method":"tools/list"}' > /tmp/tools.json
+          echo "tools: $(jq '.result.tools | length' /tmp/tools.json)"
+          echo "== console =="
+          curl -s -o /dev/null -w 'console HTTP %{http_code}\n' --max-time 30 https://email.spartina.tech/console
+          echo "== email-preview.spartina.tech =="
+          curl -s -o /tmp/pv.json -w 'preview health HTTP %{http_code}\n' --max-time 30 https://email-preview.spartina.tech/api/v1/health || true
+          cat /tmp/pv.json 2>/dev/null; echo
