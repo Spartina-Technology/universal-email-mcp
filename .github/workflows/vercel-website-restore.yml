@@ -1,0 +1,133 @@
+# Website restore (P0-20261210) — 通过 Deploy Hook 触发官网生产重建。
+#
+# 背景：
+#   - spartina-tech 项目被 Email Engine 的 API 部署占据，官网域名全部指向
+#     Email Engine 生产部署。
+#   - promote/rollback API 对受限 token 404。
+#   - Git push 触发失效（推送 354b25a 后无任何新部署产生）。
+# 本工作流：
+#   1. PATCH 项目 framework=nextjs（恢复官网构建设置；不影响已 READY 部署）。
+#   2. 创建 Deploy Hook（ref=main）并触发 → 强制走 Git 构建管线重建官网。
+#   3. 轮询新生产部署（git meta commit=354b25a 或更新）至 READY。
+#   4. 验证 www.spartina.tech 返回官网标题。
+name: vercel-website-restore
+
+on:
+  workflow_dispatch:
+    inputs:
+      expected_commit:
+        description: '期望触发的官网仓库 commit（留空则接受任意新生产部署）'
+        required: false
+        default: '354b25a'
+
+permissions: {}
+
+env:
+  PROJECT: spartina-tech
+  WEBSITE_DPL: dpl_EHuFzzcuS7wgNDMGXpqBeuDtEzHU
+
+jobs:
+  restore:
+    name: Restore website via deploy hook
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - name: Patch project settings + trigger deploy hook
+        env:
+          VERCEL_TOKEN: ${{ secrets.VERCEL_TOKEN }}
+          EXPECTED: ${{ github.event.inputs.expected_commit }}
+        run: |
+          set -euo pipefail
+          python3 <<'PY'
+          import json, os, time, urllib.request
+
+          token = os.environ['VERCEL_TOKEN']
+          project = os.environ['PROJECT']
+          expected = os.environ.get('EXPECTED', '').strip()
+
+          def api(path, method='GET', body=None, base='https://api.vercel.com'):
+              req = urllib.request.Request(
+                  f'{base}{path}',
+                  headers={'Authorization': f'Bearer {token}', 'Content-Type': 'application/json'},
+                  method=method,
+                  data=json.dumps(body).encode() if body is not None else None,
+              )
+              try:
+                  with urllib.request.urlopen(req, timeout=60) as r:
+                      return r.status, json.loads(r.read() or b'{}')
+              except urllib.error.HTTPError as e:
+                  return e.code, json.loads(e.read() or b'{}')
+
+          # 1. 恢复 framework（幂等）
+          code, res = api(f'/v9/projects/{project}', 'PATCH', {'framework': 'nextjs'})
+          print(f'PATCH framework=nextjs: HTTP {code}')
+          if code == 200:
+              print(f"framework now: {res.get('framework')}, installCommand={res.get('installCommand')}, buildCommand={res.get('buildCommand')}")
+
+          # 2. 创建（或列出）deploy hook
+          code, hooks = api(f'/v9/projects/{project}/deploy-hooks')
+          hook_url = None
+          if code == 200:
+              for h in hooks if isinstance(hooks, list) else hooks.get('hooks', []):
+                  if h.get('ref') == 'main':
+                      hook_url = h.get('url')
+                      print(f"existing hook: {h.get('id')} ref={h.get('ref')}")
+          if not hook_url:
+              code, h = api(f'/v9/projects/{project}/deploy-hooks', 'POST', {'name': 'incident-restore', 'ref': 'main'})
+              print(f'create hook: HTTP {code}')
+              hook_url = h.get('url') if code in (200, 201) else None
+          assert hook_url, f'deploy hook 不可用: HTTP {code} {json.dumps(hooks)[:300]}'
+
+          # 3. 触发（hook URL 自带令牌，在 runner 上 POST）
+          req = urllib.request.Request(hook_url, method='POST')
+          with urllib.request.urlopen(req, timeout=60) as r:
+              print(f'hook trigger: HTTP {r.status}')
+
+          # 4. 轮询新生产部署
+          deadline = time.time() + 420
+          target_dpl = None
+          while time.time() < deadline:
+              code, deps = api(f'/v6/deployments?projectId={project}&limit=8')
+              for d in deps.get('deployments', []):
+                  meta = d.get('meta') or {}
+                  sha = (meta.get('githubCommitSha') or '')[:7]
+                  if d.get('readyState') in ('BUILDING', 'INITIALIZING', 'QUEUED') or (d.get('readyState') == 'READY' and sha and (not expected or sha == expected)):
+                      target_dpl = d
+                      break
+              if target_dpl:
+                  break
+              time.sleep(15)
+          assert target_dpl, '轮询超时：未发现新的官网构建'
+          print(f"new deployment: {target_dpl['id']} state={target_dpl['readyState']} commit={(target_dpl.get('meta') or {}).get('githubCommitSha', '')[:12]} target={target_dpl.get('target')}")
+
+          # 5. 等待 READY
+          deadline = time.time() + 600
+          while time.time() < deadline:
+              code, d = api(f'/v13/deployments/{target_dpl["id"]}')
+              state = d.get('readyState')
+              print(f'status: {state}')
+              if state == 'READY':
+                  print(f'WEBSITE_BUILD_READY={target_dpl["id"]}')
+                  break
+              if state in ('ERROR', 'CANCELED'):
+                  print('::error::官网构建失败: ' + json.dumps(d.get('errorMessage') or d)[:800])
+                  raise SystemExit(1)
+              time.sleep(20)
+          else:
+              raise SystemExit('官网构建等待超时')
+          PY
+
+      - name: Verify website on production domain
+        run: |
+          set -euo pipefail
+          for i in $(seq 1 10); do
+            code=$(curl -s -o /tmp/w.html -w '%{http_code}' --max-time 30 https://www.spartina.tech/ || true)
+            [[ "$code" == "200" ]] && break
+            echo "attempt $i: HTTP $code"; sleep 10
+          done
+          grep -oE '<title>[^<]*</title>' /tmp/w.html | head -1
+          grep -qi "Spartina Technology" /tmp/w.html || { echo "::error::www.spartina.tech 未返回官网内容"; head -c 400 /tmp/w.html; exit 1; }
+          echo "WEBSITE_RESTORED on www.spartina.tech"
+          curl -s -o /dev/null -w 'apex HTTP %{http_code} -> %{redirect_url}\n' --max-time 30 https://spartina.tech/
+          curl -s -o /tmp/va.html -w 'vercel.app HTTP %{http_code}\n' --max-time 30 https://spartina-tech.vercel.app/ || true
+          grep -oE '<title>[^<]*</title>' /tmp/va.html 2>/dev/null | head -1 || true
