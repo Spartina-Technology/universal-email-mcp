@@ -36,7 +36,7 @@ jobs:
         env:
           VERCEL_TOKEN: ${{ secrets.VERCEL_TOKEN }}
           EXPECTED: ${{ github.event.inputs.expected_commit }}
-          GIT_ORG: Yingda-Yu
+          GIT_ORG: Spartina-Technology
           GIT_REPO: SpartinaTech
           GIT_REF: main
         run: |
