@@ -71,22 +71,29 @@ jobs:
           total = sum(f['size'] for f in files)
           print(f'{len(files)} files, {total/1e6:.1f} MB, commit={commit}')
 
-          # 1. 预检：哪些文件 Vercel 还没有
-          code, res = api('/v2/files?upsert=true', 'POST', [{'sha': f['sha'], 'digest': f['sha'], 'size': f['size']} for f in files])
-          assert code in (200, 201), f'/v2/files 预检失败 HTTP {code}: {json.dumps(res)[:400]}'
-          todo = res.get('files') or {}
-          missing = [f for f in files if todo.get(f['sha'], {}).get('url')]
-          print(f'需上传 {len(missing)} 个文件')
-
-          # 2. 上传缺失文件（raw body，x-vercel-digest=sha1）
-          for i, f in enumerate(missing):
+          # 1. 直接逐文件上传（POST /v2/files + x-vercel-digest=sha1）
+          #    （JSON 数组预检端点已废弃——数组形式会被当作上传请求并要求 digest 头）
+          for i, f in enumerate(files):
               data = (root / f['file']).read_bytes()
-              code, res2 = api(f"/v2/files?filename={urllib.parse.quote(f['file'])}&upsert=true", 'POST', raw=data, ctype='application/octet-stream')
-              if code not in (200, 201):
-                  print(f"upload {f['file']} HTTP {code}: {json.dumps(res2)[:200]}")
-                  assert False, '上传失败'
-              if (i + 1) % 25 == 0:
-                  print(f'uploaded {i+1}/{len(missing)}')
+              req = urllib.request.Request(
+                  f"https://api.vercel.com/v2/files?filename={urllib.parse.quote(f['file'])}&upsert=true",
+                  headers={
+                      'Authorization': f'Bearer {token}',
+                      'Content-Type': 'application/octet-stream',
+                      'x-vercel-digest': f['sha'],
+                  },
+                  method='POST',
+                  data=data,
+              )
+              try:
+                  with urllib.request.urlopen(req, timeout=300) as r:
+                      r.read()
+              except urllib.error.HTTPError as e:
+                  detail = e.read().decode()[:200]
+                  print(f"upload {f['file']} HTTP {e.code}: {detail}")
+                  raise SystemExit('上传失败')
+              if (i + 1) % 25 == 0 or i + 1 == len(files):
+                  print(f'uploaded {i+1}/{len(files)}')
 
           # 3. 创建生产部署（framework=nextjs，服务端构建；不覆盖 install/build 命令）
           code, dep = api('/v13/deployments?skipAutoDetectionConfirmation=1', 'POST', {
