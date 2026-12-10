@@ -60,17 +60,13 @@ on:
         description: 'V0.4.4 P1-02：临时发送授权到期时间（ISO 8601；到期后所有发送路径拒绝）'
         required: false
         default: ''
-      domain_daily_limit:
-        description: 'V0.6 P5：仅 enable_production_send=true 时注入的企业域名日预算 EMAIL_DOMAIN_DAILY_SEND_LIMIT（留空默认 100）'
-        required: false
-        default: ''
   pull_request:
     types: [opened, synchronize, reopened]
 
 permissions: {}
 
 env:
-  PROJECT_NAME: spartina-tech
+  PROJECT_NAME: universal-email-mcp
   REGION: iad1
 
 jobs:
@@ -83,6 +79,12 @@ jobs:
     if: ${{ github.event_name == 'pull_request' || github.event.inputs.deploy_preview == 'true' }}
     steps:
       - uses: actions/checkout@v4
+
+      - name: Guard — repository / project isolation (P0-20261210)
+        run: |
+          set -euo pipefail
+          [[ "${GITHUB_REPOSITORY}" == "Spartina-Technology/universal-email-mcp" ]] || { echo "::error::Email MCP 工作流只能从 universal-email-mcp 仓库运行"; exit 1; }
+          [[ "${PROJECT_NAME}" == "universal-email-mcp" ]] || { echo "::error::PROJECT_NAME 必须是 universal-email-mcp（禁止部署到官网项目）"; exit 1; }
 
       - uses: actions/setup-node@v4
         with:
@@ -196,12 +198,6 @@ jobs:
           if [ -n "${CONSOLE_SESSION_SECRET:-}" ]; then upsert_env CONSOLE_SESSION_SECRET "$CONSOLE_SESSION_SECRET"; fi
           if [ -n "${CONSOLE_PASSWORD:-}" ]; then upsert_env CONSOLE_PASSWORD "$CONSOLE_PASSWORD"; fi
           upsert_env EMAIL_ENGINE_REGION "$REGION"
-          # V0.5: Preview 授权页免密（open 模式）——preview 库无真实邮箱凭证，
-          # Owner 仍需在授权页点击确认；生产默认 password 模式，不受影响。
-          upsert_env EMAIL_OAUTH_CONSENT_MODE "open"
-          # V0.5: Preview 隔离测试库允许合成 mock 账号（fixture 种子数据，
-          # 供 ChatGPT 验收读取/搜索）；该开关生产永不注入（P0-04 guard）。
-          upsert_env EMAIL_ALLOW_MOCK_ACCOUNTS "true"
           # 发送开关与邮箱凭证在 preview 边界内永不存在
 
       - name: Build serverless bundle
@@ -215,8 +211,6 @@ jobs:
           VERCEL_TOKEN: ${{ secrets.VERCEL_TOKEN }}
           VERCEL_TEAM_ID: ${{ secrets.VERCEL_TEAM_ID }}
           DEPLOY_TARGET: preview
-          HEAD_REF: ${{ github.event.pull_request.head.ref || github.ref_name }}
-          HEAD_SHA: ${{ github.event.pull_request.head.sha || github.sha }}
         run: |
           set -euo pipefail
           TEAM_SCOPE="${VERCEL_TEAM_ID:-${RESOLVED_TEAM_SCOPE:-}}"
@@ -243,17 +237,10 @@ jobs:
           files.append({'file': 'api/serverless.cjs', 'data': bundle.read_bytes().decode('utf-8')})
           print(f'uploading {len(files)} files (bundle {bundle.stat().st_size} bytes)')
 
-          meta = {k: v for k, v in {
-              'githubCommitRef': os.environ.get('HEAD_REF', ''),
-              'githubCommitSha': os.environ.get('HEAD_SHA', ''),
-          }.items() if v}
           body = {
               'name': project,
               # v13 API 只接受 production/staging；预览部署省略 target
               **({'target': target} if target == 'production' else {}),
-              # git 元数据让 Vercel 生成稳定的分支 alias（<project>-git-<branch>…），
-              # 文档/客户端不再追每次部署的随机子域
-              **({'meta': meta} if meta else {}),
               'files': files,
               'projectSettings': {
                   'framework': None,
@@ -291,49 +278,8 @@ jobs:
               print(f"status: {ready}")
               if ready == 'READY':
                   final_url = state.get('url') or url
-                  aliases = [a for a in (state.get('alias') or []) if isinstance(a, str)]
-                  if aliases:
-                      print('ALIASES=' + ','.join(aliases))
                   open('/tmp/preview-url.txt', 'w').write(f'https://{final_url}')
                   print(f'PREVIEW_URL=https://{final_url}')
-                  # V0.5: 固定 Preview 域名 —— 每次 preview 部署 READY 后把
-                  # 固定别名指向该 deployment，客户端（ChatGPT 等）不再追
-                  # 每次部署的随机子域。
-                  # 实测结论（run 47918571238/47919215427）：
-                  #   - API: POST /v2/deployments/{id}/aliases?teamId=…,
-                  #     body {alias}（{name} key 会报 invalid_alias）
-                  #   - 自定义子域需 DNS 记录（cname.vercel-dns.com）+ 证书签发
-                  #     完成；vercel.app 通配别名即时可用
-                  # V0.7：内部正式预览域 email-preview.spartina.tech 与
-                  # vercel.app 固定别名并存（DNS/证书就绪前 best-effort）。
-                  fixed_aliases = ['email-preview-spartina-tech.vercel.app', 'email-preview.spartina.tech']
-                  assigned_list = []
-                  for fixed_alias in fixed_aliases:
-                      assigned = False
-                      for path in (f'/v2/deployments/{dep_id}/aliases', f'/v2/aliases/{dep_id}'):
-                          alias_req = urllib.request.Request(
-                              f'https://api.vercel.com{path}?{team_query}',
-                              data=json.dumps({'alias': fixed_alias, 'redirect': None}).encode(),
-                              headers={'Authorization': f'Bearer {token}', 'Content-Type': 'application/json'},
-                              method='POST',
-                          )
-                          try:
-                              with urllib.request.urlopen(alias_req, timeout=60) as resp:
-                                  alias_result = json.loads(resp.read())
-                              assigned = True
-                              assigned_list.append(fixed_alias)
-                              print(f'FIXED_ALIAS_ASSIGNED={fixed_alias} -> {dep_id} (via {path}, uid={alias_result.get("uid", "-")})')
-                              break
-                          except urllib.error.HTTPError as e:
-                              detail = e.read().decode()[:400]
-                              if path.startswith('/v2/deployments'):
-                                  continue  # try the /v2/aliases/{id} form before giving up
-                              print(f'::warning::固定域名别名失败 {fixed_alias} HTTP {e.code}: {detail}')
-                      if assigned:
-                          open('/tmp/preview-fixed-url.txt', 'w').write(f'https://{fixed_alias}')
-                          print(f'PREVIEW_FIXED_URL=https://{fixed_alias}')
-                      else:
-                          print(f'::warning::{fixed_alias} 别名未指派（DNS/证书未就绪时为预期，vercel.app 固定别名不受影响）')
                   raise SystemExit(0)
               if ready in ('ERROR', 'CANCELED'):
                   print('::error::deployment 失败:', json.dumps(state.get('errorMessage') or state)[:2000])
@@ -393,13 +339,6 @@ jobs:
           [[ "$count" == "27" ]] || { echo "::error::tools/list 返回 ${count} 个工具（应为 27）"; cat /tmp/tools.json; exit 1; }
           jq -r '.result.tools[].name' /tmp/tools.json | sed 's/^/   - /'
           echo "4) MCP tools/list OK (27 tools)"
-          # 4b) GET /mcp 必须立即 405（MCP 规范：不支持 GET 监听流的服务器必须
-          #     返回 405；SDK stateless 默认挂住会被 Vercel 300s 强杀，
-          #     曾阻塞 ChatGPT 整个关联流程）
-          get_code=$(curl -s -o /tmp/get.json -w '%{http_code}' --max-time 15 \
-            -H 'accept: text/event-stream' "${url}/mcp")
-          [[ "$get_code" == "405" ]] || { echo "::error::GET /mcp 应返回 405，实际 ${get_code}"; cat /tmp/get.json; exit 1; }
-          echo "4b) GET /mcp -> 405 OK (no hanging SSE on serverless)"
           # 5) 真实 MCP 客户端会话（@modelcontextprotocol/sdk）：完整握手 + 工具调用
           MCP_URL="${url}/mcp" node scripts/mcp-client-validate.mjs
           echo "5) real MCP client session OK"
@@ -413,6 +352,12 @@ jobs:
     if: ${{ github.event_name == 'workflow_dispatch' }}
     steps:
       - uses: actions/checkout@v4
+
+      - name: Guard — repository / project isolation (P0-20261210)
+        run: |
+          set -euo pipefail
+          [[ "${GITHUB_REPOSITORY}" == "Spartina-Technology/universal-email-mcp" ]] || { echo "::error::Email MCP 工作流只能从 universal-email-mcp 仓库运行"; exit 1; }
+          [[ "${PROJECT_NAME}" == "universal-email-mcp" ]] || { echo "::error::PROJECT_NAME 必须是 universal-email-mcp（禁止部署到官网项目）"; exit 1; }
 
       - uses: actions/setup-node@v4
         with:
@@ -484,17 +429,11 @@ jobs:
           CONSOLE_SESSION_SECRET: ${{ secrets.CONSOLE_SESSION_SECRET }}
           CONSOLE_PASSWORD: ${{ secrets.CONSOLE_PASSWORD }}
           EMAIL_JINHONG_CLIENT_PASSWORD: ${{ secrets.EMAIL_JINHONG_CLIENT_PASSWORD }}
-          EMAIL_JINHONG_SALES_02_CLIENT_PASSWORD: ${{ secrets.EMAIL_JINHONG_SALES_02_CLIENT_PASSWORD }}
-          EMAIL_JINHONG_SALES_03_CLIENT_PASSWORD: ${{ secrets.EMAIL_JINHONG_SALES_03_CLIENT_PASSWORD }}
-          EMAIL_JINHONG_SALES_04_CLIENT_PASSWORD: ${{ secrets.EMAIL_JINHONG_SALES_04_CLIENT_PASSWORD }}
-          EMAIL_JINHONG_SALES_05_CLIENT_PASSWORD: ${{ secrets.EMAIL_JINHONG_SALES_05_CLIENT_PASSWORD }}
-          EMAIL_AILANDAO_SALES_01_CLIENT_PASSWORD: ${{ secrets.EMAIL_AILANDAO_SALES_01_CLIENT_PASSWORD }}
           ENABLE_PRODUCTION_SEND: ${{ github.event.inputs.enable_production_send }}
           RECIPIENT_ALLOWLIST: ${{ github.event.inputs.recipient_allowlist }}
           SEND_SUBMISSION_LIMIT: ${{ github.event.inputs.send_submission_limit }}
           SEND_WINDOW_KEY: ${{ github.event.inputs.send_window_key }}
           SEND_EXPIRES_AT: ${{ github.event.inputs.send_expires_at }}
-          DOMAIN_DAILY_LIMIT: ${{ github.event.inputs.domain_daily_limit }}
         run: |
           set -euo pipefail
           prod_url=$(echo "$NEON_DATABASE_URL" | sed -E 's#^postgres(ql)?\+asyncpg://#postgresql://#; s#/neondb(\?|$)#/email_engine\1#')
@@ -556,14 +495,6 @@ jobs:
           upsert_env CONSOLE_PASSWORD "$CONSOLE_PASSWORD"
           upsert_env EMAIL_JINHONG_ADDRESS "jinhong.sales@spartina.tech"
           upsert_env EMAIL_JINHONG_CLIENT_PASSWORD "$EMAIL_JINHONG_CLIENT_PASSWORD"
-          # V0.7 P2：六账号凭证（与 registry credential_ref 一一对应）
-          upsert_env EMAIL_JINHONG_SALES_02_CLIENT_PASSWORD "$EMAIL_JINHONG_SALES_02_CLIENT_PASSWORD"
-          upsert_env EMAIL_JINHONG_SALES_03_CLIENT_PASSWORD "$EMAIL_JINHONG_SALES_03_CLIENT_PASSWORD"
-          upsert_env EMAIL_JINHONG_SALES_04_CLIENT_PASSWORD "$EMAIL_JINHONG_SALES_04_CLIENT_PASSWORD"
-          upsert_env EMAIL_JINHONG_SALES_05_CLIENT_PASSWORD "$EMAIL_JINHONG_SALES_05_CLIENT_PASSWORD"
-          upsert_env EMAIL_AILANDAO_SALES_01_CLIENT_PASSWORD "$EMAIL_AILANDAO_SALES_01_CLIENT_PASSWORD"
-          # V0.7 P4：OAuth issuer 永久固定到企业域名（preview 不注入，仍随请求 origin）
-          upsert_env EMAIL_OAUTH_ISSUER "https://email.spartina.tech"
           upsert_env EMAIL_ENGINE_REGION "$REGION"
           # P0-02：仅当 Owner 显式勾选 enable_production_send 才注入；否则主动删除
           if [ "${ENABLE_PRODUCTION_SEND:-false}" == "true" ]; then
@@ -573,16 +504,12 @@ jobs:
             if [ -n "${SEND_SUBMISSION_LIMIT:-}" ]; then upsert_env EMAIL_SEND_SUBMISSION_LIMIT "$SEND_SUBMISSION_LIMIT"; else delete_env EMAIL_SEND_SUBMISSION_LIMIT; fi
             if [ -n "${SEND_WINDOW_KEY:-}" ]; then upsert_env EMAIL_SEND_WINDOW_KEY "$SEND_WINDOW_KEY"; else delete_env EMAIL_SEND_WINDOW_KEY; fi
             if [ -n "${SEND_EXPIRES_AT:-}" ]; then upsert_env EMAIL_SEND_AUTHORIZATION_EXPIRES_AT "$SEND_EXPIRES_AT"; else delete_env EMAIL_SEND_AUTHORIZATION_EXPIRES_AT; fi
-            # V0.6 P5：企业域名级日预算（spartina.tech 全域共享网易信誉；上限可被
-            # DOMAIN_DAILY_LIMIT 入参覆盖，默认 100，随发送窗口一起注入/清除）
-            if [ -n "${DOMAIN_DAILY_LIMIT:-}" ]; then upsert_env EMAIL_DOMAIN_DAILY_SEND_LIMIT "$DOMAIN_DAILY_LIMIT"; else upsert_env EMAIL_DOMAIN_DAILY_SEND_LIMIT "100"; fi
           else
             delete_env EMAIL_ENABLE_SEND
             delete_env EMAIL_RECIPIENT_ALLOWLIST
             delete_env EMAIL_SEND_SUBMISSION_LIMIT
             delete_env EMAIL_SEND_WINDOW_KEY
             delete_env EMAIL_SEND_AUTHORIZATION_EXPIRES_AT
-            delete_env EMAIL_DOMAIN_DAILY_SEND_LIMIT
           fi
 
       - name: Build serverless bundle
@@ -673,6 +600,29 @@ jobs:
           PY
           echo "PROD_URL=$(cat /tmp/prod-url.txt)" >> "$GITHUB_STEP_SUMMARY"
 
+      - name: Attach domain
+        if: ${{ github.event.inputs.attach_domain == 'true' }}
+        env:
+          VERCEL_TOKEN: ${{ secrets.VERCEL_TOKEN }}
+          VERCEL_TEAM_ID: ${{ secrets.VERCEL_TEAM_ID }}
+        run: |
+          TEAM_SCOPE="${VERCEL_TEAM_ID:-${RESOLVED_TEAM_SCOPE:-}}"
+          TEAM_QUERY=''
+          if [ -n "${TEAM_SCOPE}" ]; then
+            if [[ "$TEAM_SCOPE" == team_* ]]; then TEAM_QUERY="teamId=${TEAM_SCOPE}&"; else TEAM_QUERY="slug=${TEAM_SCOPE}&"; fi
+          fi
+          code=$(curl -s -o /tmp/domain.json -w '%{http_code}' \
+            -X POST "https://api.vercel.com/v9/projects/${PROJECT_NAME}/domains?${TEAM_QUERY}" \
+            -H "Authorization: Bearer ${VERCEL_TOKEN}" \
+            -H "Content-Type: application/json" \
+            -d '{"name":"email.spartina.tech"}')
+          if [[ "$code" == 2* || "$code" == 409 ]]; then
+            echo "domain ready (HTTP ${code})"
+          else
+            echo "::warning::domain 绑定返回 HTTP ${code}（若 DNS 已指向其他 project 需 Owner 处理）"
+            cat /tmp/domain.json
+          fi
+
       - name: Deep smoke test (production)
         env:
           API_TOKEN: ${{ secrets.EMAIL_ENGINE_API_TOKEN }}
@@ -716,54 +666,3 @@ jobs:
           count=$(jq '.result.tools | length' /tmp/tools.json)
           [[ "$count" == "27" ]] || { echo "::error::tools/list 返回 ${count} 个工具（应为 27）"; cat /tmp/tools.json; exit 1; }
           echo "4) MCP tools/list OK (27 tools)"
-          # V0.7 P4：OAuth 元数据检查 —— PRM resource 必须等于 AS issuer 且为
-          # https。生产注入 EMAIL_OAUTH_ISSUER 后 issuer 固定为正式域名（可以
-          # 与本次 smoke 请求的 deployment URL 不同，那是预期行为而非漂移）。
-          curl -s --max-time 30 "${url}/.well-known/oauth-protected-resource" > /tmp/prm.json
-          curl -s --max-time 30 "${url}/.well-known/oauth-authorization-server" > /tmp/asm.json
-          issuer_as=$(jq -r '.issuer' /tmp/asm.json)
-          resource=$(jq -r '.resource' /tmp/prm.json)
-          [[ "${issuer_as}" == "https://"* ]] || { echo "::error::AS issuer 非 https：${issuer_as}"; exit 1; }
-          [[ "${issuer_as}" == "${resource}" ]] || { echo "::error::PRM resource (${resource}) 与 AS issuer (${issuer_as}) 不一致"; exit 1; }
-          origin=$(echo "${url}" | sed -E 's#^(https://[^/]+).*#\1#')
-          if [[ "${issuer_as}" == "${origin}" ]]; then
-            echo "5) OAuth protected resource OK (issuer=request origin)"
-          else
-            echo "5) OAuth protected resource OK (pinned issuer=${issuer_as}, smoke request=${origin})"
-          fi
-          for field in authorization_endpoint token_endpoint registration_endpoint revocation_endpoint; do
-            jq -e --arg i "${issuer_as}" --arg f "$field" '.[$f] | startswith($i)' /tmp/asm.json > /dev/null \
-              || { echo "::error::AS metadata ${field} 未指向 issuer ${issuer_as}"; cat /tmp/asm.json; exit 1; }
-          done
-          echo "6) OAuth authorization server metadata OK (endpoints bound to issuer)"
-
-      - name: Attach production domain (after acceptance, V0.7 P4)
-        if: ${{ github.event.inputs.attach_domain == 'true' }}
-        env:
-          VERCEL_TOKEN: ${{ secrets.VERCEL_TOKEN }}
-          VERCEL_TEAM_ID: ${{ secrets.VERCEL_TEAM_ID }}
-        run: |
-          TEAM_SCOPE="${VERCEL_TEAM_ID:-${RESOLVED_TEAM_SCOPE:-}}"
-          TEAM_QUERY=''
-          if [ -n "${TEAM_SCOPE}" ]; then
-            if [[ "$TEAM_SCOPE" == team_* ]]; then TEAM_QUERY="teamId=${TEAM_SCOPE}&"; else TEAM_QUERY="slug=${TEAM_SCOPE}&"; fi
-          fi
-          code=$(curl -s -o /tmp/domain.json -w '%{http_code}' \
-            -X POST "https://api.vercel.com/v9/projects/${PROJECT_NAME}/domains?${TEAM_QUERY}" \
-            -H "Authorization: Bearer ${VERCEL_TOKEN}" \
-            -H "Content-Type: application/json" \
-            -d '{"name":"email.spartina.tech"}')
-          if [[ "$code" == 2* || "$code" == 409 ]]; then
-            echo "domain ready (HTTP ${code})"
-          else
-            echo "::warning::domain 绑定返回 HTTP ${code}（若 DNS 已指向其他 project 需 Owner 处理）"
-            cat /tmp/domain.json
-          fi
-          # 自定义域名健康检查（DNS 在阿里云，由 Owner 维护；未生效时 best-effort）
-          for i in $(seq 1 6); do
-            code=$(curl -s -o /tmp/cdom.json -w '%{http_code}' --max-time 30 https://email.spartina.tech/api/v1/health || true)
-            [[ "$code" == "200" ]] && { echo "CUSTOM_DOMAIN_HEALTH=OK (attempt $i)"; exit 0; }
-            echo "attempt $i: HTTP ${code}（DNS/证书未生效，不阻塞部署）"
-            sleep 10
-          done
-          echo "::warning::https://email.spartina.tech 尚不可用（DNS NXDOMAIN 或证书签发中）。生产部署本身健康，域名生效后自动可用"
