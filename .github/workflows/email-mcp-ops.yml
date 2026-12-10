@@ -67,4 +67,15 @@ jobs:
           EMAIL_AILANDAO_SALES_01_CLIENT_PASSWORD: ${{ secrets.EMAIL_AILANDAO_SALES_01_CLIENT_PASSWORD }}
           ACCOUNT_ID: jinhong-sales
           EMAIL_ADDR: jinhong.sales@spartina.tech
+          EV_OUT: /tmp/ev-prospects.json
+          EV_QUERIES: ${{ env.EV_QUERIES }}
         run: node "scripts/v044/${{ github.event.inputs.script }}"
+
+      - name: Upload evergreen discovery artifact
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: ev-prospects-${{ github.run_id }}
+          path: /tmp/ev-prospects.json
+          if-no-files-found: ignore
+          retention-days: 7
