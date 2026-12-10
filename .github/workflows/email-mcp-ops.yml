@@ -89,3 +89,12 @@ jobs:
           path: /tmp/ev-inbound.json
           if-no-files-found: ignore
           retention-days: 7
+
+      - name: Upload evergreen SERP artifact
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: ev-serp-${{ github.run_id }}
+          path: /tmp/ev-serp.json
+          if-no-files-found: ignore
+          retention-days: 7
