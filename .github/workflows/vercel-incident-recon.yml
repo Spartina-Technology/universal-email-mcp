@@ -1,0 +1,140 @@
+# Incident recon (P0-20261210) — READ-ONLY.
+#
+# 事故：Email Engine 被部署到官网 Vercel Project（spartina-tech），
+# www.spartina.tech 显示 Email Engine 登录页。
+#
+# 本工作流只做只读侦察，不做任何写操作：
+#   1. 列出 team 下所有 Vercel Project（id / name / 最新部署）。
+#   2. spartina-tech 项目详情：域名绑定、Git 集成、环境变量键名（不打印值）。
+#   3. 最近 15 条部署记录（state / target / git 元数据 / 创建者）。
+#   4. 官网历史部署 dpl_EHuFzzcuS7wgNDMGXpqBeuDtEzHU 状态。
+#
+# 所有 Vercel API 调用必须在 GitHub runner 上执行（本机网络无法访问 api.vercel.com）。
+name: vercel-incident-recon
+
+on:
+  workflow_dispatch:
+
+permissions: {}
+
+jobs:
+  recon:
+    name: Read-only Vercel recon
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - name: Recon
+        env:
+          VERCEL_TOKEN: ${{ secrets.VERCEL_TOKEN }}
+          WEBSITE_DPL: dpl_EHuFzzcuS7wgNDMGXpqBeuDtEzHU
+        run: |
+          set -euo pipefail
+          python3 <<'PY'
+          import json, os, urllib.request
+
+          token = os.environ['VERCEL_TOKEN']
+          website_dpl = os.environ['WEBSITE_DPL']
+
+          def api(path, method='GET'):
+              req = urllib.request.Request(
+                  f'https://api.vercel.com{path}',
+                  headers={'Authorization': f'Bearer {token}'},
+                  method=method,
+              )
+              try:
+                  with urllib.request.urlopen(req, timeout=30) as r:
+                      return r.status, json.loads(r.read())
+              except urllib.error.HTTPError as e:
+                  return e.code, json.loads(e.read() or b'{}')
+
+          print('=== 1. teams ===')
+          code, teams = api('/v2/teams')
+          print(f'HTTP {code}: ' + json.dumps([
+              {'id': t.get('id'), 'slug': t.get('slug'), 'name': t.get('name')}
+              for t in teams.get('teams', [])
+          ], ensure_ascii=False))
+
+          print('\n=== 2. all projects ===')
+          code, projects = api('/v9/projects?limit=20')
+          print(f'HTTP {code}, count={projects.get("count")}')
+          for p in projects.get('projects', []):
+              latest = (p.get('latestDeployments') or [{}])[0]
+              print(json.dumps({
+                  'id': p.get('id'), 'name': p.get('name'),
+                  'framework': p.get('framework'),
+                  'createdAt': p.get('createdAt'),
+                  'latestDeployment': {
+                      'id': latest.get('id'), 'state': latest.get('readyState'),
+                      'target': latest.get('target'), 'url': latest.get('url'),
+                      'createdAt': latest.get('createdAt'),
+                  },
+              }, ensure_ascii=False))
+
+          print('\n=== 3. spartina-tech project detail ===')
+          code, proj = api('/v9/projects/spartina-tech')
+          print(f'HTTP {code}')
+          if code == 200:
+              print(json.dumps({
+                  'id': proj.get('id'), 'name': proj.get('name'),
+                  'framework': proj.get('framework'),
+                  'productionBranch': (proj.get('link') or {}).get('productionBranch'),
+                  'link_type': (proj.get('link') or {}).get('type'),
+                  'repo': {
+                      'owner': ((proj.get('link') or {}).get('org') or ''),
+                      'repo': (proj.get('link') or {}).get('repo'),
+                      'type': (proj.get('link') or {}).get('type'),
+                  },
+                  'aliasAssigned': proj.get('aliasAssigned'),
+              }, ensure_ascii=False))
+
+          print('\n=== 3a. spartina-tech domains ===')
+          code, domains = api('/v9/projects/spartina-tech/domains')
+          print(f'HTTP {code}: ' + json.dumps([
+              {'name': d.get('name'), 'projectId': d.get('projectId'),
+               'verified': d.get('verified'), 'redirect': d.get('redirect'),
+               'redirectStatusCode': d.get('redirectStatusCode')}
+              for d in domains.get('domains', [])
+          ], ensure_ascii=False))
+
+          print('\n=== 3b. spartina-tech env keys (names only, no values) ===')
+          code, envs = api('/v9/projects/spartina-tech/env')
+          print(f'HTTP {code}: ' + json.dumps(sorted({
+              e.get('key'): e.get('target') for e in envs.get('envs', [])
+          }.items()), ensure_ascii=False))
+
+          print('\n=== 4. spartina-tech last 15 deployments ===')
+          code, deps = api('/v6/deployments?projectId=spartina-tech&limit=15&state=READY,ERROR,BUILDING,QUEUED')
+          print(f'HTTP {code}')
+          for d in deps.get('deployments', []):
+              meta = d.get('meta') or {}
+              print(json.dumps({
+                  'id': d.get('id'), 'state': d.get('readyState'),
+                  'target': d.get('target'), 'url': d.get('url'),
+                  'createdAt': d.get('createdAt'),
+                  'commit': (meta.get('githubCommitSha') or '')[:12],
+                  'ref': meta.get('githubCommitRef'),
+                  'msg': (meta.get('githubCommitMessage') or '')[:60],
+                  'user': (d.get('creator') or {}).get('username'),
+              }, ensure_ascii=False))
+
+          print('\n=== 5. website historical deployment status ===')
+          code, d = api(f'/v13/deployments/{website_dpl}')
+          print(f'HTTP {code}')
+          if code == 200:
+              meta = d.get('meta') or {}
+              print(json.dumps({
+                  'id': d.get('id'), 'state': d.get('readyState'),
+                  'target': d.get('target'), 'url': d.get('url'),
+                  'projectId': d.get('projectId'),
+                  'commit': (meta.get('githubCommitSha') or '')[:12],
+                  'ref': meta.get('githubCommitRef'),
+                  'msg': (meta.get('githubCommitMessage') or '')[:80],
+                  'createdAt': d.get('createdAt'),
+              }, ensure_ascii=False))
+
+          print('\n=== 6. universal-email-mcp project existence check ===')
+          code, p2 = api('/v9/projects/universal-email-mcp')
+          print(f'HTTP {code} (200=已存在, 404=需创建)')
+          if code == 200:
+              print(json.dumps({'id': p2.get('id'), 'name': p2.get('name')}, ensure_ascii=False))
+          PY
