@@ -53,7 +53,7 @@ for (const [path, meta] of details) {
   const name = title.split(/\s*[|\-–—]\s*/)[0].replace(/\b(manufacturer|supplier|distributor|wholesale)\b/gi, '').trim().slice(0, 90);
   // official website: europages uses /companies/.../website or external links with rel=nofollow
   const external = [...h.matchAll(/href="(https?:\/\/[^"]+)"/g)].map((m) => m[1].replace(/&amp;/g, '&'))
-    .filter((u) => !/europages|google|facebook|linkedin|youtube|twitter|instagram|cloudflare|trustpilot|microsoft|bing\.com|jsdelivr|fonts\./.test(u));
+    .filter((u) => !/europages|google|facebook|linkedin|youtube|twitter|instagram|cloudflare|trustpilot|microsoft|bing\.com|jsdelivr|fonts\.|cloudfront|visable\.com|amazonaws|s3\.|static|cdn/i.test(u));
   let site = null;
   for (const u of external) {
     try {
