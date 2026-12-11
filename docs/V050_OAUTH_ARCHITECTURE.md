@@ -45,7 +45,7 @@ ChatGPT / 任意 MCP 客户端
 | [src/auth/oauth-store.ts](../src/auth/oauth-store.ts) | 授权状态持久化（client/code/token/consent），仅存哈希；code 单次消费为事务 |
 | [src/auth/oauth-routes.ts](../src/auth/oauth-routes.ts) | 7 个 OAuth 端点 + 授权确认页 HTML + 401/403 challenge 头 |
 | [src/auth/mcp-auth.ts](../src/auth/mcp-auth.ts) | /mcp 双身份认证 + tools/call scope 强制 |
-| [api/index.ts](../../api/index.ts) | 路由接线；/mcp 先认证再转发 transport |
+| [api/index.ts](../api/index.ts) | 路由接线；/mcp 先认证再转发 transport |
 
 存储：`oauth_clients` / `oauth_auth_codes` / `oauth_tokens` / `oauth_consents`
 （SQLite 与 Neon PostgreSQL 同构，schema v5，均为幂等 IF NOT EXISTS）。

@@ -1,0 +1,82 @@
+<mxfile host="app.diagrams.net" type="device">
+  <diagram id="diagram-1" name="Vercel Isolation and MCP Auth Modes">
+    <mxGraphModel dx="1160" dy="680" grid="1" gridSize="10" guides="1" tooltips="1" connect="1" arrows="1" fold="1" page="1" pageScale="1" pageWidth="1160" pageHeight="680" background="#F7F5F0">
+      <root>
+        <mxCell id="0" />
+        <mxCell id="1" parent="0" />
+        <mxCell id="hdr_title" value="&lt;b&gt;Isolated Vercel Serverless Deployment &amp; Multi-Client Auth Boundaries&lt;/b&gt;" style="role=header;fillColor=none;strokeColor=none;fontSize=22;fontColor=#1B1E23;align=left;verticalAlign=top;" vertex="1" parent="1">
+          <mxGeometry x="30" y="18" width="1100" height="32" as="geometry" />
+        </mxCell>
+        <mxCell id="hdr_sub" value="Strict repository-to-project isolation, separate Preview/Prod Neon databases, and zero-credential previews" style="role=header;fillColor=none;strokeColor=none;fontSize=13;fontColor=#525B6B;align=left;verticalAlign=top;" vertex="1" parent="1">
+          <mxGeometry x="30" y="52" width="1100" height="22" as="geometry" />
+        </mxCell>
+        <mxCell id="z_ci" value="&lt;b&gt;01 · Build &amp; Guard CI&lt;/b&gt;" style="container=1;rounded=1;fillColor=#EEF2FF;strokeColor=#A5B4FC;strokeWidth=1.5;fontSize=15;fontColor=#3730A3;align=left;verticalAlign=top;spacingTop=10;spacingLeft=14;" vertex="1" parent="1">
+          <mxGeometry x="30" y="88" width="270" height="520" as="geometry" />
+        </mxCell>
+        <mxCell id="z_vercel" value="&lt;b&gt;02 · Isolated Vercel Project&lt;/b&gt;" style="container=1;rounded=1;fillColor=#EEF4FF;strokeColor=#93C5FD;strokeWidth=1.5;fontSize=15;fontColor=#1E3A8A;align=left;verticalAlign=top;spacingTop=10;spacingLeft=14;" vertex="1" parent="1">
+          <mxGeometry x="344" y="88" width="450" height="520" as="geometry" />
+        </mxCell>
+        <mxCell id="z_right" value="&lt;b&gt;03 · Isolation &amp; Auth&lt;/b&gt;" style="container=1;rounded=1;fillColor=#ECFDF3;strokeColor=#86EFAC;strokeWidth=1.5;fontSize=15;fontColor=#166534;align=left;verticalAlign=top;spacingTop=10;spacingLeft=14;" vertex="1" parent="1">
+          <mxGeometry x="838" y="88" width="292" height="520" as="geometry" />
+        </mxCell>
+        <mxCell id="ci1" value="&lt;b&gt;&lt;font color='#1B1E23' style='font-size:15px'&gt;esbuild Bundle Build&lt;/font&gt;&lt;/b&gt;&lt;br&gt;&lt;font color='#2E3440' style='font-size:13px'&gt;npm run build + postinstall&lt;br&gt;esbuild api/serverless.cjs&lt;br&gt;vercel.json includeFiles&lt;/font&gt;" style="rounded=1;fillColor=#FFFDF9;strokeColor=#D6D1C4;strokeWidth=1.4;accentColor=#4338CA;fontSize=13;fontColor=#2E3440;align=left;verticalAlign=top;spacingTop=11;spacingLeft=16;" vertex="1" parent="z_ci">
+          <mxGeometry x="16" y="54" width="238" height="130" as="geometry" />
+        </mxCell>
+        <mxCell id="b01" value="01" style="ellipse=1;aspect=fixed;stepBadge=1;fillColor=#4338CA;strokeColor=#FFFDF9;strokeWidth=2;fontSize=12;fontColor=#FFFDF9;fontStyle=1;" vertex="1" parent="z_ci">
+          <mxGeometry x="222" y="42" width="26" height="26" as="geometry" />
+        </mxCell>
+        <mxCell id="ci2" value="&lt;b&gt;&lt;font color='#1B1E23' style='font-size:15px'&gt;Project-ID Dual Guard&lt;/font&gt;&lt;/b&gt;&lt;br&gt;&lt;font color='#2E3440' style='font-size:13px'&gt;Checks GITHUB_REPOSITORY&lt;br&gt;&amp; PROJECT_NAME/ID&lt;br&gt;blocks cross-deploy&lt;/font&gt;" style="rounded=1;fillColor=#FFFDF9;strokeColor=#D6D1C4;strokeWidth=1.4;accentColor=#1D4ED8;fontSize=13;fontColor=#2E3440;align=left;verticalAlign=top;spacingTop=11;spacingLeft=16;" vertex="1" parent="z_ci">
+          <mxGeometry x="16" y="206" width="238" height="130" as="geometry" />
+        </mxCell>
+        <mxCell id="ci3" value="&lt;b&gt;&lt;font color='#1B1E23' style='font-size:15px'&gt;Deep Smoke &amp; CI&lt;/font&gt;&lt;/b&gt;&lt;br&gt;&lt;font color='#2E3440' style='font-size:13px'&gt;boot -&gt; health -&gt; system&lt;br&gt;MCP init + 27 tools&lt;br&gt;323 Vitest + lint green&lt;/font&gt;" style="rounded=1;fillColor=#FFFDF9;strokeColor=#D6D1C4;strokeWidth=1.4;accentColor=#15803D;fontSize=13;fontColor=#2E3440;align=left;verticalAlign=top;spacingTop=11;spacingLeft=16;" vertex="1" parent="z_ci">
+          <mxGeometry x="16" y="358" width="238" height="130" as="geometry" />
+        </mxCell>
+        <mxCell id="v_prev" value="&lt;b&gt;&lt;font color='#1B1E23' style='font-size:15px'&gt;Preview Environment (pull_request)&lt;/font&gt;&lt;/b&gt;&lt;br&gt;&lt;font color='#2E3440' style='font-size:13px'&gt;DB: EMAIL_PREVIEW_DB_URL (email_engine_preview)&lt;br&gt;ZERO EMAIL_ENABLE_SEND, ZERO mailbox creds&lt;br&gt;auto-deploys on PR for isolated smoke testing&lt;/font&gt;" style="rounded=1;fillColor=#FEF9E7;strokeColor=#FDE047;strokeWidth=1.4;accentColor=#CA8A04;fontSize=13;fontColor=#2E3440;align=left;verticalAlign=top;spacingTop=11;spacingLeft=16;" vertex="1" parent="z_vercel">
+          <mxGeometry x="16" y="54" width="418" height="130" as="geometry" />
+        </mxCell>
+        <mxCell id="b02" value="02" style="ellipse=1;aspect=fixed;stepBadge=1;fillColor=#CA8A04;strokeColor=#FFFDF9;strokeWidth=2;fontSize=12;fontColor=#FFFDF9;fontStyle=1;" vertex="1" parent="z_vercel">
+          <mxGeometry x="402" y="42" width="26" height="26" as="geometry" />
+        </mxCell>
+        <mxCell id="v_prod" value="&lt;b&gt;&lt;font color='#1B1E23' style='font-size:15px'&gt;Production (main / workflow_dispatch)&lt;/font&gt;&lt;/b&gt;&lt;br&gt;&lt;font color='#2E3440' style='font-size:13px'&gt;DB: EMAIL_ENGINE_DB_URL (email_engine)&lt;br&gt;Domain: email.spartina.tech (Bearer + OAuth)&lt;br&gt;EMAIL_ENABLE_SEND=false by default&lt;/font&gt;" style="rounded=1;fillColor=#FFFDF9;strokeColor=#D6D1C4;strokeWidth=1.4;accentColor=#1D4ED8;fontSize=13;fontColor=#2E3440;align=left;verticalAlign=top;spacingTop=11;spacingLeft=16;" vertex="1" parent="z_vercel">
+          <mxGeometry x="16" y="206" width="418" height="130" as="geometry" />
+        </mxCell>
+        <mxCell id="b03" value="03" style="ellipse=1;aspect=fixed;stepBadge=1;fillColor=#1D4ED8;strokeColor=#FFFDF9;strokeWidth=2;fontSize=12;fontColor=#FFFDF9;fontStyle=1;" vertex="1" parent="z_vercel">
+          <mxGeometry x="402" y="194" width="26" height="26" as="geometry" />
+        </mxCell>
+        <mxCell id="v_cron" value="&lt;b&gt;&lt;font color='#1B1E23' style='font-size:15px'&gt;GitHub Actions Cloud Scheduler&lt;/font&gt;&lt;/b&gt;&lt;br&gt;&lt;font color='#2E3440' style='font-size:13px'&gt;5-min sync, classify, reconcile &amp; health cron&lt;br&gt;daily report via CRON_SECRET&lt;br&gt;never writes DB URLs to GITHUB_OUTPUT&lt;/font&gt;" style="rounded=1;fillColor=#FFFDF9;strokeColor=#D6D1C4;strokeWidth=1.4;accentColor=#4338CA;fontSize=13;fontColor=#2E3440;align=left;verticalAlign=top;spacingTop=11;spacingLeft=16;" vertex="1" parent="z_vercel">
+          <mxGeometry x="16" y="358" width="418" height="130" as="geometry" />
+        </mxCell>
+        <mxCell id="a_bearer" value="&lt;b&gt;&lt;font color='#1B1E23' style='font-size:15px'&gt;Static Bearer &amp; Stdio&lt;/font&gt;&lt;/b&gt;&lt;br&gt;&lt;font color='#2E3440' style='font-size:13px'&gt;Codex / OpenCode / Scripts&lt;br&gt;Authorization: Bearer&lt;br&gt;local stdio has zero ports&lt;/font&gt;" style="rounded=1;fillColor=#FFFDF9;strokeColor=#D6D1C4;strokeWidth=1.4;accentColor=#15803D;fontSize=13;fontColor=#2E3440;align=left;verticalAlign=top;spacingTop=11;spacingLeft=16;" vertex="1" parent="z_right">
+          <mxGeometry x="16" y="54" width="260" height="130" as="geometry" />
+        </mxCell>
+        <mxCell id="a_oauth" value="&lt;b&gt;&lt;font color='#1B1E23' style='font-size:15px'&gt;OAuth 2.1 (ChatGPT)&lt;/font&gt;&lt;/b&gt;&lt;br&gt;&lt;font color='#2E3440' style='font-size:13px'&gt;RFC 9728 / 8414 / 7591&lt;br&gt;mandatory PKCE S256&lt;br&gt;read-only default grant&lt;/font&gt;" style="rounded=1;fillColor=#FFF3EC;strokeColor=#FDBA74;strokeWidth=1.4;accentColor=#EA580C;fontSize=13;fontColor=#2E3440;align=left;verticalAlign=top;spacingTop=11;spacingLeft=16;" vertex="1" parent="z_right">
+          <mxGeometry x="16" y="206" width="260" height="130" as="geometry" />
+        </mxCell>
+        <mxCell id="a_wall" value="&lt;b&gt;&lt;font color='#1B1E23' style='font-size:15px'&gt;Corporate Site Isolated&lt;/font&gt;&lt;/b&gt;&lt;br&gt;&lt;font color='#2E3440' style='font-size:13px'&gt;spartina.tech lives in a&lt;br&gt;separate Vercel project&lt;br&gt;never touched by Email CI&lt;/font&gt;" style="rounded=1;fillColor=#FEF2F2;strokeColor=#FCA5A5;strokeWidth=1.4;dashed=1;accentColor=#B91C1C;fontSize=13;fontColor=#2E3440;align=left;verticalAlign=top;spacingTop=11;spacingLeft=16;" vertex="1" parent="z_right">
+          <mxGeometry x="16" y="358" width="260" height="130" as="geometry" />
+        </mxCell>
+        <mxCell id="e1" value="" style="edgeStyle=orthogonalEdgeStyle;rounded=1;strokeColor=#CA8A04;strokeWidth=2;fontSize=13;fontColor=#1B1E23;exitX=1.0;exitY=0.5;entryX=0.0;entryY=0.5;" edge="1" parent="1" source="ci1" target="v_prev">
+          <mxGeometry relative="1" as="geometry" />
+        </mxCell>
+        <mxCell id="e2" value="" style="edgeStyle=orthogonalEdgeStyle;rounded=1;strokeColor=#1D4ED8;strokeWidth=2;fontSize=13;fontColor=#1B1E23;exitX=1.0;exitY=0.5;entryX=0.0;entryY=0.5;" edge="1" parent="1" source="ci2" target="v_prod">
+          <mxGeometry relative="1" as="geometry" />
+        </mxCell>
+        <mxCell id="e3" value="" style="edgeStyle=orthogonalEdgeStyle;rounded=1;strokeColor=#4338CA;strokeWidth=2;fontSize=13;fontColor=#1B1E23;exitX=1.0;exitY=0.5;entryX=0.0;entryY=0.5;" edge="1" parent="1" source="ci3" target="v_cron">
+          <mxGeometry relative="1" as="geometry" />
+        </mxCell>
+        <mxCell id="e4" value="" style="edgeStyle=orthogonalEdgeStyle;rounded=1;strokeColor=#15803D;strokeWidth=2;fontSize=13;fontColor=#1B1E23;exitX=1.0;exitY=0.5;entryX=0.0;entryY=0.5;" edge="1" parent="1" source="v_prev" target="a_bearer">
+          <mxGeometry relative="1" as="geometry" />
+        </mxCell>
+        <mxCell id="e5" value="" style="edgeStyle=orthogonalEdgeStyle;rounded=1;strokeColor=#EA580C;strokeWidth=2;fontSize=13;fontColor=#1B1E23;exitX=1.0;exitY=0.5;entryX=0.0;entryY=0.5;" edge="1" parent="1" source="v_prod" target="a_oauth">
+          <mxGeometry relative="1" as="geometry" />
+        </mxCell>
+        <mxCell id="e6" value="" style="edgeStyle=orthogonalEdgeStyle;rounded=1;strokeColor=#B91C1C;strokeWidth=2;fontSize=13;fontColor=#1B1E23;dashed=1;dashPattern=6 4;exitX=1.0;exitY=0.5;entryX=0.0;entryY=0.5;" edge="1" parent="1" source="v_cron" target="a_wall">
+          <mxGeometry relative="1" as="geometry" />
+        </mxCell>
+        <mxCell id="ftr_legend" value="Boundary tests in test/unit/deploy-workflow.test.ts and vercel-serverless-bundle.test.ts lock these invariants in CI." style="role=footer;rounded=1;fillColor=#EFECE4;strokeColor=#D6D1C4;fontSize=13;fontColor=#525B6B;align=left;verticalAlign=middle;spacingLeft=14;" vertex="1" parent="1">
+          <mxGeometry x="30" y="634" width="1100" height="30" as="geometry" />
+        </mxCell>
+      </root>
+    </mxGraphModel>
+  </diagram>
+</mxfile>

@@ -1,0 +1,144 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1160 680" width="1160" height="680" role="img">
+  <defs>
+    <filter id="card-shadow" x="-6%" y="-8%" width="112%" height="122%">
+      <feDropShadow dx="0" dy="2" stdDeviation="3" flood-color="#1b1e23" flood-opacity="0.06"/>
+    </filter>
+    <marker id="arrow-15803d" viewBox="0 0 10 10" refX="8.5" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M 1 1.5 L 9 5 L 1 8.5 z" fill="#15803D"/></marker>
+    <marker id="arrow-1d4ed8" viewBox="0 0 10 10" refX="8.5" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M 1 1.5 L 9 5 L 1 8.5 z" fill="#1D4ED8"/></marker>
+    <marker id="arrow-4338ca" viewBox="0 0 10 10" refX="8.5" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M 1 1.5 L 9 5 L 1 8.5 z" fill="#4338CA"/></marker>
+    <marker id="arrow-b91c1c" viewBox="0 0 10 10" refX="8.5" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M 1 1.5 L 9 5 L 1 8.5 z" fill="#B91C1C"/></marker>
+    <marker id="arrow-ca8a04" viewBox="0 0 10 10" refX="8.5" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M 1 1.5 L 9 5 L 1 8.5 z" fill="#CA8A04"/></marker>
+    <marker id="arrow-ea580c" viewBox="0 0 10 10" refX="8.5" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M 1 1.5 L 9 5 L 1 8.5 z" fill="#EA580C"/></marker>
+  </defs>
+  <rect data-role="canvas-bg" x="0" y="0" width="1160" height="680" rx="12" fill="#F7F5F0" stroke="#d6d1c4" stroke-width="1"/>
+  <g data-role="zone" data-vertex="z_in" data-bbox="30,88,1100,184">
+    <rect x="30" y="88" width="1100" height="184" rx="12" fill="#EEF4FF" stroke="#93C5FD" stroke-width="1.5"/>
+    <text x="44.0" y="111.8" text-anchor="start" font-family="'Inter', 'Noto Sans SC', 'PingFang SC', 'Microsoft YaHei', system-ui, -apple-system, sans-serif" font-size="15" font-weight="400" fill="#1E3A8A"><tspan xml:space="preserve" font-weight="700">Stage A · Read, Triage &amp; Tamper-Evident Draft (Zero External Side Effects)</tspan></text>
+  </g>
+  <g data-role="zone" data-vertex="z_send" data-bbox="30,304,720,304">
+    <rect x="30" y="304" width="720" height="304" rx="12" fill="#ECFDF3" stroke="#86EFAC" stroke-width="1.5"/>
+    <text x="44.0" y="327.8" text-anchor="start" font-family="'Inter', 'Noto Sans SC', 'PingFang SC', 'Microsoft YaHei', system-ui, -apple-system, sans-serif" font-size="15" font-weight="400" fill="#166534"><tspan xml:space="preserve" font-weight="700">Stage B · Approval &amp; Send</tspan></text>
+  </g>
+  <g data-role="zone" data-vertex="z_reject" data-bbox="786,304,344,304">
+    <rect x="786" y="304" width="344" height="304" rx="12" fill="#FEF2F2" stroke="#FCA5A5" stroke-width="1.5"/>
+    <text x="800.0" y="327.8" text-anchor="start" font-family="'Inter', 'Noto Sans SC', 'PingFang SC', 'Microsoft YaHei', system-ui, -apple-system, sans-serif" font-size="15" font-weight="400" fill="#7F1D1D"><tspan xml:space="preserve" font-weight="700">Fail-Closed Rejection Paths</tspan></text>
+  </g>
+  <g data-role="header" data-vertex="hdr_title" data-bbox="30,18,1100,32">
+    <text x="32.0" y="40.2" text-anchor="start" font-family="'Inter', 'Noto Sans SC', 'PingFang SC', 'Microsoft YaHei', system-ui, -apple-system, sans-serif" font-size="22" font-weight="400" fill="#1B1E23"><tspan xml:space="preserve" font-weight="700">Email Lifecycle — Inbound Sanitization to Single-Use Approved Send</tspan></text>
+  </g>
+  <g data-role="header" data-vertex="hdr_sub" data-bbox="30,52,1100,22">
+    <text x="32.0" y="66.0" text-anchor="start" font-family="'Inter', 'Noto Sans SC', 'PingFang SC', 'Microsoft YaHei', system-ui, -apple-system, sans-serif" font-size="13" font-weight="400" fill="#525B6B"><tspan xml:space="preserve">Worked state transitions from untrusted external mail to audited SMTP submission with fail-closed guards</tspan></text>
+  </g>
+  <g data-role="footer" data-vertex="ftr_legend" data-bbox="30,634,1100,30">
+    <rect x="30" y="634" width="1100" height="30" rx="8" fill="#EFECE4" stroke="#D6D1C4" stroke-width="1"/>
+    <text x="44.0" y="652.0" text-anchor="start" font-family="'Inter', 'Noto Sans SC', 'PingFang SC', 'Microsoft YaHei', system-ui, -apple-system, sans-serif" font-size="13" font-weight="400" fill="#525B6B"><tspan xml:space="preserve">Offline trace: run npm test or mock-accounts.json to exercise Stages 01–06 end-to-end with zero live mailbox credentials.</tspan></text>
+  </g>
+  <g data-role="card" data-vertex="s1" data-bbox="48,138,320,114">
+    <rect x="48" y="138" width="320" height="114" rx="10" fill="#FFFDF9" stroke="#D6D1C4" stroke-width="1.4" filter="url(#card-shadow)"/>
+    <rect x="49" y="146" width="4" height="98" rx="2" fill="#1D4ED8"/>
+    <text x="64.0" y="162.8" text-anchor="start" font-family="'Inter', 'Noto Sans SC', 'PingFang SC', 'Microsoft YaHei', system-ui, -apple-system, sans-serif" font-size="15" font-weight="400" fill="#2E3440"><tspan xml:space="preserve" font-weight="700" fill="#1B1E23" font-size="15">Inbound Read &amp; Sanitize</tspan></text>
+    <text x="64.0" y="181.7" text-anchor="start" font-family="'Inter', 'Noto Sans SC', 'PingFang SC', 'Microsoft YaHei', system-ui, -apple-system, sans-serif" font-size="13" font-weight="400" fill="#2E3440"><tspan xml:space="preserve" font-size="13">email_get_message strips HTML</tspan></text>
+    <text x="64.0" y="199.6" text-anchor="start" font-family="'Inter', 'Noto Sans SC', 'PingFang SC', 'Microsoft YaHei', system-ui, -apple-system, sans-serif" font-size="13" font-weight="400" fill="#2E3440"><tspan xml:space="preserve" font-size="13">tags body untrusted-external</tspan></text>
+    <text x="64.0" y="217.5" text-anchor="start" font-family="'Inter', 'Noto Sans SC', 'PingFang SC', 'Microsoft YaHei', system-ui, -apple-system, sans-serif" font-size="13" font-weight="400" fill="#2E3440"><tspan xml:space="preserve" font-size="13">returns opaque message ref</tspan></text>
+  </g>
+  <g data-role="card" data-vertex="s2" data-bbox="418,138,320,114">
+    <rect x="418" y="138" width="320" height="114" rx="10" fill="#FFFDF9" stroke="#D6D1C4" stroke-width="1.4" filter="url(#card-shadow)"/>
+    <rect x="419" y="146" width="4" height="98" rx="2" fill="#4338CA"/>
+    <text x="434.0" y="162.8" text-anchor="start" font-family="'Inter', 'Noto Sans SC', 'PingFang SC', 'Microsoft YaHei', system-ui, -apple-system, sans-serif" font-size="15" font-weight="400" fill="#2E3440"><tspan xml:space="preserve" font-weight="700" fill="#1B1E23" font-size="15">Thread &amp; Classify</tspan></text>
+    <text x="434.0" y="181.7" text-anchor="start" font-family="'Inter', 'Noto Sans SC', 'PingFang SC', 'Microsoft YaHei', system-ui, -apple-system, sans-serif" font-size="13" font-weight="400" fill="#2E3440"><tspan xml:space="preserve" font-size="13">Links Message-ID references</tspan></text>
+    <text x="434.0" y="199.6" text-anchor="start" font-family="'Inter', 'Noto Sans SC', 'PingFang SC', 'Microsoft YaHei', system-ui, -apple-system, sans-serif" font-size="13" font-weight="400" fill="#2E3440"><tspan xml:space="preserve" font-size="13">marks complete=false honestly</tspan></text>
+    <text x="434.0" y="217.5" text-anchor="start" font-family="'Inter', 'Noto Sans SC', 'PingFang SC', 'Microsoft YaHei', system-ui, -apple-system, sans-serif" font-size="13" font-weight="400" fill="#2E3440"><tspan xml:space="preserve" font-size="13">classifies intent &amp; priority</tspan></text>
+  </g>
+  <g data-role="card" data-vertex="s3" data-bbox="788,138,324,114">
+    <rect x="788" y="138" width="324" height="114" rx="10" fill="#FFFDF9" stroke="#D6D1C4" stroke-width="1.4" filter="url(#card-shadow)"/>
+    <rect x="789" y="146" width="4" height="98" rx="2" fill="#CA8A04"/>
+    <text x="804.0" y="162.8" text-anchor="start" font-family="'Inter', 'Noto Sans SC', 'PingFang SC', 'Microsoft YaHei', system-ui, -apple-system, sans-serif" font-size="15" font-weight="400" fill="#2E3440"><tspan xml:space="preserve" font-weight="700" fill="#1B1E23" font-size="15">Create Local Draft</tspan></text>
+    <text x="804.0" y="181.7" text-anchor="start" font-family="'Inter', 'Noto Sans SC', 'PingFang SC', 'Microsoft YaHei', system-ui, -apple-system, sans-serif" font-size="13" font-weight="400" fill="#2E3440"><tspan xml:space="preserve" font-size="13">email_reply / create_draft</tspan></text>
+    <text x="804.0" y="199.6" text-anchor="start" font-family="'Inter', 'Noto Sans SC', 'PingFang SC', 'Microsoft YaHei', system-ui, -apple-system, sans-serif" font-size="13" font-weight="400" fill="#2E3440"><tspan xml:space="preserve" font-size="13">saves drft_... (mode 0600)</tspan></text>
+    <text x="804.0" y="217.5" text-anchor="start" font-family="'Inter', 'Noto Sans SC', 'PingFang SC', 'Microsoft YaHei', system-ui, -apple-system, sans-serif" font-size="13" font-weight="400" fill="#2E3440"><tspan xml:space="preserve" font-size="13">computes SHA-256 body hash</tspan></text>
+  </g>
+  <g data-role="card" data-vertex="s4" data-bbox="48,354,326,112">
+    <rect x="48" y="354" width="326" height="112" rx="10" fill="#FFF3EC" stroke="#FDBA74" stroke-width="1.4" filter="url(#card-shadow)"/>
+    <rect x="49" y="362" width="4" height="96" rx="2" fill="#EA580C"/>
+    <text x="64.0" y="378.8" text-anchor="start" font-family="'Inter', 'Noto Sans SC', 'PingFang SC', 'Microsoft YaHei', system-ui, -apple-system, sans-serif" font-size="15" font-weight="400" fill="#2E3440"><tspan xml:space="preserve" font-weight="700" fill="#1B1E23" font-size="15">Human Out-of-Band Approval</tspan></text>
+    <text x="64.0" y="397.7" text-anchor="start" font-family="'Inter', 'Noto Sans SC', 'PingFang SC', 'Microsoft YaHei', system-ui, -apple-system, sans-serif" font-size="13" font-weight="400" fill="#2E3440"><tspan xml:space="preserve" font-size="13">Operator runs approve.js CLI</tspan></text>
+    <text x="64.0" y="415.6" text-anchor="start" font-family="'Inter', 'Noto Sans SC', 'PingFang SC', 'Microsoft YaHei', system-ui, -apple-system, sans-serif" font-size="13" font-weight="400" fill="#2E3440"><tspan xml:space="preserve" font-size="13">binds account + draft + SHA-256</tspan></text>
+    <text x="64.0" y="433.5" text-anchor="start" font-family="'Inter', 'Noto Sans SC', 'PingFang SC', 'Microsoft YaHei', system-ui, -apple-system, sans-serif" font-size="13" font-weight="400" fill="#2E3440"><tspan xml:space="preserve" font-size="13">stores hash only (15m TTL)</tspan></text>
+  </g>
+  <g data-role="card" data-vertex="s5" data-bbox="408,354,324,112">
+    <rect x="408" y="354" width="324" height="112" rx="10" fill="#FEF9E7" stroke="#FDE047" stroke-width="1.4" filter="url(#card-shadow)"/>
+    <rect x="409" y="362" width="4" height="96" rx="2" fill="#CA8A04"/>
+    <text x="424.0" y="378.8" text-anchor="start" font-family="'Inter', 'Noto Sans SC', 'PingFang SC', 'Microsoft YaHei', system-ui, -apple-system, sans-serif" font-size="15" font-weight="400" fill="#2E3440"><tspan xml:space="preserve" font-weight="700" fill="#1B1E23" font-size="15">SendPolicy Gate Check</tspan></text>
+    <text x="424.0" y="397.7" text-anchor="start" font-family="'Inter', 'Noto Sans SC', 'PingFang SC', 'Microsoft YaHei', system-ui, -apple-system, sans-serif" font-size="13" font-weight="400" fill="#2E3440"><tspan xml:space="preserve" font-size="13">Global EMAIL_ENABLE_SEND=true</tspan></text>
+    <text x="424.0" y="415.6" text-anchor="start" font-family="'Inter', 'Noto Sans SC', 'PingFang SC', 'Microsoft YaHei', system-ui, -apple-system, sans-serif" font-size="13" font-weight="400" fill="#2E3440"><tspan xml:space="preserve" font-size="13">account send.enabled=true</tspan></text>
+    <text x="424.0" y="433.5" text-anchor="start" font-family="'Inter', 'Noto Sans SC', 'PingFang SC', 'Microsoft YaHei', system-ui, -apple-system, sans-serif" font-size="13" font-weight="400" fill="#2E3440"><tspan xml:space="preserve" font-size="13">allowlist + rate + budget cap</tspan></text>
+  </g>
+  <g data-role="card" data-vertex="s6" data-bbox="48,494,684,96">
+    <rect x="48" y="494" width="684" height="96" rx="10" fill="#FFFDF9" stroke="#D6D1C4" stroke-width="1.4" filter="url(#card-shadow)"/>
+    <rect x="49" y="502" width="4" height="80" rx="2" fill="#15803D"/>
+    <text x="64.0" y="518.8" text-anchor="start" font-family="'Inter', 'Noto Sans SC', 'PingFang SC', 'Microsoft YaHei', system-ui, -apple-system, sans-serif" font-size="15" font-weight="400" fill="#2E3440"><tspan xml:space="preserve" font-weight="700" fill="#1B1E23" font-size="15">Burn Token -&gt; TLS SMTP -&gt; Receipt</tspan></text>
+    <text x="64.0" y="537.7" text-anchor="start" font-family="'Inter', 'Noto Sans SC', 'PingFang SC', 'Microsoft YaHei', system-ui, -apple-system, sans-serif" font-size="13" font-weight="400" fill="#2E3440"><tspan xml:space="preserve" font-size="13">Single-use token burned BEFORE SMTP attempt (failed send cannot replay)</tspan></text>
+    <text x="64.0" y="555.6" text-anchor="start" font-family="'Inter', 'Noto Sans SC', 'PingFang SC', 'Microsoft YaHei', system-ui, -apple-system, sans-serif" font-size="13" font-weight="400" fill="#2E3440"><tspan xml:space="preserve" font-size="13">TLS 465 delivery returns provider messageId + redacted audit record</tspan></text>
+  </g>
+  <g data-role="card" data-vertex="r1" data-bbox="802,354,312,112">
+    <rect x="802" y="354" width="312" height="112" rx="10" fill="#FFFDF9" stroke="#FCA5A5" stroke-width="1.4" stroke-dasharray="5 3" filter="url(#card-shadow)"/>
+    <rect x="803" y="362" width="4" height="96" rx="2" fill="#B91C1C"/>
+    <text x="818.0" y="378.8" text-anchor="start" font-family="'Inter', 'Noto Sans SC', 'PingFang SC', 'Microsoft YaHei', system-ui, -apple-system, sans-serif" font-size="15" font-weight="400" fill="#2E3440"><tspan xml:space="preserve" font-weight="700" fill="#1B1E23" font-size="15">Draft Tamper / Bad Token</tspan></text>
+    <text x="818.0" y="397.7" text-anchor="start" font-family="'Inter', 'Noto Sans SC', 'PingFang SC', 'Microsoft YaHei', system-ui, -apple-system, sans-serif" font-size="13" font-weight="400" fill="#2E3440"><tspan xml:space="preserve" font-size="13">SHA-256 mismatch, expired TTL,</tspan></text>
+    <text x="818.0" y="415.6" text-anchor="start" font-family="'Inter', 'Noto Sans SC', 'PingFang SC', 'Microsoft YaHei', system-ui, -apple-system, sans-serif" font-size="13" font-weight="400" fill="#2E3440"><tspan xml:space="preserve" font-size="13">or replayed token -&gt; rejected</tspan></text>
+    <text x="818.0" y="433.5" text-anchor="start" font-family="'Inter', 'Noto Sans SC', 'PingFang SC', 'Microsoft YaHei', system-ui, -apple-system, sans-serif" font-size="13" font-weight="400" fill="#2E3440"><tspan xml:space="preserve" font-size="13">code: APPROVAL_INVALID</tspan></text>
+  </g>
+  <g data-role="card" data-vertex="r2" data-bbox="802,488,312,102">
+    <rect x="802" y="488" width="312" height="102" rx="10" fill="#FFFDF9" stroke="#FCA5A5" stroke-width="1.4" stroke-dasharray="5 3" filter="url(#card-shadow)"/>
+    <rect x="803" y="496" width="4" height="86" rx="2" fill="#B91C1C"/>
+    <text x="818.0" y="512.8" text-anchor="start" font-family="'Inter', 'Noto Sans SC', 'PingFang SC', 'Microsoft YaHei', system-ui, -apple-system, sans-serif" font-size="15" font-weight="400" fill="#2E3440"><tspan xml:space="preserve" font-weight="700" fill="#1B1E23" font-size="15">Switch / Allowlist / Window</tspan></text>
+    <text x="818.0" y="531.7" text-anchor="start" font-family="'Inter', 'Noto Sans SC', 'PingFang SC', 'Microsoft YaHei', system-ui, -apple-system, sans-serif" font-size="13" font-weight="400" fill="#2E3440"><tspan xml:space="preserve" font-size="13">SEND_DISABLED, recipient miss,</tspan></text>
+    <text x="818.0" y="549.6" text-anchor="start" font-family="'Inter', 'Noto Sans SC', 'PingFang SC', 'Microsoft YaHei', system-ui, -apple-system, sans-serif" font-size="13" font-weight="400" fill="#2E3440"><tspan xml:space="preserve" font-size="13">or SEND_AUTHORIZATION_EXPIRED</tspan></text>
+    <text x="818.0" y="567.5" text-anchor="start" font-family="'Inter', 'Noto Sans SC', 'PingFang SC', 'Microsoft YaHei', system-ui, -apple-system, sans-serif" font-size="13" font-weight="400" fill="#2E3440"><tspan xml:space="preserve" font-size="13">halts SMTP before dial</tspan></text>
+  </g>
+  <g data-role="edge" data-edge="e1">
+    <path d="M 368.0 195.0 L 418.0 195.0" fill="none" stroke="#1D4ED8" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" marker-end="url(#arrow-1d4ed8)"/>
+  </g>
+  <g data-role="edge" data-edge="e2">
+    <path d="M 738.0 195.0 L 788.0 195.0" fill="none" stroke="#4338CA" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" marker-end="url(#arrow-4338ca)"/>
+  </g>
+  <g data-role="edge" data-edge="e3">
+    <path d="M 950.0 252.0 L 950.0 280.0 Q 950.0 288.0 942.0 288.0 L 304.0 288.0 Q 296.0 288.0 296.0 296.0 L 295.8 354.0" fill="none" stroke="#CA8A04" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" marker-end="url(#arrow-ca8a04)"/>
+  </g>
+  <g data-role="edge" data-edge="e4">
+    <path d="M 374.0 410.0 L 408.0 410.0" fill="none" stroke="#EA580C" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" marker-end="url(#arrow-ea580c)"/>
+  </g>
+  <g data-role="edge" data-edge="e5">
+    <path d="M 570.0 466.0 L 569.9 494.0" fill="none" stroke="#15803D" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" marker-end="url(#arrow-15803d)"/>
+  </g>
+  <g data-role="edge" data-edge="er1">
+    <path d="M 732.0 410.0 L 802.0 410.0" fill="none" stroke="#B91C1C" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" stroke-dasharray="6 4" marker-end="url(#arrow-b91c1c)"/>
+  </g>
+  <g data-role="edge" data-edge="er2">
+    <path d="M 732.0 542.0 L 765.5 542.0 Q 767.0 542.0 767.0 540.5 L 767.0 540.5 Q 767.0 539.0 768.5 539.0 L 802.0 539.0" fill="none" stroke="#B91C1C" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" stroke-dasharray="6 4" marker-end="url(#arrow-b91c1c)"/>
+  </g>
+  <g data-role="step-badge" data-vertex="b01" data-bbox="336,126,26,26">
+    <circle cx="349.0" cy="139.0" r="13.0" fill="#1D4ED8" stroke="#FFFDF9" stroke-width="2"/>
+    <text x="349.0" y="143.3" text-anchor="middle" font-family="'JetBrains Mono', 'Cascadia Code', 'SFMono-Regular', Consolas, ui-monospace, monospace" font-size="12" font-weight="700" fill="#FFFDF9"><tspan xml:space="preserve">01</tspan></text>
+  </g>
+  <g data-role="step-badge" data-vertex="b02" data-bbox="706,126,26,26">
+    <circle cx="719.0" cy="139.0" r="13.0" fill="#4338CA" stroke="#FFFDF9" stroke-width="2"/>
+    <text x="719.0" y="143.3" text-anchor="middle" font-family="'JetBrains Mono', 'Cascadia Code', 'SFMono-Regular', Consolas, ui-monospace, monospace" font-size="12" font-weight="700" fill="#FFFDF9"><tspan xml:space="preserve">02</tspan></text>
+  </g>
+  <g data-role="step-badge" data-vertex="b03" data-bbox="1080,126,26,26">
+    <circle cx="1093.0" cy="139.0" r="13.0" fill="#CA8A04" stroke="#FFFDF9" stroke-width="2"/>
+    <text x="1093.0" y="143.3" text-anchor="middle" font-family="'JetBrains Mono', 'Cascadia Code', 'SFMono-Regular', Consolas, ui-monospace, monospace" font-size="12" font-weight="700" fill="#FFFDF9"><tspan xml:space="preserve">03</tspan></text>
+  </g>
+  <g data-role="step-badge" data-vertex="b04" data-bbox="342,342,26,26">
+    <circle cx="355.0" cy="355.0" r="13.0" fill="#EA580C" stroke="#FFFDF9" stroke-width="2"/>
+    <text x="355.0" y="359.3" text-anchor="middle" font-family="'JetBrains Mono', 'Cascadia Code', 'SFMono-Regular', Consolas, ui-monospace, monospace" font-size="12" font-weight="700" fill="#FFFDF9"><tspan xml:space="preserve">04</tspan></text>
+  </g>
+  <g data-role="step-badge" data-vertex="b05" data-bbox="700,342,26,26">
+    <circle cx="713.0" cy="355.0" r="13.0" fill="#CA8A04" stroke="#FFFDF9" stroke-width="2"/>
+    <text x="713.0" y="359.3" text-anchor="middle" font-family="'JetBrains Mono', 'Cascadia Code', 'SFMono-Regular', Consolas, ui-monospace, monospace" font-size="12" font-weight="700" fill="#FFFDF9"><tspan xml:space="preserve">05</tspan></text>
+  </g>
+  <g data-role="step-badge" data-vertex="b06" data-bbox="700,482,26,26">
+    <circle cx="713.0" cy="495.0" r="13.0" fill="#15803D" stroke="#FFFDF9" stroke-width="2"/>
+    <text x="713.0" y="499.3" text-anchor="middle" font-family="'JetBrains Mono', 'Cascadia Code', 'SFMono-Regular', Consolas, ui-monospace, monospace" font-size="12" font-weight="700" fill="#FFFDF9"><tspan xml:space="preserve">06</tspan></text>
+  </g>
+</svg>

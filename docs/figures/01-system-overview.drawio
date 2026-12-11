@@ -1,0 +1,82 @@
+<mxfile host="app.diagrams.net" type="device">
+  <diagram id="diagram-1" name="Universal Email MCP System Overview">
+    <mxGraphModel dx="1160" dy="680" grid="1" gridSize="10" guides="1" tooltips="1" connect="1" arrows="1" fold="1" page="1" pageScale="1" pageWidth="1160" pageHeight="680" background="#F7F5F0">
+      <root>
+        <mxCell id="0" />
+        <mxCell id="1" parent="0" />
+        <mxCell id="hdr_title" value="&lt;b&gt;Universal Email MCP — 9-Tool Local Stdio vs. 27-Tool Cloud Engine&lt;/b&gt;" style="role=header;fillColor=none;strokeColor=none;fontSize=22;fontColor=#1B1E23;align=left;verticalAlign=top;" vertex="1" parent="1">
+          <mxGeometry x="30" y="18" width="1100" height="32" as="geometry" />
+        </mxCell>
+        <mxCell id="hdr_sub" value="One provider-agnostic core serving both zero-port local MCP clients and multi-account serverless operations" style="role=header;fillColor=none;strokeColor=none;fontSize=13;fontColor=#525B6B;align=left;verticalAlign=top;" vertex="1" parent="1">
+          <mxGeometry x="30" y="52" width="1100" height="22" as="geometry" />
+        </mxCell>
+        <mxCell id="zone_clients" value="&lt;b&gt;01 · AI &amp; Human Clients&lt;/b&gt;" style="container=1;rounded=1;fillColor=#FFF3EC;strokeColor=#FDBA74;strokeWidth=1.5;fontSize=15;fontColor=#9A3412;align=left;verticalAlign=top;spacingTop=10;spacingLeft=14;" vertex="1" parent="1">
+          <mxGeometry x="30" y="88" width="260" height="520" as="geometry" />
+        </mxCell>
+        <mxCell id="zone_runtime" value="&lt;b&gt;02 · Dual Runtime &amp; Policy Core&lt;/b&gt;" style="container=1;rounded=1;fillColor=#EEF4FF;strokeColor=#93C5FD;strokeWidth=1.5;fontSize=15;fontColor=#1E3A8A;align=left;verticalAlign=top;spacingTop=10;spacingLeft=14;" vertex="1" parent="1">
+          <mxGeometry x="340" y="88" width="430" height="520" as="geometry" />
+        </mxCell>
+        <mxCell id="zone_store" value="&lt;b&gt;03 · Storage &amp; Mail Providers&lt;/b&gt;" style="container=1;rounded=1;fillColor=#ECFDF3;strokeColor=#86EFAC;strokeWidth=1.5;fontSize=15;fontColor=#166534;align=left;verticalAlign=top;spacingTop=10;spacingLeft=14;" vertex="1" parent="1">
+          <mxGeometry x="820" y="88" width="310" height="520" as="geometry" />
+        </mxCell>
+        <mxCell id="c_cli" value="&lt;b&gt;&lt;font color='#1B1E23' style='font-size:15px'&gt;Local MCP Clients&lt;/font&gt;&lt;/b&gt;&lt;br&gt;&lt;font color='#2E3440' style='font-size:13px'&gt;Claude, Codex, Inspector&lt;br&gt;JSON-RPC over stdio&lt;br&gt;zero open ports&lt;/font&gt;" style="rounded=1;fillColor=#FFFDF9;strokeColor=#D6D1C4;strokeWidth=1.4;accentColor=#EA580C;fontSize=13;fontColor=#2E3440;align=left;verticalAlign=top;spacingTop=11;spacingLeft=16;" vertex="1" parent="zone_clients">
+          <mxGeometry x="16" y="54" width="228" height="130" as="geometry" />
+        </mxCell>
+        <mxCell id="c_remote" value="&lt;b&gt;&lt;font color='#1B1E23' style='font-size:15px'&gt;Remote AI Agents&lt;/font&gt;&lt;/b&gt;&lt;br&gt;&lt;font color='#2E3440' style='font-size:13px'&gt;ChatGPT (OAuth 2.1)&lt;br&gt;Codex / OpenCode&lt;br&gt;Streamable HTTP /mcp&lt;/font&gt;" style="rounded=1;fillColor=#FFFDF9;strokeColor=#D6D1C4;strokeWidth=1.4;accentColor=#EA580C;fontSize=13;fontColor=#2E3440;align=left;verticalAlign=top;spacingTop=11;spacingLeft=16;" vertex="1" parent="zone_clients">
+          <mxGeometry x="16" y="206" width="228" height="130" as="geometry" />
+        </mxCell>
+        <mxCell id="c_console" value="&lt;b&gt;&lt;font color='#1B1E23' style='font-size:15px'&gt;Operator Console&lt;/font&gt;&lt;/b&gt;&lt;br&gt;&lt;font color='#2E3440' style='font-size:13px'&gt;Web /console/login UI&lt;br&gt;approve.js CLI tool&lt;br&gt;REST /api/v1/* health&lt;/font&gt;" style="rounded=1;fillColor=#FFFDF9;strokeColor=#D6D1C4;strokeWidth=1.4;accentColor=#CA8A04;fontSize=13;fontColor=#2E3440;align=left;verticalAlign=top;spacingTop=11;spacingLeft=16;" vertex="1" parent="zone_clients">
+          <mxGeometry x="16" y="358" width="228" height="130" as="geometry" />
+        </mxCell>
+        <mxCell id="c_local9" value="&lt;b&gt;&lt;font color='#1B1E23' style='font-size:15px'&gt;Local Stdio Server (9 Tools)&lt;/font&gt;&lt;/b&gt;&lt;br&gt;&lt;font color='#2E3440' style='font-size:13px'&gt;dist/index.js: accounts, folders, list,&lt;br&gt;search, read, thread, draft, reply, send&lt;br&gt;file-backed 0600 drafts &amp; approvals&lt;/font&gt;" style="rounded=1;fillColor=#FFFDF9;strokeColor=#D6D1C4;strokeWidth=1.4;accentColor=#1D4ED8;fontSize=13;fontColor=#2E3440;align=left;verticalAlign=top;spacingTop=11;spacingLeft=16;" vertex="1" parent="zone_runtime">
+          <mxGeometry x="16" y="54" width="398" height="130" as="geometry" />
+        </mxCell>
+        <mxCell id="b01" value="01" style="ellipse=1;aspect=fixed;stepBadge=1;fillColor=#1D4ED8;strokeColor=#FFFDF9;strokeWidth=2;fontSize=12;fontColor=#FFFDF9;fontStyle=1;" vertex="1" parent="zone_runtime">
+          <mxGeometry x="382" y="42" width="26" height="26" as="geometry" />
+        </mxCell>
+        <mxCell id="c_cloud27" value="&lt;b&gt;&lt;font color='#1B1E23' style='font-size:15px'&gt;Cloud Email Engine (27 Tools)&lt;/font&gt;&lt;/b&gt;&lt;br&gt;&lt;font color='#2E3440' style='font-size:13px'&gt;api/serverless.cjs + REST + OAuth 2.1&lt;br&gt;mailbox ops, triage, outbox queue, jobs,&lt;br&gt;attachments, send-budget &amp; reports&lt;/font&gt;" style="rounded=1;fillColor=#FFFDF9;strokeColor=#D6D1C4;strokeWidth=1.4;accentColor=#4338CA;fontSize=13;fontColor=#2E3440;align=left;verticalAlign=top;spacingTop=11;spacingLeft=16;" vertex="1" parent="zone_runtime">
+          <mxGeometry x="16" y="206" width="398" height="130" as="geometry" />
+        </mxCell>
+        <mxCell id="b02" value="02" style="ellipse=1;aspect=fixed;stepBadge=1;fillColor=#4338CA;strokeColor=#FFFDF9;strokeWidth=2;fontSize=12;fontColor=#FFFDF9;fontStyle=1;" vertex="1" parent="zone_runtime">
+          <mxGeometry x="382" y="194" width="26" height="26" as="geometry" />
+        </mxCell>
+        <mxCell id="c_policy" value="&lt;b&gt;&lt;font color='#1B1E23' style='font-size:15px'&gt;Shared SendPolicy &amp; Security Guard&lt;/font&gt;&lt;/b&gt;&lt;br&gt;&lt;font color='#2E3440' style='font-size:13px'&gt;EMAIL_ENABLE_SEND=false default + per-&lt;br&gt;account flag, allowlist, rate/budget cap,&lt;br&gt;SSRF block, HTML sanitizer, redaction&lt;/font&gt;" style="rounded=1;fillColor=#FEF9E7;strokeColor=#FDE047;strokeWidth=1.4;accentColor=#CA8A04;fontSize=13;fontColor=#2E3440;align=left;verticalAlign=top;spacingTop=11;spacingLeft=16;" vertex="1" parent="zone_runtime">
+          <mxGeometry x="16" y="358" width="398" height="130" as="geometry" />
+        </mxCell>
+        <mxCell id="b03" value="03" style="ellipse=1;aspect=fixed;stepBadge=1;fillColor=#CA8A04;strokeColor=#FFFDF9;strokeWidth=2;fontSize=12;fontColor=#FFFDF9;fontStyle=1;" vertex="1" parent="zone_runtime">
+          <mxGeometry x="382" y="346" width="26" height="26" as="geometry" />
+        </mxCell>
+        <mxCell id="c_localdb" value="&lt;b&gt;&lt;font color='#1B1E23' style='font-size:15px'&gt;Local Store &amp; Mock&lt;/font&gt;&lt;/b&gt;&lt;br&gt;&lt;font color='#2E3440' style='font-size:13px'&gt;node:sqlite / 0600 JSON&lt;br&gt;in-memory IMAP/SMTP fakes&lt;br&gt;323 offline Vitest tests&lt;/font&gt;" style="rounded=1;fillColor=#FFFDF9;strokeColor=#D6D1C4;strokeWidth=1.4;accentColor=#15803D;fontSize=13;fontColor=#2E3440;align=left;verticalAlign=top;spacingTop=11;spacingLeft=16;" vertex="1" parent="zone_store">
+          <mxGeometry x="16" y="54" width="278" height="130" as="geometry" />
+        </mxCell>
+        <mxCell id="c_neon" value="&lt;b&gt;&lt;font color='#1B1E23' style='font-size:15px'&gt;Neon Postgres (Cloud DB)&lt;/font&gt;&lt;/b&gt;&lt;br&gt;&lt;font color='#2E3440' style='font-size:13px'&gt;Isolated prod / preview DBs&lt;br&gt;durable outbox, OAuth,&lt;br&gt;audit log &amp; budget cap&lt;/font&gt;" style="rounded=1;fillColor=#FFFDF9;strokeColor=#D6D1C4;strokeWidth=1.4;accentColor=#15803D;fontSize=13;fontColor=#2E3440;align=left;verticalAlign=top;spacingTop=11;spacingLeft=16;" vertex="1" parent="zone_store">
+          <mxGeometry x="16" y="206" width="278" height="130" as="geometry" />
+        </mxCell>
+        <mxCell id="c_smtp" value="&lt;b&gt;&lt;font color='#1B1E23' style='font-size:15px'&gt;Generic IMAP / SMTP&lt;/font&gt;&lt;/b&gt;&lt;br&gt;&lt;font color='#2E3440' style='font-size:13px'&gt;TLS 993/465: NetEase, QQ,&lt;br&gt;Alibaba, Tencent Exmail,&lt;br&gt;custom (Gmail/Graph stub)&lt;/font&gt;" style="rounded=1;fillColor=#FFFDF9;strokeColor=#D6D1C4;strokeWidth=1.4;accentColor=#15803D;fontSize=13;fontColor=#2E3440;align=left;verticalAlign=top;spacingTop=11;spacingLeft=16;" vertex="1" parent="zone_store">
+          <mxGeometry x="16" y="358" width="278" height="130" as="geometry" />
+        </mxCell>
+        <mxCell id="e1" value="" style="edgeStyle=orthogonalEdgeStyle;rounded=1;strokeColor=#EA580C;strokeWidth=2;fontSize=13;fontColor=#1B1E23;exitX=1.0;exitY=0.5;entryX=0.0;entryY=0.5;" edge="1" parent="1" source="c_cli" target="c_local9">
+          <mxGeometry relative="1" as="geometry" />
+        </mxCell>
+        <mxCell id="e2" value="" style="edgeStyle=orthogonalEdgeStyle;rounded=1;strokeColor=#4338CA;strokeWidth=2;fontSize=13;fontColor=#1B1E23;exitX=1.0;exitY=0.5;entryX=0.0;entryY=0.5;" edge="1" parent="1" source="c_remote" target="c_cloud27">
+          <mxGeometry relative="1" as="geometry" />
+        </mxCell>
+        <mxCell id="e3" value="" style="edgeStyle=orthogonalEdgeStyle;rounded=1;strokeColor=#CA8A04;strokeWidth=2;fontSize=13;fontColor=#1B1E23;exitX=1.0;exitY=0.5;entryX=0.0;entryY=0.5;" edge="1" parent="1" source="c_console" target="c_policy">
+          <mxGeometry relative="1" as="geometry" />
+        </mxCell>
+        <mxCell id="e4" value="" style="edgeStyle=orthogonalEdgeStyle;rounded=1;strokeColor=#15803D;strokeWidth=2;fontSize=13;fontColor=#1B1E23;exitX=1.0;exitY=0.5;entryX=0.0;entryY=0.5;" edge="1" parent="1" source="c_local9" target="c_localdb">
+          <mxGeometry relative="1" as="geometry" />
+        </mxCell>
+        <mxCell id="e5" value="" style="edgeStyle=orthogonalEdgeStyle;rounded=1;strokeColor=#15803D;strokeWidth=2;fontSize=13;fontColor=#1B1E23;exitX=1.0;exitY=0.5;entryX=0.0;entryY=0.5;" edge="1" parent="1" source="c_cloud27" target="c_neon">
+          <mxGeometry relative="1" as="geometry" />
+        </mxCell>
+        <mxCell id="e6" value="" style="edgeStyle=orthogonalEdgeStyle;rounded=1;strokeColor=#15803D;strokeWidth=2;fontSize=13;fontColor=#1B1E23;exitX=1.0;exitY=0.5;entryX=0.0;entryY=0.5;" edge="1" parent="1" source="c_policy" target="c_smtp">
+          <mxGeometry relative="1" as="geometry" />
+        </mxCell>
+        <mxCell id="ftr_legend" value="Both surfaces share src/core/policy.ts and src/providers/imap-smtp/ — zero vendor lock-in and send disabled by default." style="role=footer;rounded=1;fillColor=#EFECE4;strokeColor=#D6D1C4;fontSize=13;fontColor=#525B6B;align=left;verticalAlign=middle;spacingLeft=14;" vertex="1" parent="1">
+          <mxGeometry x="30" y="634" width="1100" height="30" as="geometry" />
+        </mxCell>
+      </root>
+    </mxGraphModel>
+  </diagram>
+</mxfile>
