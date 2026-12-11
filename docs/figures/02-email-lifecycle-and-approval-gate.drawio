@@ -1,0 +1,96 @@
+<mxfile host="app.diagrams.net" type="device">
+  <diagram id="diagram-1" name="Email Lifecycle and Approval Gate">
+    <mxGraphModel dx="1160" dy="680" grid="1" gridSize="10" guides="1" tooltips="1" connect="1" arrows="1" fold="1" page="1" pageScale="1" pageWidth="1160" pageHeight="680" background="#F7F5F0">
+      <root>
+        <mxCell id="0" />
+        <mxCell id="1" parent="0" />
+        <mxCell id="hdr_title" value="&lt;b&gt;Email Lifecycle — Inbound Sanitization to Single-Use Approved Send&lt;/b&gt;" style="role=header;fillColor=none;strokeColor=none;fontSize=22;fontColor=#1B1E23;align=left;verticalAlign=top;" vertex="1" parent="1">
+          <mxGeometry x="30" y="18" width="1100" height="32" as="geometry" />
+        </mxCell>
+        <mxCell id="hdr_sub" value="Worked state transitions from untrusted external mail to audited SMTP submission with fail-closed guards" style="role=header;fillColor=none;strokeColor=none;fontSize=13;fontColor=#525B6B;align=left;verticalAlign=top;" vertex="1" parent="1">
+          <mxGeometry x="30" y="52" width="1100" height="22" as="geometry" />
+        </mxCell>
+        <mxCell id="z_in" value="&lt;b&gt;Stage A · Read, Triage &amp; Tamper-Evident Draft (Zero External Side Effects)&lt;/b&gt;" style="container=1;rounded=1;fillColor=#EEF4FF;strokeColor=#93C5FD;strokeWidth=1.5;fontSize=15;fontColor=#1E3A8A;align=left;verticalAlign=top;spacingTop=10;spacingLeft=14;" vertex="1" parent="1">
+          <mxGeometry x="30" y="88" width="1100" height="184" as="geometry" />
+        </mxCell>
+        <mxCell id="z_send" value="&lt;b&gt;Stage B · Approval &amp; Send&lt;/b&gt;" style="container=1;rounded=1;fillColor=#ECFDF3;strokeColor=#86EFAC;strokeWidth=1.5;fontSize=15;fontColor=#166534;align=left;verticalAlign=top;spacingTop=10;spacingLeft=14;" vertex="1" parent="1">
+          <mxGeometry x="30" y="304" width="720" height="304" as="geometry" />
+        </mxCell>
+        <mxCell id="z_reject" value="&lt;b&gt;Fail-Closed Rejection Paths&lt;/b&gt;" style="container=1;rounded=1;fillColor=#FEF2F2;strokeColor=#FCA5A5;strokeWidth=1.5;fontSize=15;fontColor=#7F1D1D;align=left;verticalAlign=top;spacingTop=10;spacingLeft=14;" vertex="1" parent="1">
+          <mxGeometry x="786" y="304" width="344" height="304" as="geometry" />
+        </mxCell>
+        <mxCell id="s1" value="&lt;b&gt;&lt;font color='#1B1E23' style='font-size:15px'&gt;Inbound Read &amp; Sanitize&lt;/font&gt;&lt;/b&gt;&lt;br&gt;&lt;font color='#2E3440' style='font-size:13px'&gt;email_get_message strips HTML&lt;br&gt;tags body untrusted-external&lt;br&gt;returns opaque message ref&lt;/font&gt;" style="rounded=1;fillColor=#FFFDF9;strokeColor=#D6D1C4;strokeWidth=1.4;accentColor=#1D4ED8;fontSize=13;fontColor=#2E3440;align=left;verticalAlign=top;spacingTop=11;spacingLeft=16;" vertex="1" parent="z_in">
+          <mxGeometry x="18" y="50" width="320" height="114" as="geometry" />
+        </mxCell>
+        <mxCell id="b01" value="01" style="ellipse=1;aspect=fixed;stepBadge=1;fillColor=#1D4ED8;strokeColor=#FFFDF9;strokeWidth=2;fontSize=12;fontColor=#FFFDF9;fontStyle=1;" vertex="1" parent="z_in">
+          <mxGeometry x="306" y="38" width="26" height="26" as="geometry" />
+        </mxCell>
+        <mxCell id="s2" value="&lt;b&gt;&lt;font color='#1B1E23' style='font-size:15px'&gt;Thread &amp; Classify&lt;/font&gt;&lt;/b&gt;&lt;br&gt;&lt;font color='#2E3440' style='font-size:13px'&gt;Links Message-ID references&lt;br&gt;marks complete=false honestly&lt;br&gt;classifies intent &amp; priority&lt;/font&gt;" style="rounded=1;fillColor=#FFFDF9;strokeColor=#D6D1C4;strokeWidth=1.4;accentColor=#4338CA;fontSize=13;fontColor=#2E3440;align=left;verticalAlign=top;spacingTop=11;spacingLeft=16;" vertex="1" parent="z_in">
+          <mxGeometry x="388" y="50" width="320" height="114" as="geometry" />
+        </mxCell>
+        <mxCell id="b02" value="02" style="ellipse=1;aspect=fixed;stepBadge=1;fillColor=#4338CA;strokeColor=#FFFDF9;strokeWidth=2;fontSize=12;fontColor=#FFFDF9;fontStyle=1;" vertex="1" parent="z_in">
+          <mxGeometry x="676" y="38" width="26" height="26" as="geometry" />
+        </mxCell>
+        <mxCell id="s3" value="&lt;b&gt;&lt;font color='#1B1E23' style='font-size:15px'&gt;Create Local Draft&lt;/font&gt;&lt;/b&gt;&lt;br&gt;&lt;font color='#2E3440' style='font-size:13px'&gt;email_reply / create_draft&lt;br&gt;saves drft_... (mode 0600)&lt;br&gt;computes SHA-256 body hash&lt;/font&gt;" style="rounded=1;fillColor=#FFFDF9;strokeColor=#D6D1C4;strokeWidth=1.4;accentColor=#CA8A04;fontSize=13;fontColor=#2E3440;align=left;verticalAlign=top;spacingTop=11;spacingLeft=16;" vertex="1" parent="z_in">
+          <mxGeometry x="758" y="50" width="324" height="114" as="geometry" />
+        </mxCell>
+        <mxCell id="b03" value="03" style="ellipse=1;aspect=fixed;stepBadge=1;fillColor=#CA8A04;strokeColor=#FFFDF9;strokeWidth=2;fontSize=12;fontColor=#FFFDF9;fontStyle=1;" vertex="1" parent="z_in">
+          <mxGeometry x="1050" y="38" width="26" height="26" as="geometry" />
+        </mxCell>
+        <mxCell id="s4" value="&lt;b&gt;&lt;font color='#1B1E23' style='font-size:15px'&gt;Human Out-of-Band Approval&lt;/font&gt;&lt;/b&gt;&lt;br&gt;&lt;font color='#2E3440' style='font-size:13px'&gt;Operator runs approve.js CLI&lt;br&gt;binds account + draft + SHA-256&lt;br&gt;stores hash only (15m TTL)&lt;/font&gt;" style="rounded=1;fillColor=#FFF3EC;strokeColor=#FDBA74;strokeWidth=1.4;accentColor=#EA580C;fontSize=13;fontColor=#2E3440;align=left;verticalAlign=top;spacingTop=11;spacingLeft=16;" vertex="1" parent="z_send">
+          <mxGeometry x="18" y="50" width="326" height="112" as="geometry" />
+        </mxCell>
+        <mxCell id="b04" value="04" style="ellipse=1;aspect=fixed;stepBadge=1;fillColor=#EA580C;strokeColor=#FFFDF9;strokeWidth=2;fontSize=12;fontColor=#FFFDF9;fontStyle=1;" vertex="1" parent="z_send">
+          <mxGeometry x="312" y="38" width="26" height="26" as="geometry" />
+        </mxCell>
+        <mxCell id="s5" value="&lt;b&gt;&lt;font color='#1B1E23' style='font-size:15px'&gt;SendPolicy Gate Check&lt;/font&gt;&lt;/b&gt;&lt;br&gt;&lt;font color='#2E3440' style='font-size:13px'&gt;Global EMAIL_ENABLE_SEND=true&lt;br&gt;account send.enabled=true&lt;br&gt;allowlist + rate + budget cap&lt;/font&gt;" style="rounded=1;fillColor=#FEF9E7;strokeColor=#FDE047;strokeWidth=1.4;accentColor=#CA8A04;fontSize=13;fontColor=#2E3440;align=left;verticalAlign=top;spacingTop=11;spacingLeft=16;" vertex="1" parent="z_send">
+          <mxGeometry x="378" y="50" width="324" height="112" as="geometry" />
+        </mxCell>
+        <mxCell id="b05" value="05" style="ellipse=1;aspect=fixed;stepBadge=1;fillColor=#CA8A04;strokeColor=#FFFDF9;strokeWidth=2;fontSize=12;fontColor=#FFFDF9;fontStyle=1;" vertex="1" parent="z_send">
+          <mxGeometry x="670" y="38" width="26" height="26" as="geometry" />
+        </mxCell>
+        <mxCell id="s6" value="&lt;b&gt;&lt;font color='#1B1E23' style='font-size:15px'&gt;Burn Token -&gt; TLS SMTP -&gt; Receipt&lt;/font&gt;&lt;/b&gt;&lt;br&gt;&lt;font color='#2E3440' style='font-size:13px'&gt;Single-use token burned BEFORE SMTP attempt (failed send cannot replay)&lt;br&gt;TLS 465 delivery returns provider messageId + redacted audit record&lt;/font&gt;" style="rounded=1;fillColor=#FFFDF9;strokeColor=#D6D1C4;strokeWidth=1.4;accentColor=#15803D;fontSize=13;fontColor=#2E3440;align=left;verticalAlign=top;spacingTop=11;spacingLeft=16;" vertex="1" parent="z_send">
+          <mxGeometry x="18" y="190" width="684" height="96" as="geometry" />
+        </mxCell>
+        <mxCell id="b06" value="06" style="ellipse=1;aspect=fixed;stepBadge=1;fillColor=#15803D;strokeColor=#FFFDF9;strokeWidth=2;fontSize=12;fontColor=#FFFDF9;fontStyle=1;" vertex="1" parent="z_send">
+          <mxGeometry x="670" y="178" width="26" height="26" as="geometry" />
+        </mxCell>
+        <mxCell id="r1" value="&lt;b&gt;&lt;font color='#1B1E23' style='font-size:15px'&gt;Draft Tamper / Bad Token&lt;/font&gt;&lt;/b&gt;&lt;br&gt;&lt;font color='#2E3440' style='font-size:13px'&gt;SHA-256 mismatch, expired TTL,&lt;br&gt;or replayed token -&gt; rejected&lt;br&gt;code: APPROVAL_INVALID&lt;/font&gt;" style="rounded=1;fillColor=#FFFDF9;strokeColor=#FCA5A5;strokeWidth=1.4;dashed=1;accentColor=#B91C1C;fontSize=13;fontColor=#2E3440;align=left;verticalAlign=top;spacingTop=11;spacingLeft=16;" vertex="1" parent="z_reject">
+          <mxGeometry x="16" y="50" width="312" height="112" as="geometry" />
+        </mxCell>
+        <mxCell id="r2" value="&lt;b&gt;&lt;font color='#1B1E23' style='font-size:15px'&gt;Switch / Allowlist / Window&lt;/font&gt;&lt;/b&gt;&lt;br&gt;&lt;font color='#2E3440' style='font-size:13px'&gt;SEND_DISABLED, recipient miss,&lt;br&gt;or SEND_AUTHORIZATION_EXPIRED&lt;br&gt;halts SMTP before dial&lt;/font&gt;" style="rounded=1;fillColor=#FFFDF9;strokeColor=#FCA5A5;strokeWidth=1.4;dashed=1;accentColor=#B91C1C;fontSize=13;fontColor=#2E3440;align=left;verticalAlign=top;spacingTop=11;spacingLeft=16;" vertex="1" parent="z_reject">
+          <mxGeometry x="16" y="184" width="312" height="102" as="geometry" />
+        </mxCell>
+        <mxCell id="e1" value="" style="edgeStyle=orthogonalEdgeStyle;rounded=1;strokeColor=#1D4ED8;strokeWidth=2;fontSize=13;fontColor=#1B1E23;exitX=1.0;exitY=0.5;entryX=0.0;entryY=0.5;" edge="1" parent="1" source="s1" target="s2">
+          <mxGeometry relative="1" as="geometry" />
+        </mxCell>
+        <mxCell id="e2" value="" style="edgeStyle=orthogonalEdgeStyle;rounded=1;strokeColor=#4338CA;strokeWidth=2;fontSize=13;fontColor=#1B1E23;exitX=1.0;exitY=0.5;entryX=0.0;entryY=0.5;" edge="1" parent="1" source="s2" target="s3">
+          <mxGeometry relative="1" as="geometry" />
+        </mxCell>
+        <mxCell id="e3" value="" style="edgeStyle=orthogonalEdgeStyle;rounded=1;strokeColor=#CA8A04;strokeWidth=2;fontSize=13;fontColor=#1B1E23;exitX=0.5;exitY=1.0;entryX=0.76;entryY=0.0;" edge="1" parent="1" source="s3" target="s4">
+          <mxGeometry relative="1" as="geometry">
+            <Array as="points">
+              <mxPoint x="950" y="288" />
+              <mxPoint x="296" y="288" />
+            </Array>
+          </mxGeometry>
+        </mxCell>
+        <mxCell id="e4" value="" style="edgeStyle=orthogonalEdgeStyle;rounded=1;strokeColor=#EA580C;strokeWidth=2;fontSize=13;fontColor=#1B1E23;exitX=1.0;exitY=0.5;entryX=0.0;entryY=0.5;" edge="1" parent="1" source="s4" target="s5">
+          <mxGeometry relative="1" as="geometry" />
+        </mxCell>
+        <mxCell id="e5" value="" style="edgeStyle=orthogonalEdgeStyle;rounded=1;strokeColor=#15803D;strokeWidth=2;fontSize=13;fontColor=#1B1E23;exitX=0.5;exitY=1.0;entryX=0.763;entryY=0.0;" edge="1" parent="1" source="s5" target="s6">
+          <mxGeometry relative="1" as="geometry" />
+        </mxCell>
+        <mxCell id="er1" value="" style="edgeStyle=orthogonalEdgeStyle;rounded=1;strokeColor=#B91C1C;strokeWidth=2;fontSize=13;fontColor=#1B1E23;dashed=1;dashPattern=6 4;exitX=1.0;exitY=0.5;entryX=0.0;entryY=0.5;" edge="1" parent="1" source="s5" target="r1">
+          <mxGeometry relative="1" as="geometry" />
+        </mxCell>
+        <mxCell id="er2" value="" style="edgeStyle=orthogonalEdgeStyle;rounded=1;strokeColor=#B91C1C;strokeWidth=2;fontSize=13;fontColor=#1B1E23;dashed=1;dashPattern=6 4;exitX=1.0;exitY=0.5;entryX=0.0;entryY=0.5;" edge="1" parent="1" source="s6" target="r2">
+          <mxGeometry relative="1" as="geometry" />
+        </mxCell>
+        <mxCell id="ftr_legend" value="Offline trace: run npm test or mock-accounts.json to exercise Stages 01–06 end-to-end with zero live mailbox credentials." style="role=footer;rounded=1;fillColor=#EFECE4;strokeColor=#D6D1C4;fontSize=13;fontColor=#525B6B;align=left;verticalAlign=middle;spacingLeft=14;" vertex="1" parent="1">
+          <mxGeometry x="30" y="634" width="1100" height="30" as="geometry" />
+        </mxCell>
+      </root>
+    </mxGraphModel>
+  </diagram>
+</mxfile>

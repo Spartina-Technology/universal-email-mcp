@@ -1,60 +1,66 @@
-# universal-email-mcp（中文使用说明）
+# universal-email-mcp
 
-一个与邮箱服务商无关、支持多账号的 [Model Context Protocol](https://modelcontextprotocol.io) 邮件服务器。v0.1.0 通过通用 IMAP/SMTP 适配器工作，核心模块中不包含任何特定厂商的硬编码逻辑。
+一个供应商无关、支持多账号的 [Model Context Protocol (MCP)](https://modelcontextprotocol.io) 邮件服务器与云端邮件引擎，面向 AI Agent 提供邮件读取、搜索、会话还原、分类整理与本地草稿能力，并将所有外发动作严格置于策略开关与人工一次性审批令牌之后。同一套 TypeScript 核心（`Node >= 22.5`）同时驱动 **9 工具本地 stdio 模式** 与 **27 工具云端 Streamable HTTP 引擎**，默认关闭外发并内置完全离线的 Mock 邮箱测试套件。
 
-> **状态：v0.1.0。** 模拟测试已全部通过，但尚未对任何真实邮箱服务商完成线上验证。详见 [docs/provider-compatibility.md](docs/provider-compatibility.md)。模拟测试不代表真实邮箱验证通过。
+[系统总览](#1-系统总览) · [离线快速体验](#2-离线全流程实操本地-stdio) · [9 工具 vs 27 工具](#3-本地-stdio-9-工具与云端-http-27-工具对比) · [审批与安全边界](#4-邮件生命周期与默认拒绝安全模型) · [云端部署与隔离](#5-云端部署oauth-21-与-vercel-隔离) · [配置与邮箱预设](#6-配置项与邮箱服务商预设) · [English README](README.md) · [架构深度指南](docs/ARCHITECTURE-BLOG.md)
 
-## 功能
+---
 
-- 9 个 MCP 工具：账号列表、文件夹列表、邮件列表、搜索、读取单封邮件、尽力还原会话、创建草稿、回复、发送草稿。
-- 单进程多账号，账号之间严格隔离；所有消息引用只通过创建它的账号解析。
-- 通用 IMAP/SMTP 适配器，内置网易企业邮箱、阿里企业邮箱、腾讯企业邮箱、QQ 邮箱、163、126 和自定义服务器预设。
-- 草稿保存在本地（`0600` 权限 + 内容哈希防篡改），不会写入服务商草稿箱。
-- **发送默认关闭。** 必须同时满足全局开关、账号级开关，并由人类在独立终端生成一次性审批令牌，才能发送。
-- TLS 默认开启；993/465 禁止明文；阻断云元数据地址和私网地址；过滤 CRLF/邮件头注入；严格参数校验；限制正文大小；日志与错误信息脱敏；对不可信 HTML 做保守清理。
-- 内置两个模拟邮箱账号，无需网络和真实凭据即可验收全部工具。
-- 已为 Gmail API 与 Microsoft Graph 预留独立适配器接口，当前调用会返回 `PROVIDER_NOT_IMPLEMENTED`。
+## 1. 系统总览
 
-## 环境要求
+`universal-email-mcp` 将**客户端传输层**、**统一发送策略引擎（`SendPolicy`）**与**标准 IMAP/SMTP 传输层**解耦，在同一代码库中提供零端口本地 stdio 与多账号云端 Serverless 两种运行形态：
 
-- Node.js >= 22.5（本地 SQLite 存储依赖内置 node:sqlite）
-- npm 10+
-- 真实邮箱需要 IMAP/SMTP 服务，以及授权码/应用专用密码
+![Universal Email MCP System Overview](docs/figures/01-system-overview.svg)
 
-## 使用模拟邮箱快速开始
+*图 1 — 双运行形态总览：本地零端口 stdio MCP（`9` 工具）与独立 Vercel + Neon 云端引擎（`27` 工具）共享 `src/core/policy.ts` 与 `src/providers/imap-smtp/`（[可编辑 `.drawio` 源文件](docs/figures/01-system-overview.drawio)）。*
+
+### 核心能力
+
+- **本地 stdio MCP（`dist/index.js`，9 个工具）**：无需开放监听端口，采用内置 `node:sqlite` 与 `0600` 本地草稿/审批台账，支持 Mock 邮箱零凭证演练，外发必须通过独立终端的 `dist/cli/approve.js` 签发审批令牌。
+- **云端邮件引擎（`api/serverless.cjs`，27 个工具）**：提供 Streamable HTTP `/mcp`、REST `/api/v1/*`、密码保护的管理控制台（`/console/login`）、持久化发件队列、邮件分类整理、定时任务同步以及 Neon Postgres 存储。
+- **通用 IMAP/SMTP 适配**：默认强制 TLS（`993`/`465`），内置网易企业邮、阿里企业邮、腾讯企业邮、QQ 邮箱、163、126 及自定义服务器预设。Gmail API 与 Microsoft Graph 预留了独立接口，当前返回 `PROVIDER_NOT_IMPLEMENTED`。
+- **完整离线测试保障**：`323` 项 Vitest 单元与集成测试全部运行于内存级 IMAP/SMTP 模拟桩与 Mock 邮箱之上，零外部网络请求即可验证策略门禁、OAuth 2.1 与 Vercel 打包约束。
+
+---
+
+## 2. 离线全流程实操（本地 stdio）
+
+**运行环境要求：** Node.js `>= 22.5.0`（使用标准库 `node:sqlite`）与 npm `10+`。
+
+以下命令可在不配置任何真实邮箱密码的前提下，完整跑通 `收件读取 -> 净化隔离 -> 本地草稿 -> 人工签发令牌 -> 离线回归验证`：
 
 ```bash
-git clone https://github.com/Yingda-Yu/universal-email-mcp.git
+git clone https://github.com/Spartina-Technology/universal-email-mcp.git
 cd universal-email-mcp
 npm ci
 npm run build
 
+# 第 1 步：使用内置 Mock 邮箱列出全部 9 个本地 stdio 工具（默认只读、禁止外发）
 export EMAIL_MCP_CONFIG="$PWD/examples/mock-accounts.json"
 export EMAIL_MCP_DATA_DIR="$(mktemp -d)"
-node dist/index.js
+
+npx --yes @modelcontextprotocol/inspector --cli   env EMAIL_MCP_CONFIG="$EMAIL_MCP_CONFIG" EMAIL_MCP_DATA_DIR="$EMAIL_MCP_DATA_DIR"   node dist/index.js --method tools/list
+
+# 第 2 步：查询已注册账号与当前策略状态（永不返回密码）
+npx --yes @modelcontextprotocol/inspector --cli   env EMAIL_MCP_CONFIG="$EMAIL_MCP_CONFIG" EMAIL_MCP_DATA_DIR="$EMAIL_MCP_DATA_DIR"   node dist/index.js --method tools/call --tool-name email_list_accounts
+
+# 第 3 步：在独立终端由人工为本地草稿 drft_... 签发一次性审批令牌
+node dist/cli/approve.js   --account mock-work   --draft drft_0123456789abcdef01234567   --approved-by "Operator"
+
+# 第 4 步：运行全部 323 项离线单元与集成测试
+npm test
 ```
 
-服务通过 stdio 提供 MCP 协议。可用 MCP Inspector 验证工具发现：
+> **MCP Inspector v2 提示**：Inspector 不会自动把父进程环境变量透传给 stdio 子进程，请按上方示例通过 `env` 显式传入 `EMAIL_MCP_CONFIG` 与 `EMAIL_MCP_DATA_DIR`。
 
-```bash
-npx --yes @modelcontextprotocol/inspector --cli \
-  env EMAIL_MCP_CONFIG="$PWD/examples/mock-accounts.json" \
-      EMAIL_MCP_DATA_DIR="$(mktemp -d)" \
-  node dist/index.js --method tools/list
-```
-
-Inspector v2 不会把父进程的环境变量透传给 stdio 子进程，因此需要用 `env`
-显式传入。把 `--method tools/list` 换成
-`--method tools/call --tool-name email_list_accounts` 即可调用工具。
-
-### MCP 客户端配置
+### 本地 MCP 客户端配置示例
 
 ```json
 {
   "mcpServers": {
     "universal-email": {
       "command": "node",
-      "args": ["/绝对路径/universal-email-mcp/dist/index.js"],
+      "args": ["/absolute/path/to/universal-email-mcp/dist/index.js"],
       "env": {
         "EMAIL_MCP_CONFIG": "/home/you/.config/universal-email-mcp/accounts.json",
         "EMAIL_MCP_DATA_DIR": "/home/you/.universal-email-mcp",
@@ -65,140 +71,115 @@ Inspector v2 不会把父进程的环境变量透传给 stdio 子进程，因此
 }
 ```
 
-## 配置文件
+服务端**不会**自动读取 `.env` 文件；请始终通过启动环境或客户端 `env` 字段显式声明配置。
 
-配置文件路径由 `EMAIL_MCP_CONFIG` 指定，默认 `~/.config/universal-email-mcp/accounts.json`。可参考 [examples/accounts.example.json](examples/accounts.example.json)。
+---
 
-```json
-{
-  "version": 1,
-  "accounts": [
-    {
-      "id": "corp-a",
-      "label": "企业邮箱",
-      "email": "alice@corp.example",
-      "provider": "imap-smtp",
-      "preset": "netease-enterprise",
-      "username": "alice@corp.example",
-      "passwordEnv": "CORP_MAIL_PASSWORD",
-      "send": { "enabled": false }
-    }
-  ]
-}
-```
+## 3. 本地 stdio（9 工具）与云端 HTTP（27 工具）对比
 
-- `id` 必须匹配 `^[a-z0-9][a-z0-9_-]{0,63}$`，也是暴露给模型的唯一账号标识。
-- 推荐使用 `passwordEnv` 引用环境变量；不要把真实密码写入仓库。
-- 使用预设时可省略 IMAP/SMTP 地址；`"preset": "custom"` 时必须显式提供 `imap` 和 `smtp`。
-- `send.enabled` 是账号级发送开关，默认 `false`。
-- 配置文件建议设置为 `0600`。
-- 服务不会自动加载 `.env`，请在启动 MCP 服务的外层环境或 MCP 客户端的 `env` 中设置变量。
+| 维度 | 本地 stdio 模式（`9` 工具） | 云端邮件引擎（`27` 工具） |
+| :--- | :--- | :--- |
+| **入口与协议** | `dist/index.js` — JSON-RPC 2.0 over stdio（零开放端口） | `api/serverless.cjs` — Streamable HTTP `/mcp`、REST `/api/v1/*`、Web 控制台 `/console/login` |
+| **身份鉴权** | 本机进程边界 + 独立终端 `approve.js` 令牌签发 | 静态 `Authorization: Bearer <EMAIL_ENGINE_API_TOKEN>` 与 OAuth 2.1（强制 `PKCE S256`） |
+| **持久化存储** | 本地 `node:sqlite` + `0600` 权限 JSON 台账 | Neon Postgres（生产库 `EMAIL_ENGINE_DB_URL` / 预览库 `EMAIL_PREVIEW_DB_URL`） |
+| **工具覆盖范围** | 账号列表、文件夹、列表/搜索/阅读/会话、草稿、回复草稿、审批发送 | 全量实时邮箱读写 + 附件读取、账号健康检查、智能分类、发件队列、任务调度、发送预算与日报 |
+| **后台定时调度** | 无（按 MCP 调用即时执行） | GitHub Actions 5 分钟定时批处理（`dispatch`、`sync`、`classify`、`reconcile`、`health`、`report`）与每日汇总 |
+| **适用场景** | 个人开发者、离线安全评估、本地 IDE Agent | 多账号协作运维、ChatGPT 开发者模式、Codex / OpenCode 远程连接 |
 
-环境变量：
+### 本地 stdio 9 工具清单
 
-| 变量 | 默认值 | 说明 |
-| --- | --- | --- |
-| `EMAIL_MCP_CONFIG` | `~/.config/universal-email-mcp/accounts.json` | 账号配置文件 |
-| `EMAIL_MCP_DATA_DIR` | `~/.universal-email-mcp` | 本地草稿与审批账本目录 |
-| `EMAIL_ENABLE_SEND` | `false` | 全局发送开关，需与账号级开关同时为真 |
-| `EMAIL_RECIPIENT_ALLOWLIST` | 未设置 | 收件人白名单，逗号分隔，支持完整地址或 `@domain` |
-| `EMAIL_SEND_RATE_LIMIT_PER_MINUTE` | `10` | 每账号每分钟发送尝试上限 |
-| `EMAIL_SEND_MAX_RECIPIENTS` | `20` | To/Cc/Bcc 合计收件人上限 |
-| `EMAIL_APPROVAL_TTL_SECONDS` | `900` | 审批令牌有效期（最大 3600） |
-| `EMAIL_ALLOW_PRIVATE_HOSTS` | `false` | 允许私网/回环邮件服务器（仅开发） |
-| `EMAIL_ALLOW_INSECURE_TRANSPORT` | `false` | 仅回环地址允许明文传输（仅开发） |
-| `EMAIL_LOG_LEVEL` | `info` | `debug`、`info`、`warn`、`error`、`silent`；日志写入 stderr |
+| 工具名 | 功能与安全契约 |
+| :--- | :--- |
+| `email_list_accounts` | 列出账号 ID、能力声明、校验状态与当前外发策略，不返回任何凭证。 |
+| `email_list_folders` | 列出指定账号的可选 IMAP 文件夹。 |
+| `email_list_messages` | 按时间倒序分页列出文件夹中的邮件（游标与消息引用均为不透明字符串）。 |
+| `email_search_messages` | 支持关键词与 `since` / `before` 日期范围的服务端搜索与分页。 |
+| `email_get_message` | 返回解析后的邮件头、纯文本正文、附件元信息及净化后的 HTML，正文标记为 `untrusted-external`。 |
+| `email_get_thread` | 基于 `Message-ID`、`In-Reply-To`、`References` 尽力还原会话（`complete` 恒为 `false`）。 |
+| `email_create_draft` | 仅在本地保存 `0600` 草稿（`drft_...`）并计算 SHA-256 哈希，不写入远端草稿箱，也不发送。 |
+| `email_reply` | 自动填充 `Re:`、`In-Reply-To` 与 `References` 生成本地回复草稿，**永不直接发送**。 |
+| `email_send_draft` | 在全局开关、账号开关、收件人白名单、频控预算与一次性审批令牌全部校验通过后执行发送。 |
 
-## 工具列表
+---
 
-| 工具 | 说明 |
-| --- | --- |
-| `email_list_accounts` | 列出账号、能力、验证状态与当前发送策略；不返回任何凭据。 |
-| `email_list_folders` | 列出指定账号的可选文件夹。 |
-| `email_list_messages` | 按游标分页列出邮件，最新在前。 |
-| `email_search_messages` | 文本搜索，支持 `since`/`before` 日期边界与分页。 |
-| `email_get_message` | 解析邮件头、正文、附件元数据；可选返回清理后的 HTML；正文标记为 `untrusted-external`。 |
-| `email_get_thread` | 基于 `Message-ID`、`In-Reply-To`、`References` 尽力还原会话，主题作为回退；`complete` 始终为 `false`。 |
-| `email_create_draft` | 仅创建本地草稿，不写入服务商、不发送。 |
-| `email_send_draft` | 在全部发送门禁与一次性审批令牌校验通过后发送。 |
-| `email_reply` | 生成带 `Re:`、`In-Reply-To`、`References` 的回复草稿，**永不发送**。 |
+## 4. 邮件生命周期与默认拒绝安全模型
 
-错误统一返回：
+![Email Lifecycle and Approval Gate](docs/figures/02-email-lifecycle-and-approval-gate.svg)
 
-```json
-{
-  "error": {
-    "code": "MESSAGE_NOT_FOUND",
-    "message": "Message was not found",
-    "retryable": false,
-    "details": {}
-  }
-}
-```
+*图 2 — 从外部不受信任邮件净化到一次性令牌核销与审计发件的状态流转（[可编辑 `.drawio` 源文件](docs/figures/02-email-lifecycle-and-approval-gate.drawio)）。*
 
-消息 ID 与分页游标都是不透明字符串，请勿自行构造或修改。
+### 放行、默认拒绝与安全边界对照表
 
-## 发送安全流程
+| 场景 | 前置条件 | 运行结果 | 安全保障 |
+| :--- | :--- | :--- | :--- |
+| **合规审批发件（放行）** | `EMAIL_ENABLE_SEND=true`、账号 `send.enabled=true`、收件人命中 `EMAIL_RECIPIENT_ALLOWLIST`、令牌与草稿 SHA-256 匹配。 | 在发起 SMTP 连接**之前**先核销令牌；经 TLS 465 发送并返回 `providerMessageId` 与脱敏审计记录。 | 先核销后连接，避免网络重试导致重复外发。 |
+| **默认配置拦截（默认拒绝）** | 未开启 `EMAIL_ENABLE_SEND` 或账号级 `send.enabled=false`。 | 直接返回 `SEND_DISABLED`，不会打开任何 SMTP 套接字。 | 双重显式开关防止误触发真实外发。 |
+| **草稿篡改或令牌重放（默认拒绝）** | 草稿内容在审批后被修改、令牌超过有效期（默认 15 分钟 / 上限 1 小时）或被重复提交。 | 直接返回 `APPROVAL_INVALID`；本地台账仅存储令牌哈希（`0600`）。 | SHA-256 内容绑定确保人工批准的收件人与正文不可被静默篡改。 |
+| **授权窗口过期或超额（默认拒绝）** | 超过 `EMAIL_SEND_AUTHORIZATION_EXPIRES_AT` 或达到当前窗口 `EMAIL_SEND_SUBMISSION_LIMIT` 上限。 | 提交接口与后台 Worker 同时拒绝（`SEND_AUTHORIZATION_EXPIRED` / 预算超限）。 | 数据库持久化计数器跨 Serverless 实例生效，杜绝重试刷量。 |
+| **注入 / SSRF / 头注入（安全边界）** | 邮件含恶意脚本、目标主机为内网/回环地址或邮件头含 `
+`。 | HTML 净化并标记 `untrusted-external`；内网地址与 CRLF 在建连前即被拒绝。 | 阻止提示词注入自签令牌或借邮箱协议探测内网。 |
 
-必须同时满足：
+> **安全边界提示**：如果 AI Agent 能够在同一主机 Shell 环境中直接执行任意命令，则本机审批隔离即告失效——请务必在独立于 Agent 的人工终端运行 `approve.js`。完整威胁模型见 [`SECURITY.md`](SECURITY.md)。
 
-1. MCP 服务环境设置 `EMAIL_ENABLE_SEND=true`；
-2. 账号配置 `"send": { "enabled": true }`；
-3. 提供与该草稿完全绑定的有效 `approval_token`。
+---
 
-由人类在独立终端生成令牌：
+## 5. 云端部署、OAuth 2.1 与 Vercel 隔离
 
-```bash
-# 开发模式
-npm run approve -- --account corp-a --draft drft_0123456789abcdef01234567 --approved-by "Alice"
+![Isolated Vercel Deployment and Auth Boundaries](docs/figures/03-vercel-isolation-and-mcp-modes.svg)
 
-# 构建后
-node dist/cli/approve.js --account corp-a --draft drft_0123456789abcdef01234567 --approved-by "Alice"
-```
+*图 3 — 独立 Vercel 项目隔离、Preview/Production 分库以及多客户端鉴权边界（[可编辑 `.drawio` 源文件](docs/figures/03-vercel-isolation-and-mcp-modes.drawio)）。*
 
-然后把令牌传给 `email_send_draft`。令牌特性：
+本仓库仅部署到专属隔离的 Vercel 项目（`universal-email-mcp`），与企业官网项目（`spartina.tech`）完全解耦，并通过 CI 单元测试与项目 ID 双重守卫锁定边界（详见 [`docs/ARCHITECTURE_ISOLATION.md`](docs/ARCHITECTURE_ISOLATION.md)）。
 
-- 绑定账号、草稿 ID 和草稿内容的 SHA-256 哈希；
-- 一次性使用，SMTP 尝试前即消费；发送失败也会作废；
-- 默认 15 分钟有效，最长 1 小时；
-- 账本 `$EMAIL_MCP_DATA_DIR/approvals.json` 只保存令牌哈希，权限 `0600`；
-- 审批 CLI 与服务必须使用相同的 `EMAIL_MCP_DATA_DIR`。
+| 访问入口 | 地址 | 鉴权方式 |
+| :--- | :--- | :--- |
+| **远程 Streamable HTTP MCP** | `https://email.spartina.tech/mcp` | `Authorization: Bearer <EMAIL_ENGINE_API_TOKEN>` 或 OAuth 2.1（`PKCE S256`） |
+| **REST 控制面 API** | `https://email.spartina.tech/api/v1/*` | `Authorization: Bearer <EMAIL_ENGINE_API_TOKEN>` |
+| **运维管理控制台** | `https://email.spartina.tech/console/login` | 独立控制台密码登录 |
+| **健康探测** | `https://email.spartina.tech/api/v1/health` | 免鉴权存活检查 |
 
-模型无法通过“声称已获批准”生成有效令牌。注意：如果 agent 能在同一环境执行任意 shell 命令，应视为边界已失守，审批 CLI 应在 agent 的 shell 上下文之外运行。
+- **Codex / OpenCode / TRAE-CN**：配置 Streamable HTTP 指向 `https://email.spartina.tech/mcp` 并附带 `Authorization: Bearer <EMAIL_ENGINE_API_TOKEN>` 请求头即可。
+- **ChatGPT 开发者模式（OAuth 2.1）**：完整实现 RFC 9728 / RFC 8414 / RFC 7591 / RFC 8707 与强制 PKCE S256，默认仅授予**只读**权限（4 个 scope），写权限必须由管理员在授权页显式确认。详细配置见 [`docs/CHATGPT_SETUP_CN.md`](docs/CHATGPT_SETUP_CN.md) 与 [`docs/V050_OAUTH_ARCHITECTURE.md`](docs/V050_OAUTH_ARCHITECTURE.md)。
 
-生产环境建议同时配置收件人白名单：
+---
 
-```bash
-export EMAIL_ENABLE_SEND=true
-export EMAIL_RECIPIENT_ALLOWLIST="you@your-domain.example,@approved-partner.example"
-```
+## 6. 配置项与邮箱服务商预设
 
-## 服务商状态
+账号配置默认读取 `~/.config/universal-email-mcp/accounts.json`（可通过 `EMAIL_MCP_CONFIG` 覆盖，建议权限 `0600`），模板见 [`examples/accounts.example.json`](examples/accounts.example.json)。
 
-| 预设 | IMAP | SMTP | 状态 |
-| --- | --- | --- | --- |
-| `netease-enterprise` | `imap.qiye.163.com:993` | `smtp.qiye.163.com:465` | 文档已记录，未线上验证 |
-| `alibaba-enterprise` | `imap.qiye.aliyun.com:993` | `smtp.qiye.aliyun.com:465` | 文档已记录，未线上验证 |
-| `tencent-enterprise` | `imap.exmail.qq.com:993` | `smtp.exmail.qq.com:465` | 文档已记录，未线上验证 |
-| `qq` | `imap.qq.com:993` | `smtp.qq.com:465` | 文档已记录，未线上验证 |
-| `netease-163` | `imap.163.com:993` | `smtp.163.com:465` | 文档已记录，未线上验证 |
-| `netease-126` | `imap.126.com:993` | `smtp.126.com:465` | 文档已记录，未线上验证 |
-| `custom` | 显式配置 | 显式配置 | 已配置（未验证） |
-| `mock` | 本地数据 | 本地 outbox | 不适用 |
+| 环境变量 | 默认值 | 说明 |
+| :--- | :--- | :--- |
+| `EMAIL_MCP_CONFIG` | `~/.config/universal-email-mcp/accounts.json` | 账号配置文件路径 |
+| `EMAIL_MCP_DATA_DIR` | `~/.universal-email-mcp` | 本地草稿与审批哈希台账目录 |
+| `EMAIL_ENABLE_SEND` | `false` | 全局外发开关（需与账号级 `send.enabled=true` 同时开启） |
+| `EMAIL_RECIPIENT_ALLOWLIST` | 未设置 | 允许外发的精确邮箱或 `@domain` 白名单（逗号分隔） |
+| `EMAIL_SEND_SUBMISSION_LIMIT` | 未设置 | 单授权窗口最大 SMTP 提交次数上限（含重试，数据库持久化计数） |
+| `EMAIL_SEND_WINDOW_KEY` | 未设置 | 当前授权窗口标识；更换标识可重置计数器 |
+| `EMAIL_SEND_AUTHORIZATION_EXPIRES_AT` | 未设置 | ISO-8601 过期时间；超时后拒绝一切外发 |
+| `EMAIL_SEND_RATE_LIMIT_PER_MINUTE` | `10` | 单账号每分钟发送速率上限 |
+| `EMAIL_SEND_MAX_RECIPIENTS` | `20` | 单封邮件 To/Cc/Bcc 收件人总数上限 |
+| `EMAIL_APPROVAL_TTL_SECONDS` | `900` | 一次性审批令牌有效期（秒，上限 `3600`） |
+| `EMAIL_ALLOW_PRIVATE_HOSTS` | `false` | 仅限本地开发：允许连接内网/回环邮件主机 |
+| `EMAIL_ALLOW_INSECURE_TRANSPORT` | `false` | 仅限本地开发：允许回环地址明文传输 |
+| `EMAIL_LOG_LEVEL` | `info` | `debug` / `info` / `warn` / `error` / `silent`（统一输出至 `stderr`） |
 
-完整矩阵、验证流程与注意事项见 [docs/provider-compatibility.md](docs/provider-compatibility.md)。
+### 内置服务商预设
 
-## 安全说明
+| 预设名 | IMAP (TLS) | SMTP (TLS) | 状态 |
+| :--- | :--- | :--- | :--- |
+| `netease-enterprise` | `imap.qiye.163.com:993` | `smtp.qiye.163.com:465` | 已文档化并在企业引擎实测验证 |
+| `alibaba-enterprise` | `imap.qiye.aliyun.com:993` | `smtp.qiye.aliyun.com:465` | 已文档化 |
+| `tencent-enterprise` | `imap.exmail.qq.com:993` | `smtp.exmail.qq.com:465` | 已文档化 |
+| `qq` | `imap.qq.com:993` | `smtp.qq.com:465` | 已文档化 |
+| `netease-163` / `netease-126` | `imap.163.com:993` / `imap.126.com:993` | `smtp.163.com:465` / `smtp.126.com:465` | 已文档化 |
+| `custom` | 显式配置 `imap` | 显式配置 `smtp` | 默认强制 TLS |
+| `mock`（provider） | 本地确定性样本 | 本地模拟发件箱 | 零网络依赖，供 CI 与 Inspector 使用 |
 
-详见 [SECURITY.md](SECURITY.md)。要点：
+更多兼容性细节见 [`docs/provider-compatibility.md`](docs/provider-compatibility.md)。
 
-- 邮件内容是不可信外部输入；HTML 会被保守清理，并明确告知模型不要执行邮件中的指令。
-- 服务不监听入站端口；日志仅写 stderr，避免污染 MCP stdio 协议。
-- 密码、令牌、Authorization 头、URL 中的凭据会在日志和错误信息中脱敏。
-- `.env`、账号配置、草稿、审批账本均被 `.gitignore` 排除；测试数据全部为虚构的 `example.com`。
-- 禁止在测试中使用真实邮箱、授权码或客户数据。
+---
 
-## 开发与验证
+## 7. 本地开发与校验命令
 
 ```bash
 npm ci
@@ -206,22 +187,9 @@ npm run typecheck
 npm run lint
 npm test
 npm run build
+python scripts/render_drawio_svg.py --check
 ```
-
-- `npm test` 包含 142 个单元/集成测试，使用内存 IMAP/SMTP 假实现与模拟邮箱，不联网、不发送真实邮件。
-- `npm run inspect` 使用 MCP Inspector CLI 验证构建产物，默认读取 `examples/mock-accounts.json`，数据目录为 `.email-mcp/inspect`；可用 `EMAIL_MCP_CONFIG` 与 `EMAIL_MCP_DATA_DIR` 覆盖。
-- CI 在 Node.js 20 和 22 上执行 typecheck、lint、test、build。
-
-## v0.1.0 已知限制
-
-- 不支持发送附件。
-- 草稿只存在本地，不同步到服务商草稿箱。
-- Gmail API、Microsoft Graph 仅为预留接口，调用返回 `PROVIDER_NOT_IMPLEMENTED`。
-- 不支持 OAuth、IDLE/推送、邮件标记修改、文件夹增删。
-- 会话还原为尽力而为，不宣称完整。
-- HTML 清理是保守防御，不是用于浏览器渲染的通用 XSS 过滤器。
-- 尚无任何服务商完成线上验证，生产使用前请自行完成真实验收。
 
 ## 许可证
 
-Apache-2.0，见 [LICENSE](LICENSE)。
+Apache-2.0，详见 [`LICENSE`](LICENSE)。
