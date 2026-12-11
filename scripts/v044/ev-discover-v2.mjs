@@ -55,7 +55,7 @@ async function ddg(q) {
   for (const m of html.matchAll(/result__a[^>]*href="([^"]+)"[^>]*>([\s\S]*?)<\/a>/g)) {
     let href = m[1].replace(/&amp;/g, '&');
     const u = href.match(/uddg=([^&]+)/);
-    if (u) { try { href = decodeURIComponent(u[1]); } catch {} }
+    if (u) { try { href = decodeURIComponent(u[1]); } catch { /* keep raw href */ } }
     out.push({ url: href, title: m[2].replace(/<[^>]+>/g, '') });
   }
   return out;
@@ -94,7 +94,7 @@ const stats = { queries: 0, failed: 0, raw: 0, blocked: 0, irrelevant: 0, duplic
 for (const q of QUERIES) {
   stats.queries++;
   let results = [];
-  try { results = await ddg(q); } catch {}
+  try { results = await ddg(q); } catch { /* fallback to bing */ }
   if (results.length < 2) { try { results = await bing(q); } catch { stats.failed++; } }
   stats.raw += results.length;
   for (const r of results.slice(0, MAX)) {

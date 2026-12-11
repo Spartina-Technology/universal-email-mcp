@@ -60,7 +60,6 @@ for (const [url, meta] of detailUrls) {
   if (stats.detail_ok >= 120) break;
   let html;
   try { html = await get(url); stats.detail_ok++; } catch { continue; }
-  const dirHost = new URL(url).hostname;
   // find outbound company website links (not internal directory assets)
   const links = [...html.matchAll(/href="(https?:\/\/[^"]+)"/g)].map((m) => m[1].replace(/&amp;/g, '&'));
   const own = links.filter((l) => {

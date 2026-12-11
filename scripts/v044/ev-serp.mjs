@@ -22,7 +22,7 @@ async function ddg(q) {
   const out = [];
   for (const m of html.matchAll(/result__a[^>]*href="([^"]+)"[^>]*>([\s\S]*?)<\/a>/g)) {
     let href = m[1].replace(/&amp;/g, '&');
-    const u = href.match(/uddg=([^&]+)/); if (u) { try { href = decodeURIComponent(u[1]); } catch {} }
+    const u = href.match(/uddg=([^&]+)/); if (u) { try { href = decodeURIComponent(u[1]); } catch { /* keep raw href */ } }
     out.push({ url: href, title: m[2].replace(/<[^>]+>/g, '') });
   }
   return out;
@@ -43,7 +43,7 @@ const rows = [];
 let failed = 0;
 for (const q of QUERIES) {
   let items = [];
-  try { items = await ddg(q); } catch {}
+  try { items = await ddg(q); } catch { /* fallback to bing */ }
   if (items.length < 3) { try { items = await bing(q); } catch { failed++; } }
   for (const it of items.slice(0, 10)) rows.push({ ...it, query: q });
   await new Promise((r) => setTimeout(r, 650));

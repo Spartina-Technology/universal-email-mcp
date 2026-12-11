@@ -60,5 +60,5 @@ const payload = { schema_version: 'ev.serp.v1', collected_at: new Date().toISOSt
 writeFileSync(OUT, JSON.stringify(payload, null, 1));
 console.log('SERP_V5_DONE', JSON.stringify({ queries: QUERIES.length, failed, rows: rows.length }));
 const doms = new Set();
-for (const r of rows) { try { doms.add(new URL(r.url).hostname.replace(/^www\./, '')); } catch {} }
+for (const r of rows) { try { doms.add(new URL(r.url).hostname.replace(/^www\./, '')); } catch { /* skip malformed url */ } }
 console.log('unique_domains', doms.size);
