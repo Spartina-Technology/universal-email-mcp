@@ -48,7 +48,6 @@ for (const listUrl of LIST_URLS) {
   }
   // outbound company website links commonly appear as /company/... or direct links;
   // collect all external http links and filter directory-owned domains
-  const dirDomain = domainOf(listUrl);
   const links = [...html.matchAll(/href="(https?:\/\/[^"]+)"/g)].map((m) => m[1].replace(/&amp;/g, '&'));
   for (const link of links) {
     const d = domainOf(link);

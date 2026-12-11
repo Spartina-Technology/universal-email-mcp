@@ -60,11 +60,11 @@ for (const [path, meta] of details) {
       const host = new URL(u).hostname;
       if (host.includes('europages')) continue;
       site = u; break;
-    } catch {}
+    } catch { /* skip malformed url */ }
   }
   if (site) {
     let domain = '';
-    try { domain = new URL(site).hostname.replace(/^www\./, ''); } catch {}
+    try { domain = new URL(site).hostname.replace(/^www\./, ''); } catch { /* skip malformed url */ }
     if (domain && !companies.has(domain)) {
       companies.set(domain, { name: name || domain, domain, website: site.split('?')[0],
         country: meta.country, source: 'europages_company_detail+official_site',

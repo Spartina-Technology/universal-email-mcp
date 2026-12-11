@@ -35,7 +35,6 @@ if (VERCEL_TOKEN) {
 for (const a of ROSTER) {
   const h = await rest('GET', `/api/v1/accounts/${a.id}/health`);
   const j = h.json ?? {};
-  const ok = h.status === 200 && /ok|healthy/i.test(String(j.imap_status ?? j.status ?? ''));
   record(
     `engine health ${a.id}`,
     h.status === 200 ? 'PASS' : 'FAIL',
@@ -48,7 +47,6 @@ for (const a of ROSTER) {
   try {
     const s = await callTool('email_inbox_sync', { account_id: a.id });
     const j = s.json ?? {};
-    const fetched = j.fetched ?? j.synced ?? j.count ?? j.messages_fetched ?? null;
     record(`inbox sync ${a.id}`, 'PASS', `result=${JSON.stringify(j).slice(0, 140)}`);
   } catch (e) {
     record(`inbox sync ${a.id}`, 'FAIL', String(e.message).slice(0, 140));

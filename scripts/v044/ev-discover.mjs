@@ -17,7 +17,6 @@ const GEOS = ['Germany', 'United Kingdom', 'France', 'Italy', 'Spain', 'Netherla
   'Colombia', 'Argentina', 'Portugal', 'Belgium', 'Austria', 'Sweden', 'UAE'];
 const PRODUCTS = ['shower hose', 'braided hose', 'angle valve', 'brass fitting',
   'bathroom faucet', 'plumbing fittings', 'flexible hose', 'sanitary ware'];
-const INTENTS = ['importer distributor', 'wholesale supplier', 'manufacturer'];
 
 const DEFAULT_QUERIES = [];
 for (const geo of GEOS) {
@@ -118,9 +117,9 @@ const stats = { queries: 0, failed: 0, raw_results: 0, rejected_portal: 0, rejec
 for (const q of QUERIES) {
   stats.queries++;
   let results = [];
-  try { results = await searchDDG(q); } catch (e) { /* try bing */ }
+  try { results = await searchDDG(q); } catch { /* try bing */ }
   if (results.length < 2) {
-    try { results = await searchBing(q); } catch (e) { stats.failed++; }
+    try { results = await searchBing(q); } catch { stats.failed++; }
   }
   stats.raw_results += results.length;
   for (const r of results.slice(0, MAX)) {

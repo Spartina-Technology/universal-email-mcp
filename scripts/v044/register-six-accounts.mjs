@@ -12,7 +12,7 @@
  *
  * Dispatch: gh workflow run email-mcp-ops.yml -f script=register-six-accounts.mjs
  */
-import { callTool, rest, record, finish } from './lib.mjs';
+import { rest, record, finish } from './lib.mjs';
 
 const NETEASE = {
   imap: { host: 'imap.qiye.163.com', port: 993, secure: true },

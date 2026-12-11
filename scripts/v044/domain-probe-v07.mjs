@@ -34,7 +34,7 @@ for (const host of HOSTS) {
   const code = health.out.trim() || '000';
   const detail = health.ok ? '' : ` [curl fail: ${health.out.slice(0, 160).replace(/\n/g, ' | ')}]`;
   let body = '';
-  try { body = readFileSync('/tmp/hp.json', 'utf8').slice(0, 120); } catch {}
+  try { body = readFileSync('/tmp/hp.json', 'utf8').slice(0, 120); } catch { /* ignore missing temp file */ }
   console.log(`HEALTH ${host}: HTTP ${code}${detail} ${body}`);
   if (code.startsWith('2')) {
     // MCP initialize via static bearer

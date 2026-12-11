@@ -7,7 +7,6 @@
  */
 import { record, finish } from './lib.mjs';
 
-const TEAM = process.env.VERCEL_TOKEN ? '' : '';
 const VERCEL_TOKEN = process.env.VERCEL_TOKEN;
 if (!VERCEL_TOKEN) {
   console.error('VERCEL_TOKEN required');
