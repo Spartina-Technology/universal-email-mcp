@@ -108,10 +108,12 @@ export class InboxSyncService {
           unreadOnly: false,
         });
         result.fetched += listing.items.length;
+        let knownOnPage = 0;
         for (const summary of listing.items) {
           const dedupeHash = `${account.account_id}:INBOX:${summary.uidValidity ?? ''}:${summary.uid}`;
           const exists = await this.db.get('SELECT message_pk FROM messages WHERE dedupe_hash = ?', dedupeHash);
           if (exists !== undefined) {
+            knownOnPage += 1;
             continue;
           }
           try {
@@ -142,7 +144,11 @@ export class InboxSyncService {
             result.errors.push(message.slice(0, 200));
           }
         }
-        if (listing.nextCursor === null || listing.items.length === 0) {
+        // UID ordering is newest-first. A fully known page means there is no
+        // new mail below it on this pass; stop before fetching full bodies for
+        // old messages. The next scheduled pass still re-checks the first page,
+        // so a gap behind newer mail is not permanently skipped.
+        if (knownOnPage === listing.items.length || listing.nextCursor === null || listing.items.length === 0) {
           break;
         }
         cursor = listing.nextCursor;

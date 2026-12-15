@@ -144,6 +144,8 @@ function resolveAccount(account: RawAccountConfig, env: NodeJS.ProcessEnv): Reso
 
   return {
     id: account.id,
+    projectId: account.projectId ?? null,
+    credentialEnv: account.passwordEnv ?? null,
     label: account.label,
     email: account.email,
     provider: account.provider,

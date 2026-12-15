@@ -185,6 +185,10 @@ export interface EndpointConfig {
 
 export interface ResolvedAccountConfig {
   id: string;
+  /** Optional project ownership used when seeding the engine registry. */
+  projectId?: string | null;
+  /** Environment variable name holding the password, when applicable. */
+  credentialEnv?: string | null;
   label: string;
   email: string;
   provider: ProviderKind;

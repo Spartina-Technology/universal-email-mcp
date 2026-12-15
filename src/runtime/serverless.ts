@@ -14,6 +14,7 @@ import { SendBudget } from '../engine/send-budget.js';
 import { createDbApprovalService, createDbDraftStore } from '../engine/store-factory.js';
 import { createLogger, type Logger } from '../core/logger.js';
 import { nowIso } from '../engine/ids.js';
+import { rotateAccounts } from '../engine/sync-batching.js';
 
 /**
  * Serverless runtime (Vercel Functions) — P0-03.
@@ -34,6 +35,7 @@ import { nowIso } from '../engine/ids.js';
 
 const BATCH_DEADLINE_MS = 55_000;
 const MAX_DISPATCH_JOBS = 10;
+const DEFAULT_SYNC_ACCOUNTS_PER_TICK = 3;
 const MAX_HEALTH_ACCOUNTS = 20;
 const PROGRESS_REPORT_MIN_INTERVAL_MS = 30 * 60 * 1000;
 
@@ -128,7 +130,15 @@ async function buildRuntime(env: NodeJS.ProcessEnv, logger: Logger): Promise<Ser
     logger,
   });
 
-  const deadline = (): number => Date.now() + BATCH_DEADLINE_MS;
+  const configuredDeadline = Number(env.EMAIL_CRON_BATCH_DEADLINE_MS);
+  const batchDeadlineMs = Number.isSafeInteger(configuredDeadline) && configuredDeadline >= 10_000
+    ? Math.min(configuredDeadline, 280_000)
+    : BATCH_DEADLINE_MS;
+  const configuredSyncBatch = Number(env.EMAIL_SYNC_ACCOUNTS_PER_TICK);
+  const syncAccountsPerTick = Number.isSafeInteger(configuredSyncBatch) && configuredSyncBatch > 0
+    ? Math.min(configuredSyncBatch, 20)
+    : DEFAULT_SYNC_ACCOUNTS_PER_TICK;
+  const deadline = (): number => Date.now() + batchDeadlineMs;
 
   const heartbeat = async (role: string): Promise<void> => {
     await db.run(
@@ -161,7 +171,14 @@ async function buildRuntime(env: NodeJS.ProcessEnv, logger: Logger): Promise<Ser
   const cronSync = async (): Promise<CronTaskResult> => {
     const end = deadline();
     await registry.rollDailyCountersIfNeeded();
-    const accounts = (await registry.list()).filter((account) => account.account_status === 'active');
+    const allAccounts = (await registry.list()).filter((account) => account.account_status === 'active');
+    const cursorRow = await db.get(`SELECT value FROM engine_meta WHERE key = 'cron_sync_cursor'`);
+    const previousCursor = Number(cursorRow?.value ?? 0);
+    const accounts = rotateAccounts(
+      allAccounts.map((account) => account.account_id),
+      previousCursor,
+      syncAccountsPerTick,
+    ).map((id) => allAccounts.find((account) => account.account_id === id)!);
     const results: Array<Record<string, unknown>> = [];
     for (const account of accounts) {
       if (Date.now() >= end) {
@@ -171,12 +188,20 @@ async function buildRuntime(env: NodeJS.ProcessEnv, logger: Logger): Promise<Ser
       const result = await sync.syncAccount(account);
       results.push({ account_id: account.account_id, ...result });
     }
+    const lastSelectedId = accounts.at(-1)?.account_id;
+    const lastSelectedIndex = lastSelectedId === undefined ? -1 : allAccounts.findIndex((account) => account.account_id === lastSelectedId);
+    const nextCursor = allAccounts.length === 0 || lastSelectedIndex < 0 ? 0 : (lastSelectedIndex + 1) % allAccounts.length;
+    await db.run(
+      `INSERT INTO engine_meta (key, value) VALUES ('cron_sync_cursor', ?)
+       ON CONFLICT(key) DO UPDATE SET value = excluded.value`,
+      String(nextCursor),
+    );
     await heartbeat('cron-sync');
     const ok = results.every((result) => ((result.errors as string[] | undefined)?.length ?? 0) === 0);
     return {
       task: 'sync',
       ok,
-      stats: { accounts: accounts.length, results },
+      stats: { accounts: accounts.length, total_active: allAccounts.length, cursor: nextCursor, results },
       durationMs: 0,
     };
   };

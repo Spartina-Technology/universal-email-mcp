@@ -111,14 +111,21 @@ export class AccountRegistry {
       }
       await this.upsert({
         accountId: config.id,
+        projectId: config.projectId ?? undefined,
         provider: config.provider,
         preset: config.preset,
         email: config.email,
         username: config.username,
+        credentialRef: config.credentialEnv ?? null,
         imap: config.imap === null ? null : { host: config.imap.host, port: config.imap.port, secure: config.imap.secure },
         smtp: config.smtp === null ? null : { host: config.smtp.host, port: config.smtp.port, secure: config.smtp.secure },
         mockFixture: config.mockFixture,
+        displayName: config.label,
+        sendingEnabled: config.sendEnabled,
       });
+      if (!config.enabled) {
+        await this.setStatus(config.id, { status: 'disabled' });
+      }
     }
   }
 
@@ -192,7 +199,7 @@ export class AccountRegistry {
            smtp_status, imap_status, daily_limit, sent_today, sent_today_date,
            display_name, sending_enabled, consecutive_failures,
            created_at, updated_at)
-         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'active', 'unknown', 'unknown', ?, 0, ?, ?, 1, 0, ?, ?)`,
+         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'active', 'unknown', 'unknown', ?, 0, ?, ?, ?, 0, ?, ?)`,
         input.accountId,
         input.projectId ?? 'default',
         input.provider,
@@ -206,6 +213,7 @@ export class AccountRegistry {
         input.dailyLimit ?? 10,
         now.slice(0, 10),
         input.displayName ?? null,
+        input.sendingEnabled === undefined ? 1 : input.sendingEnabled ? 1 : 0,
         now,
         now,
       );
@@ -399,6 +407,8 @@ export class AccountRegistry {
       ?? null;
     const config: ResolvedAccountConfig = {
       id: String(row.account_id),
+      projectId: row.project_id === null ? null : String(row.project_id),
+      credentialEnv: row.credential_ref === null ? null : String(row.credential_ref),
       label: String(row.email),
       email: String(row.email),
       provider: String(row.provider) as ProviderKind,

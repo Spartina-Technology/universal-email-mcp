@@ -189,7 +189,12 @@ export async function handleApiRoute(
   if (path === '/api/v1/inbox/sync' && method === 'POST') {
     return {
       status: 200,
-      json: { results: await core.inboxSync(body.project_id === undefined ? undefined : String(body.project_id)) },
+      json: {
+        results: await core.inboxSync(
+          body.project_id === undefined ? undefined : String(body.project_id),
+          body.account_id === undefined ? undefined : String(body.account_id),
+        ),
+      },
     };
   }
   if (path === '/api/v1/pending' && method === 'GET') {
