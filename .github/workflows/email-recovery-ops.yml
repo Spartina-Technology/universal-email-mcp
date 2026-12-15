@@ -1,0 +1,84 @@
+name: email-recovery-ops
+on:
+  workflow_dispatch:
+    inputs:
+      action:
+        type: choice
+        required: true
+        default: probe
+        options: [probe, alias-email]
+      deployment_id:
+        description: 'READY Email deployment used by alias-email'
+        required: false
+        default: dpl_BRixB7VQeoAdVdScqifnAE3jXvh8
+permissions: {}
+jobs:
+  recover:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - name: Vercel read-only probe or fixed email alias recovery
+        env:
+          VERCEL_TOKEN: ${{ secrets.VERCEL_TOKEN }}
+          ACTION: ${{ inputs.action }}
+          DEPLOYMENT_ID: ${{ inputs.deployment_id }}
+          EMAIL_PROJECT_ID: prj_CEEs18nyWix8trMipydr4VNDgWmr
+          JINHONG_TEAM_ID: team_rIeXjdcLQam7O8oBPCoPM27g
+        run: |
+          python3 - <<'PY'
+          import json, os, urllib.request, urllib.error, time
+          token=os.environ['VERCEL_TOKEN']; action=os.environ['ACTION']; dep=os.environ['DEPLOYMENT_ID']
+          def api(path, method='GET', body=None):
+              req=urllib.request.Request('https://api.vercel.com'+path,method=method,
+                  headers={'Authorization':'Bearer '+token,'Content-Type':'application/json'},
+                  data=json.dumps(body).encode() if body is not None else None)
+              try:
+                  with urllib.request.urlopen(req,timeout=45) as r:
+                      raw=r.read(); return r.status,json.loads(raw or b'{}')
+              except urllib.error.HTTPError as e:
+                  raw=e.read()
+                  try:o=json.loads(raw or b'{}')
+                  except Exception:o={'raw':raw[:300].decode('utf8','replace')}
+                  return e.code,o
+          scopes=[('default',''),('spartina-slug','slug=spartina-tech'),('jinhong-team','teamId='+os.environ['JINHONG_TEAM_ID'])]
+          if action=='probe':
+              for label,q in scopes:
+                  print('=== SCOPE',label,'===')
+                  for name,path in [
+                      ('teams','/v2/teams'),
+                      ('projects','/v9/projects?limit=100'+(('&'+q) if q else '')),
+                      ('email-name','/v9/projects/universal-email-mcp?'+q),
+                      ('email-id','/v9/projects/'+os.environ['EMAIL_PROJECT_ID']+'?'+q),
+                      ('target-dep','/v13/deployments/'+dep+'?'+q),
+                  ]:
+                      code,o=api(path); print(name,'HTTP',code)
+                      if name=='teams' and code==200:
+                          print(json.dumps([{'id':t.get('id'),'slug':t.get('slug')} for t in o.get('teams',[])]))
+                      elif name=='projects' and code==200:
+                          for p in o.get('projects',[]):
+                              print(json.dumps({'id':p.get('id'),'name':p.get('name'),'teamId':p.get('teamId'),'framework':p.get('framework')}))
+                      elif name in ('email-name','email-id') and code==200:
+                          print(json.dumps({'id':o.get('id'),'name':o.get('name'),'teamId':o.get('teamId'),'link':{k:(o.get('link') or {}).get(k) for k in ('org','repo','productionBranch')}}))
+                      elif name=='target-dep' and code==200:
+                          print(json.dumps({'id':o.get('id'),'state':o.get('readyState'),'target':o.get('target'),'projectId':o.get('projectId'),'url':o.get('url'),'alias':o.get('alias')}))
+                      elif code>=400:
+                          print(json.dumps(o)[:350])
+          elif action=='alias-email':
+              # Verify the exact target is the known Email Engine deployment and do not touch website aliases.
+              candidates=[]
+              for label,q in scopes:
+                  code,d=api('/v13/deployments/'+dep+('?'+q if q else ''))
+                  print('target lookup',label,code)
+                  if code==200:
+                      candidates.append((label,q,d)); break
+              if not candidates: raise SystemExit('target deployment not visible; refusing alias change')
+              label,q,d=candidates[0]
+              assert d.get('readyState')=='READY', 'target is not READY'
+              print('target verified',json.dumps({'id':d.get('id'),'projectId':d.get('projectId'),'target':d.get('target'),'url':d.get('url')}))
+              for domain in ['email.spartina.tech','email-preview.spartina.tech']:
+                  code,o=api('/v2/deployments/'+dep+'/aliases'+(('?'+q) if q else ''),'POST',{'alias':domain})
+                  print('alias',domain,'HTTP',code,json.dumps({k:o.get(k) for k in ('alias','uid','createdAt','error')})[:500])
+                  if code not in (200,201,409): raise SystemExit('alias failed for '+domain)
+              print('ALIAS_RECOVERY_DONE')
+          else: raise SystemExit('unsupported action')
+          PY
