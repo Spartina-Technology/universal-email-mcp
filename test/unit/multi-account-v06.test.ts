@@ -65,6 +65,35 @@ async function seedSixAccounts(registry: AccountRegistry): Promise<void> {
 }
 
 describe('V0.6 account registry — six-account production', () => {
+  it('seeds project, credential reference and send gate from resolved config', async () => {
+    const db = await makeDb('config-seed.db');
+    const registry = new AccountRegistry(db, silentLogger());
+    await registry.seedFromResolved([{
+      id: 'seeded-01',
+      projectId: 'jinhong',
+      credentialEnv: 'SEEDED_MAIL_PASSWORD',
+      label: 'Seeded mailbox',
+      email: 'seeded@example.tech',
+      provider: 'imap-smtp',
+      preset: 'netease-enterprise',
+      username: 'seeded@example.tech',
+      password: 'in-memory-only',
+      imap: { ...NETEASE.imap, requireTls: true },
+      smtp: { ...NETEASE.smtp, requireTls: true },
+      enabled: true,
+      sendEnabled: false,
+      mockFixture: null,
+      verificationStatus: 'documented',
+    }]);
+    const view = await registry.get('seeded-01');
+    expect(view.project_id).toBe('jinhong');
+    expect(view.display_name).toBe('Seeded mailbox');
+    expect(view.sending_enabled).toBe(false);
+    const row = await db.get('SELECT credential_ref FROM accounts WHERE account_id = ?', 'seeded-01');
+    expect(row?.credential_ref).toBe('SEEDED_MAIL_PASSWORD');
+    await db.close();
+  });
+
   it('registers six accounts with per-account endpoints, project and credentials', async () => {
     const db = await makeDb('six.db');
     const registry = new AccountRegistry(db, silentLogger());

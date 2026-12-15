@@ -2,7 +2,7 @@ import { mkdtempSync, readFileSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 
-import { afterAll, beforeAll, describe, expect, it } from 'vitest';
+import { afterAll, beforeAll, describe, expect, it, vi } from 'vitest';
 
 import { EngineDatabase } from '../../src/engine/db.js';
 import { AccountRegistry } from '../../src/engine/registry.js';
@@ -360,9 +360,14 @@ describe('inbox sync', () => {
     expect(first.stored).toBe(3);
     expect(first.bounces).toBe(1);
     expect(first.customerReplies).toBeGreaterThanOrEqual(1);
-    // second pass stores nothing new (dedupe)
+    // second pass stores nothing new and stops at the first all-known page
+    // without fetching full bodies for messages already persisted.
+    const provider = registry.providerFor('sales');
+    const getMessage = vi.spyOn(await provider, 'getMessage');
     const second = await sync.syncAccount(account);
     expect(second.stored).toBe(0);
+    expect(second.fetched).toBe(3);
+    expect(getMessage).not.toHaveBeenCalled();
     const pending = await core.pendingItems('open');
     expect(pending.some((item) => String(item.summary).includes('目录'))).toBe(true);
     expect(pending.some((item) => String(item.summary).includes('报价'))).toBe(true);

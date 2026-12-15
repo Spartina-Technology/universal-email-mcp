@@ -56,8 +56,10 @@ jobs:
           summary=""
           for task in dispatch sync classify reconcile health report; do
             read -r method path desc <<< "${TASKS[$task]}"
+            # No automatic retries: each cron task is finite and authenticated,
+            # and retrying a slow IMAP/sync batch can create overlapping passes.
             code=$(curl -s -o /tmp/${task}.json -w '%{http_code}' \
-              --max-time 300 --retry 2 --retry-delay 5 \
+              --max-time 300 \
               -X POST \
               -H "Authorization: Bearer ${CRON_SECRET}" \
               -H "Content-Type: application/json" \

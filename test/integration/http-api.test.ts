@@ -103,6 +103,25 @@ describe('REST API', () => {
     expect((health.body as { provider: string }).provider).toBe('mock');
   });
 
+  it('syncs only the requested account instead of the whole project', async () => {
+    const created = await api('/api/v1/accounts', {
+      method: 'POST',
+      body: JSON.stringify({
+        account_id: 'mock-sync-target', provider: 'mock', email: 'sync-target@example.tech',
+        project_id: 'sync-project', daily_limit: 5, mock_fixture: 'inbox',
+      }),
+    });
+    expect([200, 201]).toContain(created.status);
+    const response = await api('/api/v1/inbox/sync', {
+      method: 'POST',
+      body: JSON.stringify({ account_id: 'mock-sync-target' }),
+    });
+    expect(response.status).toBe(200);
+    const results = (response.body as { results: Array<{ accountId?: string; account_id?: string }> }).results;
+    expect(results).toHaveLength(1);
+    expect(results[0]?.accountId ?? results[0]?.account_id).toBe('mock-sync-target');
+  });
+
   it('creates a job with valid grant and reports queue state', async () => {
     await api('/api/v1/grants', {
       method: 'POST',

@@ -69,7 +69,7 @@ describe('loadConfig', () => {
   }
 
   it('resolves preset endpoints and credentials from the environment', async () => {
-    const configPath = await writeConfig([imapAccount()]);
+    const configPath = await writeConfig([imapAccount({ projectId: 'jinhong' })]);
     const loaded = await loadConfig({
       configPath,
       env: env({ CORP_MAIL_PASSWORD: 'app-password-value' }),
@@ -91,6 +91,8 @@ describe('loadConfig', () => {
       requireTls: true,
     });
     expect(account.password).toBe('app-password-value');
+    expect(account.projectId).toBe('jinhong');
+    expect(account.credentialEnv).toBe('CORP_MAIL_PASSWORD');
     expect(account.verificationStatus).toBe('documented');
     expect(account.sendEnabled).toBe(false);
   });

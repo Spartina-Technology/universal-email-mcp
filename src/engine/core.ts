@@ -324,9 +324,16 @@ export class EngineCore {
 
   // -------------------------------------------------------------------- inbox
 
-  async inboxSync(projectId?: string): Promise<SyncPassResult[]> {
+  async inboxSync(projectId?: string, accountId?: string): Promise<SyncPassResult[]> {
     if (this.sync === null) {
       throw new Error('SYNC_NOT_AVAILABLE');
+    }
+    if (accountId !== undefined) {
+      const account = await this.registry.get(accountId);
+      if (projectId !== undefined && account.project_id !== projectId) {
+        throw new Error(`ACCOUNT_PROJECT_MISMATCH:${accountId}`);
+      }
+      return [await this.sync.syncAccount(account)];
     }
     const accounts = projectId === undefined ? await this.registry.list() : await this.registry.list(projectId);
     const results: SyncPassResult[] = [];

@@ -17,6 +17,7 @@ const endpointSchema = z
 const accountSchema = z
   .object({
     id: z.string().regex(ACCOUNT_ID_PATTERN, 'account id must match ^[a-z0-9][a-z0-9_-]{0,63}$'),
+    projectId: z.string().regex(ACCOUNT_ID_PATTERN, 'projectId must match ^[a-z0-9][a-z0-9_-]{0,63}$').optional(),
     label: z.string().min(1).max(100),
     email: z
       .string()
