@@ -98,6 +98,8 @@ jobs:
                   except Exception:o={'raw':raw[:300].decode('utf8','replace')}
                   return e.code,o
           scopes=[('default',''),('spartina-slug','slug=spartina-tech'),('jinhong-team','teamId='+os.environ['JINHONG_TEAM_ID'])]
+          if action=='deploy-cli':
+              print('DEPLOY_CLI_STEP_COMPLETE'); raise SystemExit(0)
           if action=='preview-protection':
               q='teamId='+os.environ['JINHONG_TEAM_ID']; pid=os.environ['EMAIL_PROJECT_ID']
               code,p=api('/v9/projects/'+pid+'?'+q)
