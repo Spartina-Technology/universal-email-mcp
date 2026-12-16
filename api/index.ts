@@ -257,6 +257,10 @@ export default async function handler(request: Request): Promise<Response> {
           vercel_env: process.env.VERCEL_ENV ?? null,
           has_api_token: Boolean(process.env.EMAIL_ENGINE_API_TOKEN),
           has_cron_secret: Boolean(process.env.CRON_SECRET),
+          neon_candidates: Object.fromEntries(
+            ['DATABASE_URL', 'DIRECT_URL', 'POSTGRES_URL', 'POSTGRES_URL_NON_POOLING', 'NEON_DATABASE_URL']
+              .map((key) => [key, describeDatabaseUrl(process.env[key])]),
+          ),
         },
         ts: nowIso(),
       },
