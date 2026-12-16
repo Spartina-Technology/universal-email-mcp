@@ -52,6 +52,30 @@ import { authenticateMcpRequest, checkToolCallScope, type McpAuthContext } from 
 export const runtime = 'nodejs';
 export const maxDuration = 60;
 
+/** Non-secret DB URL classification for bootstrap diagnostics. */
+function describeDatabaseUrl(value: string | undefined): Record<string, unknown> | null {
+  if (!value) return null;
+  const trimmed = value.trim();
+  const scheme = /^([a-z][a-z0-9+.-]*):/i.exec(trimmed)?.[1] ?? null;
+  let database: string | null = null;
+  try {
+    const url = new URL(trimmed);
+    database = url.pathname.replace(/^\//, '').split('/')[0]?.split('?')[0] ?? null;
+  } catch {
+    // A non-URL value is exactly what this diagnostic needs to identify.
+  }
+  return {
+    scheme,
+    database,
+    length: value.length,
+    trimmed_length: trimmed.length,
+    wrapped_in_quotes: /^["'].*["']$/.test(trimmed),
+    has_leading_or_trailing_whitespace: value !== trimmed,
+    looks_like_vercel_reference: trimmed.includes('${'),
+    looks_like_file_path: trimmed.startsWith('/') || trimmed.startsWith('file:'),
+  };
+}
+
 function bearerToken(request: Request): string {
   const auth = request.headers.get('authorization') ?? '';
   return auth.startsWith('Bearer ') ? auth.slice('Bearer '.length) : '';
@@ -222,7 +246,10 @@ export default async function handler(request: Request): Promise<Response> {
         node: process.version,
         env: {
           has_production_db: Boolean(process.env.EMAIL_ENGINE_DB_URL),
+          production_db_shape: describeDatabaseUrl(process.env.EMAIL_ENGINE_DB_URL),
           has_preview_db: Boolean(process.env.EMAIL_PREVIEW_DB_URL),
+          preview_db_shape: describeDatabaseUrl(process.env.EMAIL_PREVIEW_DB_URL),
+          vercel_env: process.env.VERCEL_ENV ?? null,
           has_api_token: Boolean(process.env.EMAIL_ENGINE_API_TOKEN),
           has_cron_secret: Boolean(process.env.CRON_SECRET),
         },
