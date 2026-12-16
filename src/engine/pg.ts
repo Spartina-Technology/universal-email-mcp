@@ -87,6 +87,7 @@ export const PG_DDL_STATEMENTS: string[] = [
     mail_types TEXT NOT NULL,
     recipient_exact TEXT NOT NULL DEFAULT '[]',
     recipient_domains TEXT NOT NULL DEFAULT '[]',
+    recipient_scope TEXT NOT NULL DEFAULT 'scoped',
     daily_cap INTEGER NOT NULL DEFAULT 10,
     auto_send INTEGER NOT NULL DEFAULT 0,
     valid_from TEXT NOT NULL,
@@ -97,6 +98,7 @@ export const PG_DDL_STATEMENTS: string[] = [
     revoked_at TEXT,
     revoked_reason TEXT
   )`,
+  `ALTER TABLE grants ADD COLUMN IF NOT EXISTS recipient_scope TEXT NOT NULL DEFAULT 'scoped'`,
   `CREATE TABLE IF NOT EXISTS jobs (
     job_id TEXT PRIMARY KEY,
     project_id TEXT NOT NULL,

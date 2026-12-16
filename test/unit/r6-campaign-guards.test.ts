@@ -1,0 +1,333 @@
+import { mkdirSync, mkdtempSync, readFileSync, rmSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
+
+import { afterAll, beforeAll, describe, expect, it } from 'vitest';
+
+import { createEngineDatabase } from '../../src/engine/store-factory.js';
+import { AccountRegistry } from '../../src/engine/registry.js';
+import { GrantService } from '../../src/engine/grants.js';
+import { JobQueue } from '../../src/engine/jobs.js';
+import { EventService } from '../../src/engine/events.js';
+import { InboxSyncService } from '../../src/engine/sync.js';
+import { EngineWorker } from '../../src/engine/worker.js';
+import { EngineCore } from '../../src/engine/core.js';
+import {
+  addSuppression,
+  addSuppressionHashes,
+  extractBounceRecipients,
+  sha256Hex24,
+} from '../../src/engine/safety.js';
+import type { EmailStore } from '../../src/engine/db.js';
+import { ApprovalService } from '../../src/core/approval.js';
+import { DraftStore } from '../../src/core/draft-store.js';
+import { SendPolicy } from '../../src/core/policy.js';
+import { silentLogger } from '../../src/core/logger.js';
+import type { MockAccountSeed } from '../../src/providers/mock/mock-provider.js';
+
+let dataDir: string;
+
+beforeAll(() => {
+  dataDir = mkdtempSync(join(tmpdir(), 'email-r6-guards-'));
+});
+
+afterAll(() => {
+  rmSync(dataDir, { recursive: true, force: true });
+});
+
+async function makeHarness(name: string, seed?: MockAccountSeed) {
+  const dir = join(dataDir, name);
+  mkdirSync(dir, { recursive: true });
+  const db: EmailStore = await createEngineDatabase({ url: join(dir, 'engine.db'), logger: silentLogger() });
+  const logger = silentLogger();
+  const registry = new AccountRegistry(db, logger);
+  if (seed !== undefined) {
+    registry.setProviderOptions({ env: {}, mockSeeds: { fixture: seed } });
+  }
+  const grants = new GrantService(db);
+  const jobs = new JobQueue(db, grants);
+  const events = new EventService(db);
+  const drafts = new DraftStore({ dataDir: dir });
+  const approvals = new ApprovalService({ dataDir: dir, logger });
+  const policy = SendPolicy.fromEnv({ EMAIL_ENABLE_SEND: 'true' });
+  const sync = new InboxSyncService({
+    db,
+    registry,
+    grants,
+    events,
+    logger,
+    options: { maxMessagesPerPass: 50, maxBodyChars: 5000, maxPagesPerPass: 2 },
+    catalogUrl: null,
+  });
+  const worker = new EngineWorker({
+    db,
+    jobs,
+    registry,
+    drafts,
+    approvals,
+    policy,
+    events,
+    logger,
+    options: { pollIntervalMs: 0, backoffBaseMs: 100, backoffCapMs: 500, staleSendingRecoveryMs: 60_000 },
+  });
+  const core = new EngineCore({
+    db,
+    registry,
+    grants,
+    jobs,
+    events,
+    sync,
+    reports: null,
+    drafts,
+    approvals,
+    policy,
+    logger,
+  });
+  return { db, registry, grants, jobs, events, sync, worker, core };
+}
+
+describe('R6 bounded campaign grants', () => {
+  it('enforces bounded caps, duration, and project on campaign_outreach grants', async () => {
+    const h = await makeHarness('grants');
+    const now = Date.now();
+    await expect(
+      h.grants.create({
+        projectId: 'default',
+        accountId: 'jinhong-sales-01',
+        name: 'bad-default',
+        mailTypes: ['outreach'],
+        recipientScope: 'campaign_outreach',
+        dailyCap: 100,
+        autoSend: true,
+        validFrom: new Date(now).toISOString(),
+        validUntil: new Date(now + 24 * 3600_000).toISOString(),
+      }),
+    ).rejects.toThrow(/non-default/);
+
+    await expect(
+      h.grants.create({
+        projectId: 'jinhong',
+        accountId: 'jinhong-sales-01',
+        name: 'bad-cap',
+        mailTypes: ['outreach'],
+        recipientScope: 'campaign_outreach',
+        dailyCap: 101,
+        autoSend: true,
+        validFrom: new Date(now).toISOString(),
+        validUntil: new Date(now + 24 * 3600_000).toISOString(),
+      }),
+    ).rejects.toThrow(/<= 100/);
+
+    await expect(
+      h.grants.create({
+        projectId: 'jinhong',
+        accountId: 'jinhong-sales-01',
+        name: 'bad-window',
+        mailTypes: ['outreach'],
+        recipientScope: 'campaign_outreach',
+        dailyCap: 100,
+        autoSend: true,
+        validFrom: new Date(now).toISOString(),
+        validUntil: new Date(now + 30 * 3600_000).toISOString(),
+      }),
+    ).rejects.toThrow(/25 hours/);
+
+    const valid = await h.grants.create({
+      projectId: 'jinhong',
+      accountId: 'jinhong-sales-01',
+      name: 'r6-daily-campaign',
+      mailTypes: ['outreach'],
+      recipientScope: 'campaign_outreach',
+      dailyCap: 100,
+      autoSend: true,
+      validFrom: new Date(now - 1000).toISOString(),
+      validUntil: new Date(now + 24 * 3600_000).toISOString(),
+    });
+    expect(valid.recipient_scope).toBe('campaign_outreach');
+    const auth = await h.grants.checkAuthorization({
+      accountId: 'jinhong-sales-01',
+      recipients: ['buyer@nordic-bath.example'],
+      mailType: 'outreach',
+      requireAutoSend: true,
+    });
+    expect(auth).toEqual({ ok: true, grantId: valid.grant_id });
+    h.db.close();
+  });
+});
+
+describe('R6 outreach guards: suppressions, sha256 holds, unsubscribe line, bounce cooldown', () => {
+  it('blocks outreach without unsubscribe line, opt-outs, bounces, and sha256_24 holds', async () => {
+    const h = await makeHarness('guards', { folders: ['INBOX', 'Sent'], messages: [] });
+    await h.registry.upsert({
+      accountId: 'jinhong-sales-01',
+      projectId: 'jinhong',
+      provider: 'mock',
+      email: 'jinhong.sales@spartina.tech',
+      mockFixture: 'fixture',
+      dailyLimit: 100,
+    });
+    await h.grants.create({
+      projectId: 'jinhong',
+      accountId: 'jinhong-sales-01',
+      name: 'campaign',
+      mailTypes: ['outreach'],
+      recipientScope: 'campaign_outreach',
+      dailyCap: 100,
+      autoSend: true,
+      validFrom: new Date(Date.now() - 1000).toISOString(),
+      validUntil: new Date(Date.now() + 24 * 3600_000).toISOString(),
+    });
+
+    await expect(
+      h.core.jobCreate({
+        account_id: 'jinhong-sales-01',
+        mail_type: 'outreach',
+        subject: 'Shower hoses',
+        to: ['good@buyer.example'],
+        text: 'Hello, we supply stainless steel shower hoses.',
+        idempotency_key: 'missing-unsub',
+      }),
+    ).rejects.toMatchObject({ code: 'UNSUBSCRIBE_LINE_REQUIRED' });
+
+    await addSuppression(h.db, 'jinhong', 'optout@buyer.example', 'opt_out');
+    await addSuppressionHashes(h.db, [sha256Hex24('unknown53@buyer.example')], 'send_unknown_53');
+
+    await expect(
+      h.core.jobCreate({
+        account_id: 'jinhong-sales-01',
+        mail_type: 'outreach',
+        subject: 'Shower hoses',
+        to: ['optout@buyer.example'],
+        text: 'Hello. Reply unsubscribe to opt out.',
+        idempotency_key: 'blocked-optout',
+      }),
+    ).rejects.toMatchObject({ code: 'RECIPIENT_SUPPRESSED' });
+
+    await expect(
+      h.core.jobCreate({
+        account_id: 'jinhong-sales-01',
+        mail_type: 'outreach',
+        subject: 'Shower hoses',
+        to: ['unknown53@buyer.example'],
+        text: 'Hello. Reply unsubscribe to opt out.',
+        idempotency_key: 'blocked-sha256',
+      }),
+    ).rejects.toMatchObject({ code: 'RECIPIENT_SUPPRESSED' });
+
+    const okJob = await h.core.jobCreate({
+      account_id: 'jinhong-sales-01',
+      mail_type: 'outreach',
+      subject: 'Shower hoses',
+      to: ['clean@buyer.example'],
+      text: 'Hello, see our OEM hoses. To stop emails, reply unsubscribe.',
+      idempotency_key: 'clean-job',
+    });
+    expect(await h.worker.tick()).toBe(1);
+    expect((await h.core.jobStatus(okJob.job_id)).status).toBe('SENT');
+    h.db.close();
+  });
+
+  it('extracts bounced recipients from NDR and trips >5% rolling-hour cooldown on one account only', async () => {
+    const ndrText = 'Delivery has failed to these recipients:\nFinal-Recipient: rfc822; BadLead@dead.example\n550 5.1.1 user unknown';
+    expect(extractBounceRecipients(ndrText)).toEqual(['badlead@dead.example']);
+
+    const seed: MockAccountSeed = {
+      folders: ['INBOX', 'Sent'],
+      messages: [
+        {
+          uid: 10,
+          folder: 'INBOX',
+          subject: 'Undeliverable: Shower hoses',
+          from: 'postmaster@qiye.163.com',
+          to: ['jinhong.sales02@spartina.tech'],
+          date: new Date().toISOString(),
+          text: ndrText,
+          messageId: 'ndr-10@qiye.163.com',
+          unread: true,
+        },
+      ],
+    };
+    const h = await makeHarness('bounce-rate', seed);
+    await h.registry.upsert({
+      accountId: 'jinhong-sales-01',
+      projectId: 'jinhong',
+      provider: 'mock',
+      email: 'jinhong.sales@spartina.tech',
+      mockFixture: 'fixture',
+      dailyLimit: 100,
+    });
+    await h.registry.upsert({
+      accountId: 'jinhong-sales-02',
+      projectId: 'jinhong',
+      provider: 'mock',
+      email: 'jinhong.sales02@spartina.tech',
+      mockFixture: 'fixture',
+      dailyLimit: 100,
+    });
+    await h.core.accountUpsert({
+      account_id: 'jinhong-sales',
+      project_id: 'jinhong',
+      provider: 'mock',
+      email: 'jinhong.sales@spartina.tech',
+      status: 'disabled',
+      sending_enabled: false,
+      mock_fixture: 'fixture',
+      daily_limit: 5,
+    });
+    await h.grants.create({
+      projectId: 'jinhong',
+      accountId: 'jinhong-sales-02',
+      name: 's02',
+      mailTypes: ['outreach'],
+      recipientScope: 'campaign_outreach',
+      dailyCap: 100,
+      autoSend: true,
+      validFrom: new Date(Date.now() - 1000).toISOString(),
+      validUntil: new Date(Date.now() + 24 * 3600_000).toISOString(),
+    });
+    // Record 1 sent job within last hour on jinhong-sales-02, then sync NDR -> 1/1 = 100% > 5%
+    const sent = await h.core.jobCreate({
+      account_id: 'jinhong-sales-02',
+      mail_type: 'outreach',
+      subject: 'OEM Inquiry',
+      to: ['other@dead.example'],
+      text: 'Hello. Reply unsubscribe.',
+      idempotency_key: 's02-1',
+    });
+    expect(await h.worker.tick()).toBe(1);
+    expect((await h.core.jobStatus(sent.job_id)).status).toBe('SENT');
+
+    // Sync only active jinhong accounts (disabled jinhong-sales is excluded)
+    const syncResults = await h.core.inboxSync('jinhong');
+    expect(syncResults.map((r) => r.accountId).sort()).toEqual(['jinhong-sales-01', 'jinhong-sales-02']);
+
+    await expect(h.registry.assertSendable('jinhong-sales-02')).rejects.toMatchObject({ code: 'ACCOUNT_COOLDOWN' });
+    await expect(h.registry.assertSendable('jinhong-sales-01')).resolves.toBeUndefined();
+    await expect(
+      h.core.jobCreate({
+        account_id: 'jinhong-sales-01',
+        mail_type: 'outreach',
+        subject: 'Follow up',
+        to: ['badlead@dead.example'],
+        text: 'Hello. Reply unsubscribe.',
+        idempotency_key: 'blocked-bounced',
+      }),
+    ).rejects.toMatchObject({ code: 'RECIPIENT_SUPPRESSED' });
+    h.db.close();
+  });
+});
+
+describe('R6 workflow guardrails', () => {
+  it('keeps email-send-preview-r6 preview-only and removes POST retries from scheduler', () => {
+    const r6Wf = readFileSync(join(__dirname, '..', '..', '.github', 'workflows', 'email-send-preview-r6.yml'), 'utf8');
+    expect(r6Wf).toContain('prj_GCNesM0ok2XTVSDMdia25YWbtv7q');
+    expect(r6Wf).toContain("'alias': 'email.spartina.tech'");
+    const deploySection = r6Wf.slice(r6Wf.indexOf("if action == 'deploy':"), r6Wf.indexOf("if action in ('alias', 'rollback'):"));
+    expect(deploySection).toContain('Strictly preview deployment');
+    expect(deploySection).not.toContain("'target': 'production'");
+    expect(deploySection).toContain("dep_target == 'production'");
+
+    const schedWf = readFileSync(join(__dirname, '..', '..', '.github', 'workflows', 'email-engine-scheduler.yml'), 'utf8');
+    expect(schedWf).not.toContain('--retry 2');
+  });
+});

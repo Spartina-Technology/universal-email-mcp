@@ -313,6 +313,30 @@ export class AccountRegistry {
     );
   }
 
+  /** Auto-cooldown one account when rolling-hour bounce rate exceeds threshold (default 5%). */
+  async recordBounceRateCooldown(
+    accountId: string,
+    bounces1h: number,
+    sent1h: number,
+    rateThreshold = 0.05,
+  ): Promise<boolean> {
+    if (sent1h <= 0 || bounces1h / sent1h <= rateThreshold) {
+      return false;
+    }
+    const now = nowIso();
+    const cooldownUntil = new Date(Date.now() + cooldownMinutes() * 60_000).toISOString();
+    const pct = ((bounces1h / sent1h) * 100).toFixed(1);
+    await this.db.run(
+      `UPDATE accounts SET smtp_status = 'error', last_error = ?, cooldown_until = ?, updated_at = ?
+       WHERE account_id = ?`,
+      `BOUNCE_RATE_EXCEEDED: ${bounces1h}/${sent1h} (${pct}%) in rolling 1h`,
+      cooldownUntil,
+      now,
+      accountId,
+    );
+    return true;
+  }
+
   /** V0.6: stamp the last successful IMAP touch (health surfaces, P10). */
   async recordImapSuccess(accountId: string): Promise<void> {
     await this.db.run(

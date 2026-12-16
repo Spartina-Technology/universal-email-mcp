@@ -1,6 +1,7 @@
 import type { EngineCore } from '../engine/core.js';
 import { classifyReply } from '../engine/classifier.js';
 import { nowIso } from '../engine/ids.js';
+import { addSuppression, addSuppressionHashes, listSuppressions } from '../engine/safety.js';
 
 /**
  * Transport-agnostic API router.
@@ -29,8 +30,14 @@ export function mapHttpError(error: unknown): MappedHttpError {
   if (message.includes('_NOT_FOUND:')) {
     return { status: 404, payload: { error: { code: 'NOT_FOUND', message } } };
   }
+  if (message.startsWith('UNSUBSCRIBE_LINE_REQUIRED')) {
+    return { status: 400, payload: { error: { code: 'UNSUBSCRIBE_LINE_REQUIRED', message } } };
+  }
   if (message.startsWith('INVALID_') || message.includes('must ') || message.includes('required')) {
     return { status: 400, payload: { error: { code: 'INVALID_ARGUMENT', message } } };
+  }
+  if (message.startsWith('RECIPIENT_SUPPRESSED')) {
+    return { status: 403, payload: { error: { code: 'RECIPIENT_SUPPRESSED', message } } };
   }
   if (message.startsWith('JOB_NOT_AUTHORIZED') || message.startsWith('ACCOUNT_DISABLED') || message.startsWith('GRANT_')) {
     return { status: 403, payload: { error: { code: 'FORBIDDEN', message } } };
@@ -189,7 +196,12 @@ export async function handleApiRoute(
   if (path === '/api/v1/inbox/sync' && method === 'POST') {
     return {
       status: 200,
-      json: { results: await core.inboxSync(body.project_id === undefined ? undefined : String(body.project_id)) },
+      json: {
+        results: await core.inboxSync(
+          body.project_id === undefined ? undefined : String(body.project_id),
+          body.account_id === undefined ? undefined : { accountId: String(body.account_id) },
+        ),
+      },
     };
   }
   if (path === '/api/v1/pending' && method === 'GET') {
@@ -227,6 +239,8 @@ export async function handleApiRoute(
       mailTypes: Array.isArray(body.mail_types) ? (body.mail_types as unknown[]).map(String) : [],
       recipientExact: Array.isArray(body.recipient_exact) ? (body.recipient_exact as unknown[]).map(String) : [],
       recipientDomains: Array.isArray(body.recipient_domains) ? (body.recipient_domains as unknown[]).map(String) : [],
+      recipientScope:
+        body.recipient_scope === 'campaign_outreach' ? 'campaign_outreach' : 'scoped',
       dailyCap: Number(body.daily_cap ?? 10),
       autoSend: body.auto_send === true,
       validFrom: String(body.valid_from ?? nowIso()),
@@ -248,6 +262,26 @@ export async function handleApiRoute(
         String(body.reason ?? ''),
       ),
     };
+  }
+
+  // ---- suppressions (opt-outs, bounces, sha256 holds)
+  if (path === '/api/v1/suppressions' && method === 'GET') {
+    return {
+      status: 200,
+      json: await listSuppressions(core.db, query.get('project_id') ?? undefined),
+    };
+  }
+  if (path === '/api/v1/suppressions' && method === 'POST') {
+    const projectId = String(body.project_id ?? 'jinhong');
+    const reason = String(body.reason ?? 'operator_hold');
+    const accountId = body.account_id === undefined || body.account_id === null ? null : String(body.account_id);
+    const addresses = Array.isArray(body.addresses) ? (body.addresses as unknown[]).map(String) : [];
+    const hashes = Array.isArray(body.sha256_24) ? (body.sha256_24 as unknown[]).map(String) : [];
+    for (const addr of addresses) {
+      await addSuppression(core.db, projectId, addr, reason, accountId);
+    }
+    const hashesAdded = await addSuppressionHashes(core.db, hashes, reason);
+    return { status: 201, json: { ok: true, addresses_processed: addresses.length, hashes_added: hashesAdded } };
   }
 
   // ---- events & reports

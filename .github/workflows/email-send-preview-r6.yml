@@ -1,0 +1,338 @@
+name: email-send-preview-r6
+# Owner-authorized R6 Preview deployment on spartina-tech + isolated email.spartina.tech alias.
+# NEVER targets production (website domains www.spartina.tech / spartina.tech remain untouched).
+
+on:
+  workflow_dispatch:
+    inputs:
+      action:
+        type: choice
+        required: true
+        default: probe
+        options: [probe, deploy, alias, rollback]
+      deployment_id:
+        description: 'Target deployment ID for alias/rollback (rollback defaults to dpl_BRixB7VQeoAdVdScqifnAE3jXvh8)'
+        required: false
+        default: ''
+      enable_send:
+        description: 'Inject EMAIL_ENABLE_SEND=true on the preview deployment (only affects this isolated deployment)'
+        type: boolean
+        default: true
+      recipient_allowlist:
+        description: 'Optional comma-separated allowlist for canary isolation'
+        required: false
+        default: ''
+
+permissions: {}
+
+env:
+  PREVIEW_HOST_PROJECT_ID: prj_GCNesM0ok2XTVSDMdia25YWbtv7q
+  PREVIEW_HOST_PROJECT_NAME: spartina-tech
+  DEFAULT_ROLLBACK_DEPLOYMENT: dpl_BRixB7VQeoAdVdScqifnAE3jXvh8
+  JINHONG_TEAM_ID: team_rIeXjdcLQam7O8oBPCoPM27g
+  REGION: iad1
+
+jobs:
+  r6-preview:
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - name: Guard — repository scope
+        run: |
+          set -euo pipefail
+          [[ "${GITHUB_REPOSITORY}" == "Spartina-Technology/universal-email-mcp" ]] || { echo "::error::Wrong repository"; exit 1; }
+
+      - uses: actions/checkout@v4
+        if: ${{ github.event.inputs.action == 'deploy' }}
+
+      - uses: actions/setup-node@v4
+        if: ${{ github.event.inputs.action == 'deploy' }}
+        with:
+          node-version: 22
+          cache: npm
+
+      - name: Build serverless bundle
+        if: ${{ github.event.inputs.action == 'deploy' }}
+        run: |
+          set -euo pipefail
+          npm ci --no-audit --no-fund
+          node scripts/build-serverless-bundle.mjs
+          ls -la api/serverless.cjs
+
+      - name: Execute Vercel R6 preview action (${{ github.event.inputs.action }})
+        env:
+          VERCEL_TOKEN: ${{ secrets.VERCEL_TOKEN }}
+          NEON_DATABASE_URL: ${{ secrets.NEON_DATABASE_URL }}
+          EMAIL_ENGINE_API_TOKEN: ${{ secrets.EMAIL_ENGINE_API_TOKEN }}
+          CRON_SECRET: ${{ secrets.CRON_SECRET }}
+          CONSOLE_SESSION_SECRET: ${{ secrets.CONSOLE_SESSION_SECRET }}
+          CONSOLE_PASSWORD: ${{ secrets.CONSOLE_PASSWORD }}
+          EMAIL_JINHONG_CLIENT_PASSWORD: ${{ secrets.EMAIL_JINHONG_CLIENT_PASSWORD }}
+          EMAIL_JINHONG_SALES_02_CLIENT_PASSWORD: ${{ secrets.EMAIL_JINHONG_SALES_02_CLIENT_PASSWORD }}
+          EMAIL_JINHONG_SALES_03_CLIENT_PASSWORD: ${{ secrets.EMAIL_JINHONG_SALES_03_CLIENT_PASSWORD }}
+          EMAIL_JINHONG_SALES_04_CLIENT_PASSWORD: ${{ secrets.EMAIL_JINHONG_SALES_04_CLIENT_PASSWORD }}
+          EMAIL_JINHONG_SALES_05_CLIENT_PASSWORD: ${{ secrets.EMAIL_JINHONG_SALES_05_CLIENT_PASSWORD }}
+          EMAIL_AILANDAO_SALES_01_CLIENT_PASSWORD: ${{ secrets.EMAIL_AILANDAO_SALES_01_CLIENT_PASSWORD }}
+          ACTION: ${{ github.event.inputs.action }}
+          DEPLOYMENT_ID: ${{ github.event.inputs.deployment_id }}
+          ENABLE_SEND: ${{ github.event.inputs.enable_send }}
+          RECIPIENT_ALLOWLIST: ${{ github.event.inputs.recipient_allowlist }}
+        run: |
+          set -euo pipefail
+          python3 <<'PY'
+          import json
+          import os
+          import pathlib
+          import time
+          import urllib.error
+          import urllib.request
+
+          token = os.environ['VERCEL_TOKEN']
+          action = os.environ['ACTION']
+          project_id = os.environ['PREVIEW_HOST_PROJECT_ID']
+          team_id = os.environ['JINHONG_TEAM_ID']
+          domains_to_track = [
+              'www.spartina.tech',
+              'spartina.tech',
+              'email.spartina.tech',
+              'email-preview.spartina.tech',
+          ]
+
+          def api(path, method='GET', body=None):
+              req = urllib.request.Request(
+                  'https://api.vercel.com' + path,
+                  method=method,
+                  headers={'Authorization': f'Bearer {token}', 'Content-Type': 'application/json'},
+                  data=json.dumps(body).encode() if body is not None else None,
+              )
+              try:
+                  with urllib.request.urlopen(req, timeout=45) as resp:
+                      return resp.status, json.loads(resp.read() or b'{}')
+              except urllib.error.HTTPError as exc:
+                  raw = exc.read()
+                  try:
+                      obj = json.loads(raw or b'{}')
+                  except Exception:
+                      obj = {'raw': raw[:400].decode('utf-8', 'replace')}
+                  return exc.code, obj
+
+          def resolve_team_query():
+              code, res = api(f'/v9/projects/{project_id}?teamId={team_id}')
+              if code == 200:
+                  return f'teamId={team_id}&'
+              code, res = api(f'/v9/projects/{project_id}?slug=spartina-tech')
+              if code == 200:
+                  return 'slug=spartina-tech&'
+              return ''
+
+          tq = resolve_team_query()
+
+          def snapshot_aliases():
+              snap = {}
+              for d in domains_to_track:
+                  code, obj = api(f'/v2/aliases/{d}?{tq}')
+                  if code == 200:
+                      snap[d] = {
+                          'deploymentId': obj.get('deploymentId'),
+                          'projectId': obj.get('projectId'),
+                          'deploymentUrl': (obj.get('deployment') or {}).get('url'),
+                      }
+                  else:
+                      snap[d] = {'http': code, 'error': (obj.get('error') or {}).get('code')}
+              return snap
+
+          before = snapshot_aliases()
+          print('=== BEFORE ALIAS SNAPSHOT ===')
+          print(json.dumps(before, indent=2))
+
+          if action == 'probe':
+              code, deps = api(f'/v6/deployments?projectId={project_id}&limit=6&{tq}')
+              print('=== RECENT PREVIEW HOST DEPLOYMENTS HTTP', code, '===')
+              for dep in (deps.get('deployments') or [])[:6]:
+                  print(json.dumps({
+                      'uid': dep.get('uid'),
+                      'target': dep.get('target'),
+                      'state': dep.get('state'),
+                      'url': dep.get('url'),
+                  }))
+              raise SystemExit(0)
+
+          if action == 'deploy':
+              neon = os.environ['NEON_DATABASE_URL']
+              if not neon:
+                  raise SystemExit('NEON_DATABASE_URL secret is empty')
+              import re
+              prod_url = re.sub(r'^postgres(?:ql)?\+asyncpg://', 'postgresql://', neon)
+              prod_url = re.sub(r'/neondb(\?|$)', r'/email_engine\1', prod_url)
+
+              runtime_env = {
+                  'EMAIL_ENGINE_DB_URL': prod_url,
+                  'EMAIL_ENGINE_API_TOKEN': os.environ['EMAIL_ENGINE_API_TOKEN'],
+                  'CRON_SECRET': os.environ['CRON_SECRET'],
+                  'CONSOLE_SESSION_SECRET': os.environ['CONSOLE_SESSION_SECRET'],
+                  'CONSOLE_PASSWORD': os.environ['CONSOLE_PASSWORD'],
+                  'EMAIL_JINHONG_ADDRESS': 'jinhong.sales@spartina.tech',
+                  'EMAIL_JINHONG_CLIENT_PASSWORD': os.environ['EMAIL_JINHONG_CLIENT_PASSWORD'],
+                  'EMAIL_JINHONG_SALES_02_CLIENT_PASSWORD': os.environ['EMAIL_JINHONG_SALES_02_CLIENT_PASSWORD'],
+                  'EMAIL_JINHONG_SALES_03_CLIENT_PASSWORD': os.environ['EMAIL_JINHONG_SALES_03_CLIENT_PASSWORD'],
+                  'EMAIL_JINHONG_SALES_04_CLIENT_PASSWORD': os.environ['EMAIL_JINHONG_SALES_04_CLIENT_PASSWORD'],
+                  'EMAIL_JINHONG_SALES_05_CLIENT_PASSWORD': os.environ['EMAIL_JINHONG_SALES_05_CLIENT_PASSWORD'],
+                  'EMAIL_AILANDAO_SALES_01_CLIENT_PASSWORD': os.environ['EMAIL_AILANDAO_SALES_01_CLIENT_PASSWORD'],
+                  'EMAIL_ENGINE_REGION': os.environ['REGION'],
+                  'EMAIL_DOMAIN_DAILY_SEND_LIMIT': '500',
+                  'EMAIL_ENABLE_SEND': 'true' if os.environ.get('ENABLE_SEND', 'true') == 'true' else 'false',
+              }
+              allowlist = os.environ.get('RECIPIENT_ALLOWLIST', '').strip()
+              if allowlist:
+                  runtime_env['EMAIL_RECIPIENT_ALLOWLIST'] = allowlist
+              missing = [k for k, v in runtime_env.items() if not v]
+              if missing:
+                  raise SystemExit(f'Missing secrets/env values: {missing}')
+
+              files = []
+              for name in ['package.json', 'vercel.json', 'api/handler.cjs', 'api/serverless.cjs']:
+                  p = pathlib.Path(name)
+                  files.append({'file': name, 'data': p.read_bytes().decode('utf-8')})
+
+              # Strictly preview deployment (target field omitted from payload).
+              body = {
+                  'name': os.environ['PREVIEW_HOST_PROJECT_NAME'],
+                  'project': project_id,
+                  'files': files,
+                  'env': runtime_env,
+                  'projectSettings': {
+                      'framework': None,
+                      'installCommand': 'true',
+                      'buildCommand': 'true',
+                  },
+              }
+              code, dep = api(f'/v13/deployments?{tq}skipAutoDetectionConfirmation=1', 'POST', body)
+              if code not in (200, 201):
+                  print('deploy error HTTP', code, json.dumps(dep)[:1200])
+                  raise SystemExit(1)
+              dep_id = dep['id']
+              dep_target = dep.get('target')
+              if dep_target == 'production':
+                  raise SystemExit('SAFETY ABORT: deployment unexpectedly received production target')
+              print(f'CREATED_PREVIEW_DEPLOYMENT={dep_id} target={dep_target} url=https://{dep["url"]}')
+
+              deadline = time.time() + 480
+              final_url = None
+              while time.time() < deadline:
+                  c, state = api(f'/v13/deployments/{dep_id}?{tq}')
+                  ready = state.get('readyState')
+                  print(f'status: {ready}')
+                  if state.get('projectId') != project_id:
+                      raise SystemExit('projectId mismatch')
+                  if state.get('target') == 'production':
+                      raise SystemExit('target became production')
+                  if ready == 'READY':
+                      final_url = f"https://{state.get('url') or dep['url']}"
+                      break
+                  if ready in ('ERROR', 'CANCELED'):
+                      raise SystemExit(f'deployment failed: {json.dumps(state.get("errorMessage") or state)[:800]}')
+                  time.sleep(10)
+              if not final_url:
+                  raise SystemExit('deployment poll timed out')
+
+              print('PREVIEW_URL=' + final_url)
+              api_token = os.environ['EMAIL_ENGINE_API_TOKEN']
+
+              def http_json(url_path, method='GET', payload=None, auth=True):
+                  headers = {'Accept': 'application/json, text/event-stream'}
+                  if auth:
+                      headers['Authorization'] = f'Bearer {api_token}'
+                  if payload is not None:
+                      headers['Content-Type'] = 'application/json'
+                  req = urllib.request.Request(
+                      final_url + url_path,
+                      method=method,
+                      headers=headers,
+                      data=json.dumps(payload).encode() if payload is not None else None,
+                  )
+                  with urllib.request.urlopen(req, timeout=30) as r:
+                      return r.status, json.loads(r.read().decode())
+
+              for _ in range(12):
+                  try:
+                      st, boot = http_json('/api/v1/boot', auth=False)
+                      if st == 200:
+                          print('boot:', json.dumps(boot))
+                          break
+                  except Exception as exc:
+                      print('boot wait:', exc)
+                      time.sleep(5)
+              else:
+                  raise SystemExit('/api/v1/boot never became ready')
+
+              if not (boot.get('env') or {}).get('has_production_db'):
+                  raise SystemExit('DEPLOYMENT-SCOPED ENV FAILED: has_production_db is false')
+
+              _, health = http_json('/api/v1/health', auth=False)
+              _, sys_health = http_json('/api/v1/system/health', auth=True)
+              print('system/health summary:', json.dumps({
+                  'database': sys_health.get('database'),
+                  'policy': sys_health.get('policy'),
+                  'accounts': [
+                      {
+                          'id': a.get('account_id'),
+                          'status': a.get('account_status'),
+                          'sending_enabled': a.get('sending_enabled'),
+                          'imap': a.get('imap_status'),
+                          'smtp': a.get('smtp_status'),
+                          'sent_today': a.get('sent_today'),
+                          'daily_limit': a.get('daily_limit'),
+                      }
+                      for a in (sys_health.get('accounts') or [])
+                  ],
+              }, indent=2))
+              assert str(sys_health.get('database', '')).startswith('email_engine'), 'wrong database'
+              expected_send = os.environ.get('ENABLE_SEND', 'true') == 'true'
+              assert (sys_health.get('policy') or {}).get('global_send_enabled') is expected_send, 'global_send_enabled mismatch'
+
+              _, tools_resp = http_json('/mcp', method='POST', payload={'jsonrpc': '2.0', 'id': 1, 'method': 'tools/list'})
+              tools = (tools_resp.get('result') or {}).get('tools') or []
+              print('MCP tools count:', len(tools))
+              assert len(tools) == 27, f'expected 27 MCP tools, got {len(tools)}'
+
+              after = snapshot_aliases()
+              for d in ('www.spartina.tech', 'spartina.tech', 'email-preview.spartina.tech'):
+                  assert after[d].get('deploymentId') == before[d].get('deploymentId'), f'{d} changed unexpectedly!'
+              print(f'PREVIEW_DEPLOY_VERIFIED={dep_id} URL={final_url}')
+              raise SystemExit(0)
+
+          if action in ('alias', 'rollback'):
+              target_dep = os.environ.get('DEPLOYMENT_ID', '').strip()
+              if action == 'rollback' and not target_dep:
+                  target_dep = os.environ['DEFAULT_ROLLBACK_DEPLOYMENT']
+              if not target_dep:
+                  raise SystemExit('deployment_id input is required for alias action')
+
+              code, d = api(f'/v13/deployments/{target_dep}?{tq}')
+              if code != 200 and action == 'rollback':
+                  code, d = api(f'/v13/deployments/{target_dep}')
+              assert code == 200, f'target deployment lookup HTTP {code}: {json.dumps(d)[:400]}'
+              assert d.get('readyState') == 'READY', f'deployment not READY: {d.get("readyState")}'
+              if action == 'alias':
+                  assert d.get('projectId') == project_id, f'unexpected projectId: {d.get("projectId")}'
+                  assert d.get('target') != 'production', 'refusing to alias a production-target deployment here'
+
+              alias_code, alias_res = api(
+                  f'/v2/deployments/{target_dep}/aliases?{tq}',
+                  'POST',
+                  {'alias': 'email.spartina.tech'},
+              )
+              print('alias email.spartina.tech HTTP', alias_code, json.dumps({
+                  k: alias_res.get(k) for k in ('alias', 'uid', 'error')
+              }))
+              assert alias_code in (200, 201, 409), f'alias failed: HTTP {alias_code} {json.dumps(alias_res)[:500]}'
+
+              after = snapshot_aliases()
+              print('=== AFTER ALIAS SNAPSHOT ===')
+              print(json.dumps(after, indent=2))
+              for protected in ('www.spartina.tech', 'spartina.tech', 'email-preview.spartina.tech'):
+                  assert after[protected].get('deploymentId') == before[protected].get('deploymentId'), (
+                      f'PROTECTED DOMAIN CHANGED: {protected}'
+                  )
+              print(f'ALIAS_ONLY_EMAIL_SPARTINA_TECH_OK={target_dep}')
+          PY

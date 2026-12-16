@@ -4,6 +4,11 @@ import type { AccountRegistry, RegistryAccountView } from './registry.js';
 import type { GrantService } from './grants.js';
 import { classifyReply, type ClassificationResult } from './classifier.js';
 import { generateId, nowIso } from './ids.js';
+import {
+  addSuppression as addDurableSuppression,
+  extractBounceRecipients,
+  isRecipientSuppressed,
+} from './safety.js';
 import type { Logger } from '../core/logger.js';
 import type { MessageDetail } from '../core/types.js';
 
@@ -20,6 +25,7 @@ import type { MessageDetail } from '../core/types.js';
 export interface SyncOptions {
   maxMessagesPerPass: number;
   maxBodyChars: number;
+  maxPagesPerPass?: number;
 }
 
 export interface SyncPassResult {
@@ -98,9 +104,13 @@ export class InboxSyncService {
     }
     this.running.add(account.account_id);
     try {
+      const hasExisting =
+        (await this.db.get('SELECT message_pk FROM messages WHERE account_id = ? LIMIT 1', account.account_id)) !==
+        undefined;
+      const maxPages = Math.max(1, this.options.maxPagesPerPass ?? 5);
       const provider = await this.registry.providerFor(account.account_id);
       let cursor: string | undefined;
-      for (let page = 0; page < 5; page += 1) {
+      for (let page = 0; page < maxPages; page += 1) {
         const listing = await provider.listMessages({
           folder: 'INBOX',
           limit: Math.min(this.options.maxMessagesPerPass, 50),
@@ -108,12 +118,14 @@ export class InboxSyncService {
           unreadOnly: false,
         });
         result.fetched += listing.items.length;
+        let unseenOnPage = 0;
         for (const summary of listing.items) {
           const dedupeHash = `${account.account_id}:INBOX:${summary.uidValidity ?? ''}:${summary.uid}`;
           const exists = await this.db.get('SELECT message_pk FROM messages WHERE dedupe_hash = ?', dedupeHash);
           if (exists !== undefined) {
             continue;
           }
+          unseenOnPage += 1;
           try {
             const detail = await provider.getMessage(summary.messageId, {
               includeHtml: false,
@@ -126,6 +138,9 @@ export class InboxSyncService {
             result.stored += 1;
             if (inbound.classification.category === 'bounce') {
               result.bounces += 1;
+              for (const bouncedAddr of extractBounceRecipients(`${inbound.subject}\n${inbound.text ?? ''}`)) {
+                await addDurableSuppression(this.db, account.project_id, bouncedAddr, 'bounce', account.account_id);
+              }
             }
             if (inbound.classification.category !== 'bounce' && inbound.classification.category !== 'auto_reply') {
               result.customerReplies += 1;
@@ -142,10 +157,33 @@ export class InboxSyncService {
             result.errors.push(message.slice(0, 200));
           }
         }
-        if (listing.nextCursor === null || listing.items.length === 0) {
+        if (listing.nextCursor === null || listing.items.length === 0 || (hasExisting && unseenOnPage === 0)) {
           break;
         }
         cursor = listing.nextCursor;
+      }
+      if (result.bounces > 0) {
+        const cutoff = new Date(Date.now() - 3600_000).toISOString();
+        const sentRow = await this.db.get(
+          `SELECT COUNT(*) AS n FROM jobs WHERE account_id = ? AND status = 'SENT' AND sent_at >= ?`,
+          account.account_id,
+          cutoff,
+        );
+        const bounceRow = await this.db.get(
+          `SELECT COUNT(*) AS n FROM messages WHERE account_id = ? AND direction = 'inbound' AND is_bounce = 1 AND created_at >= ?`,
+          account.account_id,
+          cutoff,
+        );
+        const sent1h = Number(sentRow?.n ?? 0);
+        const bounces1h = Number(bounceRow?.n ?? 0);
+        if (await this.registry.recordBounceRateCooldown(account.account_id, bounces1h, sent1h)) {
+          await this.events.emit(
+            'warn',
+            'bounce_rate_cooldown',
+            account.account_id,
+            `rolling 1h bounce rate exceeded 5% (${bounces1h}/${sent1h})`,
+          );
+        }
       }
       await this.registry.setStatus(account.account_id, { imapStatus: result.errors.length > 0 ? 'degraded' : 'ok' });
       if (result.errors.length === 0) {
@@ -266,21 +304,16 @@ export class InboxSyncService {
       nowIso(),
     );
     if (inbound.classification.category === 'opt_out') {
-      await this.addSuppression(inbound.fromAddr);
+      await addDurableSuppression(this.db, account.project_id, inbound.fromAddr, 'opt_out', account.account_id);
     }
   }
 
-  async addSuppression(address: string): Promise<void> {
-    await this.db.run(
-      `INSERT INTO engine_meta (key, value) VALUES (?, ?)
-       ON CONFLICT(key) DO NOTHING`,
-      `suppression:${address.toLowerCase()}`,
-      nowIso(),
-    );
+  async addSuppression(address: string, projectId = 'default'): Promise<void> {
+    await addDurableSuppression(this.db, projectId, address, 'opt_out');
   }
 
-  async isSuppressed(address: string): Promise<boolean> {
-    return await this.db.get('SELECT key FROM engine_meta WHERE key = ?', `suppression:${address.toLowerCase()}`) !== undefined;
+  async isSuppressed(address: string, projectId = 'default'): Promise<boolean> {
+    return (await isRecipientSuppressed(this.db, projectId, address)) !== null;
   }
 
   /**
@@ -292,7 +325,7 @@ export class InboxSyncService {
     if (inbound.classification.category === 'bounce' || inbound.classification.category === 'auto_reply') {
       return 'none';
     }
-    if (inbound.classification.requiresHuman || await this.isSuppressed(inbound.fromAddr)) {
+    if (inbound.classification.requiresHuman || await this.isSuppressed(inbound.fromAddr, account.project_id)) {
       return 'none'; // risk topics stay human-only (pending item already created)
     }
     const lowRisk = ['catalog_request', 'product_inquiry', 'partnership', 'other'];
