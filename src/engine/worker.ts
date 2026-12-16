@@ -4,6 +4,7 @@ import type { AccountRegistry } from './registry.js';
 import type { JobQueue, ClaimedJob } from './jobs.js';
 import { RETRYABLE_ERROR_CODES } from './jobs.js';
 import { nowIso } from './ids.js';
+import { assertOutreachUnsubscribe, isRecipientSuppressed } from './safety.js';
 import type { ApprovalService } from '../core/approval.js';
 import type { DraftStore } from '../core/draft-store.js';
 import { isEmailMcpError } from '../core/errors.js';
@@ -307,6 +308,26 @@ export class EngineWorker {
         inReplyTo: job.payload.in_reply_to ?? null,
         references: job.payload.references ?? [],
       };
+    }
+    try {
+      assertOutreachUnsubscribe(job.payload.mail_type, outgoing.text, outgoing.html);
+    } catch (error) {
+      const msg = error instanceof Error ? error.message : String(error);
+      return { kind: 'failed', errorCode: 'UNSUBSCRIBE_LINE_REQUIRED', message: msg };
+    }
+    for (const addr of [
+      ...outgoing.to.map((address) => address.address),
+      ...outgoing.cc.map((address) => address.address),
+      ...outgoing.bcc.map((address) => address.address),
+    ]) {
+      const heldReason = await isRecipientSuppressed(this.db, job.projectId, addr);
+      if (heldReason !== null) {
+        return {
+          kind: 'failed',
+          errorCode: 'RECIPIENT_SUPPRESSED',
+          message: `Recipient is on suppression hold (${heldReason})`,
+        };
+      }
     }
     this.policy.consumeRateLimit(job.accountId);
     // V0.4.4 P1-02: atomically consume the durable submission budget BEFORE

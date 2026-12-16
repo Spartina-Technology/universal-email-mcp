@@ -13,6 +13,12 @@ import { generateId, nowIso } from './ids.js';
  */
 
 export type GrantStatus = 'active' | 'paused' | 'revoked';
+export type GrantRecipientScope = 'scoped' | 'campaign_outreach';
+
+const CAMPAIGN_MAIL_TYPES = new Set(['outreach', 'followup', 'catalog', 'confirmation', 'auto_reply']);
+const MAX_CAMPAIGN_DURATION_MS = 25 * 3600 * 1000;
+const MAX_CAMPAIGN_DAILY_CAP = 100;
+const EMAIL_SHAPE_RE = /^[^\s@]+@[^\s@]+\.[^\s@]+$/;
 
 export interface GrantInput {
   projectId: string;
@@ -24,6 +30,8 @@ export interface GrantInput {
   recipientExact?: string[];
   /** Recipient domains allowed, e.g. ["approved-partner.example"]. */
   recipientDomains?: string[];
+  /** 'scoped' (default) requires recipientExact/recipientDomains; 'campaign_outreach' authorizes bounded 24h outreach. */
+  recipientScope?: GrantRecipientScope;
   dailyCap: number;
   /** When true the worker may auto-send jobs covered by this grant. */
   autoSend: boolean;
@@ -39,6 +47,7 @@ export interface GrantView {
   mail_types: string[];
   recipient_exact: string[];
   recipient_domains: string[];
+  recipient_scope: GrantRecipientScope;
   daily_cap: number;
   sent_today_for_grant: number;
   auto_send: boolean;
@@ -64,11 +73,12 @@ export class GrantService {
 
   async create(input: GrantInput): Promise<GrantView> {
     const now = nowIso();
+    const scope: GrantRecipientScope = input.recipientScope ?? 'scoped';
+    if (scope !== 'scoped' && scope !== 'campaign_outreach') {
+      throw new Error(`INVALID_ARGUMENT: unsupported recipient_scope "${String(scope)}"`);
+    }
     if (input.mailTypes.length === 0) {
       throw new Error('grant must list at least one mail type');
-    }
-    if ((input.recipientExact?.length ?? 0) === 0 && (input.recipientDomains?.length ?? 0) === 0) {
-      throw new Error('grant must define recipient_exact and/or recipient_domains — unrestricted recipient scopes are not allowed');
     }
     if (input.dailyCap < 1) {
       throw new Error('daily_cap must be >= 1');
@@ -76,12 +86,32 @@ export class GrantService {
     if (input.validFrom >= input.validUntil) {
       throw new Error('valid_from must be earlier than valid_until');
     }
+    if (scope === 'scoped') {
+      if ((input.recipientExact?.length ?? 0) === 0 && (input.recipientDomains?.length ?? 0) === 0) {
+        throw new Error('grant must define recipient_exact and/or recipient_domains — unrestricted recipient scopes are not allowed');
+      }
+    } else {
+      if (input.projectId.trim().length === 0 || input.projectId.trim() === 'default') {
+        throw new Error('campaign_outreach grant requires an explicit non-default project_id');
+      }
+      if (input.dailyCap > MAX_CAMPAIGN_DAILY_CAP) {
+        throw new Error(`campaign_outreach grant daily_cap must be <= ${MAX_CAMPAIGN_DAILY_CAP}`);
+      }
+      const fromMs = Date.parse(input.validFrom);
+      const untilMs = Date.parse(input.validUntil);
+      if (Number.isNaN(fromMs) || Number.isNaN(untilMs) || untilMs - fromMs > MAX_CAMPAIGN_DURATION_MS) {
+        throw new Error('campaign_outreach grant validity window must be <= 25 hours (renew daily)');
+      }
+      if (input.mailTypes.some((t) => !CAMPAIGN_MAIL_TYPES.has(t))) {
+        throw new Error('campaign_outreach grant contains unsupported mail_type');
+      }
+    }
     const grantId = generateId('grnt');
     await this.db.run(
       `INSERT INTO grants (grant_id, project_id, account_id, name, mail_types,
-         recipient_exact, recipient_domains, daily_cap, auto_send,
+         recipient_exact, recipient_domains, recipient_scope, daily_cap, auto_send,
          valid_from, valid_until, status, created_at, updated_at)
-       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'active', ?, ?)`,
+       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'active', ?, ?)`,
       grantId,
       input.projectId,
       input.accountId,
@@ -89,6 +119,7 @@ export class GrantService {
       JSON.stringify(input.mailTypes),
       JSON.stringify((input.recipientExact ?? []).map((value) => value.toLowerCase())),
       JSON.stringify((input.recipientDomains ?? []).map((value) => value.toLowerCase().replace(/^@+/, ''))),
+      scope,
       input.dailyCap,
       input.autoSend ? 1 : 0,
       input.validFrom,
@@ -149,6 +180,7 @@ export class GrantService {
       mail_types: JSON.parse(String(row.mail_types)) as string[],
       recipient_exact: JSON.parse(String(row.recipient_exact)) as string[],
       recipient_domains: JSON.parse(String(row.recipient_domains)) as string[],
+      recipient_scope: (row.recipient_scope === 'campaign_outreach' ? 'campaign_outreach' : 'scoped'),
       daily_cap: Number(row.daily_cap),
       sent_today_for_grant: await this.sentToday(String(row.grant_id)),
       auto_send: Number(row.auto_send) === 1,
@@ -199,14 +231,19 @@ export class GrantService {
       if (!grant.mail_types.includes(params.mailType)) {
         continue;
       }
-      const allCovered = params.recipients.every((recipient) => {
-        const address = recipient.toLowerCase();
-        const domain = address.includes('@') ? address.slice(address.lastIndexOf('@') + 1) : '';
-        return (
-          grant.recipient_exact.includes(address) ||
-          (domain.length > 0 && grant.recipient_domains.includes(domain))
-        );
-      });
+      const allCovered =
+        params.recipients.length > 0 &&
+        params.recipients.every((recipient) => {
+          const address = recipient.trim().toLowerCase();
+          if (grant.recipient_scope === 'campaign_outreach') {
+            return EMAIL_SHAPE_RE.test(address);
+          }
+          const domain = address.includes('@') ? address.slice(address.lastIndexOf('@') + 1) : '';
+          return (
+            grant.recipient_exact.includes(address) ||
+            (domain.length > 0 && grant.recipient_domains.includes(domain))
+          );
+        });
       if (!allCovered) {
         continue;
       }

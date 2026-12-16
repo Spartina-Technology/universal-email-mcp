@@ -91,7 +91,7 @@ async function buildRuntime(env: NodeJS.ProcessEnv, logger: Logger): Promise<Ser
     grants,
     events,
     logger,
-    options: { maxMessagesPerPass: 50, maxBodyChars: 20_000 },
+    options: { maxMessagesPerPass: 50, maxBodyChars: 20_000, maxPagesPerPass: 2 },
     catalogUrl: env.EMAIL_CATALOG_URL ?? null,
   });
 
@@ -162,15 +162,27 @@ async function buildRuntime(env: NodeJS.ProcessEnv, logger: Logger): Promise<Ser
     const end = deadline();
     await registry.rollDailyCountersIfNeeded();
     const accounts = (await registry.list()).filter((account) => account.account_status === 'active');
-    const results: Array<Record<string, unknown>> = [];
-    for (const account of accounts) {
-      if (Date.now() >= end) {
-        results.push({ account_id: account.account_id, skipped: 'deadline' });
-        continue;
-      }
-      const result = await sync.syncAccount(account);
-      results.push({ account_id: account.account_id, ...result });
-    }
+    const remainingMs = Math.max(1_000, end - Date.now() - 5_000);
+    const results = await Promise.all(
+      accounts.map(async (account): Promise<Record<string, unknown>> => {
+        let timeoutHandle: NodeJS.Timeout | undefined;
+        try {
+          return await Promise.race([
+            sync.syncAccount(account).then((res) => ({ account_id: account.account_id, ...res })),
+            new Promise<Record<string, unknown>>((resolve) => {
+              timeoutHandle = setTimeout(
+                () => resolve({ account_id: account.account_id, skipped: 'deadline', errors: ['deadline'] }),
+                remainingMs,
+              );
+            }),
+          ]);
+        } finally {
+          if (timeoutHandle !== undefined) {
+            clearTimeout(timeoutHandle);
+          }
+        }
+      }),
+    );
     await heartbeat('cron-sync');
     const ok = results.every((result) => ((result.errors as string[] | undefined)?.length ?? 0) === 0);
     return {

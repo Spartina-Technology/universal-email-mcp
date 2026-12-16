@@ -329,10 +329,15 @@ export function registerEngineTools(server: McpServer, core: EngineCore, logger:
     {
       title: 'Sync inboxes now',
       description: 'Trigger incremental IMAP sync for all active accounts (or one project). Returns per-account fetch/store/bounce/reply counts.',
-      inputSchema: { project_id: z.string().optional() },
+      inputSchema: { project_id: z.string().optional(), account_id: z.string().optional() },
       annotations: { readOnlyHint: false, destructiveHint: false, openWorldHint: true },
     },
-    wrap(logger, async (args: { project_id?: string }) => ({ results: await core.inboxSync(args?.project_id) })),
+    wrap(logger, async (args: { project_id?: string; account_id?: string }) => ({
+      results: await core.inboxSync(
+        args?.project_id,
+        args?.account_id === undefined ? undefined : { accountId: args.account_id },
+      ),
+    })),
   );
 
   server.registerTool(

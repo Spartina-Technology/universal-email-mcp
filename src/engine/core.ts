@@ -5,6 +5,7 @@ import type { GrantService } from './grants.js';
 import type { JobQueue, JobView, JobPayload } from './jobs.js';
 import { hashToken } from './jobs.js';
 import { nowIso } from './ids.js';
+import { assertOutreachUnsubscribe, isRecipientSuppressed } from './safety.js';
 import type { EventService } from './events.js';
 import type { InboxSyncService, SyncPassResult } from './sync.js';
 import type { ReportService, SnapshotStats } from './reports.js';
@@ -179,6 +180,14 @@ export class EngineCore {
     if (account.account_status !== 'active') {
       throw new Error(`ACCOUNT_DISABLED:${account.account_id}`);
     }
+    assertOutreachUnsubscribe(request.mail_type, request.text, request.html);
+    const projectScope = request.project_id ?? account.project_id;
+    for (const addr of [...request.to, ...(request.cc ?? []), ...(request.bcc ?? [])]) {
+      const heldReason = await isRecipientSuppressed(this.db, projectScope, addr);
+      if (heldReason !== null) {
+        throw new EmailMcpError('RECIPIENT_SUPPRESSED', `Recipient is on suppression hold (${heldReason})`);
+      }
+    }
     const payload: JobPayload = {
       mail_type: request.mail_type,
       subject: request.subject,
@@ -256,11 +265,20 @@ export class EngineCore {
         );
       }
     }
-    this.policy.assertRecipients([
+    const draftRecipients = [
       ...draft.to.map((address: MailAddress) => address.address),
       ...draft.cc.map((address: MailAddress) => address.address),
       ...draft.bcc.map((address: MailAddress) => address.address),
-    ]);
+    ];
+    this.policy.assertRecipients(draftRecipients);
+    const draftAccount = await this.registry.get(input.account_id);
+    const draftProject = input.project_id ?? draftAccount.project_id;
+    for (const addr of draftRecipients) {
+      const heldReason = await isRecipientSuppressed(this.db, draftProject, addr);
+      if (heldReason !== null) {
+        throw new EmailMcpError('RECIPIENT_SUPPRESSED', `Recipient is on suppression hold (${heldReason})`);
+      }
+    }
     // Gate 2: the token must be a stateless HMAC minted by the human approve
     // CLI over (account, draft, content-hash, expiry). The engine has no
     // shared filesystem, so tokens are verified cryptographically instead of
@@ -324,16 +342,18 @@ export class EngineCore {
 
   // -------------------------------------------------------------------- inbox
 
-  async inboxSync(projectId?: string): Promise<SyncPassResult[]> {
+  async inboxSync(projectId?: string, options?: { accountId?: string }): Promise<SyncPassResult[]> {
     if (this.sync === null) {
       throw new Error('SYNC_NOT_AVAILABLE');
     }
-    const accounts = projectId === undefined ? await this.registry.list() : await this.registry.list(projectId);
-    const results: SyncPassResult[] = [];
-    for (const account of accounts) {
-      results.push(await this.sync.syncAccount(account));
-    }
-    return results;
+    const listed = projectId === undefined ? await this.registry.list() : await this.registry.list(projectId);
+    const targets = listed.filter((account) => {
+      if (options?.accountId !== undefined) {
+        return account.account_id === options.accountId;
+      }
+      return account.account_status === 'active';
+    });
+    return await Promise.all(targets.map((account) => this.sync!.syncAccount(account)));
   }
 
   async messagesList(options: {

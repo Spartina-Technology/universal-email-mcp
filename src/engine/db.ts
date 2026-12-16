@@ -35,6 +35,10 @@ const V6_ACCOUNT_COLUMNS: Array<{ name: string; ddl: string }> = [
   { name: 'cooldown_until', ddl: 'ALTER TABLE accounts ADD COLUMN cooldown_until TEXT' },
 ];
 
+const V6_GRANT_COLUMNS: Array<{ name: string; ddl: string }> = [
+  { name: 'recipient_scope', ddl: "ALTER TABLE grants ADD COLUMN recipient_scope TEXT NOT NULL DEFAULT 'scoped'" },
+];
+
 const SCHEMA_SQL = `
 CREATE TABLE IF NOT EXISTS engine_meta (
   key TEXT PRIMARY KEY,
@@ -80,6 +84,7 @@ CREATE TABLE IF NOT EXISTS grants (
   mail_types TEXT NOT NULL,
   recipient_exact TEXT NOT NULL DEFAULT '[]',
   recipient_domains TEXT NOT NULL DEFAULT '[]',
+  recipient_scope TEXT NOT NULL DEFAULT 'scoped',
   daily_cap INTEGER NOT NULL DEFAULT 10,
   auto_send INTEGER NOT NULL DEFAULT 0,
   valid_from TEXT NOT NULL,
@@ -375,6 +380,14 @@ export class EngineDatabase implements EmailStore {
     );
     for (const column of V6_ACCOUNT_COLUMNS) {
       if (!existing.has(column.name)) {
+        this.db.exec(column.ddl);
+      }
+    }
+    const existingGrantCols = new Set(
+      this.db.prepare(`PRAGMA table_info(grants)`).all().map((c) => String(c.name)),
+    );
+    for (const column of V6_GRANT_COLUMNS) {
+      if (!existingGrantCols.has(column.name)) {
         this.db.exec(column.ddl);
       }
     }
