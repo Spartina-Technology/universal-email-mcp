@@ -72,6 +72,8 @@ permissions: {}
 env:
   PROJECT_NAME: universal-email-mcp
   PROJECT_ID: prj_CEEs18nyWix8trMipydr4VNDgWmr
+  TEAM_ID: team_rIeXjdcLQam7O8oBPCoPM27g
+  WEBSITE_PROJECT_ID: prj_GCNesM0ok2XTVSDMdia25YWbtv7q
   REGION: iad1
 
 jobs:
@@ -90,6 +92,10 @@ jobs:
           set -euo pipefail
           [[ "${GITHUB_REPOSITORY}" == "Spartina-Technology/universal-email-mcp" ]] || { echo "::error::Email MCP 工作流只能从 universal-email-mcp 仓库运行"; exit 1; }
           [[ "${PROJECT_NAME}" == "universal-email-mcp" ]] || { echo "::error::PROJECT_NAME 必须是 universal-email-mcp（禁止部署到官网项目）"; exit 1; }
+          [[ "${PROJECT_ID}" == "prj_CEEs18nyWix8trMipydr4VNDgWmr" ]] || { echo "::error::PROJECT_ID 不是独立 Email 项目"; exit 1; }
+          [[ "${PROJECT_ID}" != "${WEBSITE_PROJECT_ID}" ]] || { echo "::error::禁止部署到企业官网项目"; exit 1; }
+          [[ "${TEAM_ID}" == "team_rIeXjdcLQam7O8oBPCoPM27g" ]] || { echo "::error::Vercel Team 不是 spartina-tech"; exit 1; }
+          echo "deployment identity: repo=${GITHUB_REPOSITORY} team=${TEAM_ID} project=${PROJECT_ID} (${PROJECT_NAME})"
 
       - uses: actions/setup-node@v4
         with:
@@ -168,6 +174,7 @@ jobs:
           # URL 派生内联完成（不写 GITHUB_OUTPUT）；归一化 SQLAlchemy 方言前缀
           preview_url=$(echo "$NEON_DATABASE_URL" | sed -E 's#^postgres(ql)?\+asyncpg://#postgresql://#; s#/neondb(\?|$)#/email_engine_preview\1#')
           TEAM_SCOPE="${VERCEL_TEAM_ID:-${RESOLVED_TEAM_SCOPE:-}}"
+          TEAM_SCOPE="${TEAM_SCOPE:-${TEAM_ID}}"
           TEAM_QUERY=''
           if [ -n "${TEAM_SCOPE}" ]; then
             if [[ "$TEAM_SCOPE" == team_* ]]; then TEAM_QUERY="teamId=${TEAM_SCOPE}&"; else TEAM_QUERY="slug=${TEAM_SCOPE}&"; fi
@@ -215,6 +222,7 @@ jobs:
         run: |
           set -euo pipefail
           TEAM_SCOPE="${VERCEL_TEAM_ID:-${RESOLVED_TEAM_SCOPE:-}}"
+          TEAM_SCOPE="${TEAM_SCOPE:-${TEAM_ID}}"
           TEAM_QUERY=''
           if [ -n "${TEAM_SCOPE}" ]; then
             if [[ "$TEAM_SCOPE" == team_* ]]; then TEAM_QUERY="teamId=${TEAM_SCOPE}&"; else TEAM_QUERY="slug=${TEAM_SCOPE}&"; fi
@@ -364,6 +372,10 @@ jobs:
           set -euo pipefail
           [[ "${GITHUB_REPOSITORY}" == "Spartina-Technology/universal-email-mcp" ]] || { echo "::error::Email MCP 工作流只能从 universal-email-mcp 仓库运行"; exit 1; }
           [[ "${PROJECT_NAME}" == "universal-email-mcp" ]] || { echo "::error::PROJECT_NAME 必须是 universal-email-mcp（禁止部署到官网项目）"; exit 1; }
+          [[ "${PROJECT_ID}" == "prj_CEEs18nyWix8trMipydr4VNDgWmr" ]] || { echo "::error::PROJECT_ID 不是独立 Email 项目"; exit 1; }
+          [[ "${PROJECT_ID}" != "${WEBSITE_PROJECT_ID}" ]] || { echo "::error::禁止部署到企业官网项目"; exit 1; }
+          [[ "${TEAM_ID}" == "team_rIeXjdcLQam7O8oBPCoPM27g" ]] || { echo "::error::Vercel Team 不是 spartina-tech"; exit 1; }
+          echo "deployment identity: repo=${GITHUB_REPOSITORY} team=${TEAM_ID} project=${PROJECT_ID} (${PROJECT_NAME})"
 
       - uses: actions/setup-node@v4
         with:
@@ -445,6 +457,7 @@ jobs:
           set -euo pipefail
           prod_url=$(echo "$NEON_DATABASE_URL" | sed -E 's#^postgres(ql)?\+asyncpg://#postgresql://#; s#/neondb(\?|$)#/email_engine\1#')
           TEAM_SCOPE="${VERCEL_TEAM_ID:-${RESOLVED_TEAM_SCOPE:-}}"
+          TEAM_SCOPE="${TEAM_SCOPE:-${TEAM_ID}}"
           TEAM_QUERY=''
           if [ -n "${TEAM_SCOPE}" ]; then
             if [[ "$TEAM_SCOPE" == team_* ]]; then TEAM_QUERY="teamId=${TEAM_SCOPE}&"; else TEAM_QUERY="slug=${TEAM_SCOPE}&"; fi
@@ -528,6 +541,7 @@ jobs:
         run: |
           set -euo pipefail
           TEAM_SCOPE="${VERCEL_TEAM_ID:-${RESOLVED_TEAM_SCOPE:-}}"
+          TEAM_SCOPE="${TEAM_SCOPE:-${TEAM_ID}}"
           TEAM_QUERY=''
           if [ -n "${TEAM_SCOPE}" ]; then
             if [[ "$TEAM_SCOPE" == team_* ]]; then TEAM_QUERY="teamId=${TEAM_SCOPE}&"; else TEAM_QUERY="slug=${TEAM_SCOPE}&"; fi
@@ -612,6 +626,7 @@ jobs:
           VERCEL_TEAM_ID: ${{ secrets.VERCEL_TEAM_ID }}
         run: |
           TEAM_SCOPE="${VERCEL_TEAM_ID:-${RESOLVED_TEAM_SCOPE:-}}"
+          TEAM_SCOPE="${TEAM_SCOPE:-${TEAM_ID}}"
           TEAM_QUERY=''
           if [ -n "${TEAM_SCOPE}" ]; then
             if [[ "$TEAM_SCOPE" == team_* ]]; then TEAM_QUERY="teamId=${TEAM_SCOPE}&"; else TEAM_QUERY="slug=${TEAM_SCOPE}&"; fi
