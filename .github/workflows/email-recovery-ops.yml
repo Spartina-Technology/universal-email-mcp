@@ -6,7 +6,17 @@ on:
         type: choice
         required: true
         default: probe
-        options: [probe, probe-url, inspect-isolation, alias-email]
+        options: [probe, probe-url, inspect-isolation, repair-db-env, deploy-direct, disable-old-send, alias-email]
+      deploy_target:
+        description: 'deploy-direct target; preview is isolated and never receives mailbox passwords'
+        type: choice
+        required: false
+        default: preview
+        options: [preview, production]
+      apply:
+        description: 'repair-db-env: false=permission/shape check only; true=upsert Email DB URL'
+        type: boolean
+        default: false
       deployment_id:
         description: 'READY Email deployment used by alias-email'
         required: false
@@ -21,9 +31,34 @@ jobs:
     runs-on: ubuntu-latest
     timeout-minutes: 15
     steps:
+      - uses: actions/checkout@v4
+        if: ${{ inputs.action == 'deploy-direct' }}
+        with:
+          ref: ${{ github.ref }}
+      - uses: actions/setup-node@v4
+        if: ${{ inputs.action == 'deploy-direct' }}
+        with:
+          node-version: 22
+          cache: npm
+      - name: Build serverless bundle for direct deployment
+        if: ${{ inputs.action == 'deploy-direct' }}
+        run: npm ci --no-audit --no-fund && node scripts/build-serverless-bundle.mjs
       - name: Vercel read-only probe or fixed email alias recovery
         env:
           VERCEL_TOKEN: ${{ secrets.VERCEL_TOKEN }}
+          NEON_DATABASE_URL: ${{ secrets.NEON_DATABASE_URL }}
+          APPLY: ${{ inputs.apply }}
+          DEPLOY_TARGET: ${{ inputs.deploy_target }}
+          EMAIL_ENGINE_API_TOKEN: ${{ secrets.EMAIL_ENGINE_API_TOKEN }}
+          CRON_SECRET: ${{ secrets.CRON_SECRET }}
+          CONSOLE_SESSION_SECRET: ${{ secrets.CONSOLE_SESSION_SECRET }}
+          CONSOLE_PASSWORD: ${{ secrets.CONSOLE_PASSWORD }}
+          EMAIL_JINHONG_CLIENT_PASSWORD: ${{ secrets.EMAIL_JINHONG_CLIENT_PASSWORD }}
+          EMAIL_JINHONG_SALES_02_CLIENT_PASSWORD: ${{ secrets.EMAIL_JINHONG_SALES_02_CLIENT_PASSWORD }}
+          EMAIL_JINHONG_SALES_03_CLIENT_PASSWORD: ${{ secrets.EMAIL_JINHONG_SALES_03_CLIENT_PASSWORD }}
+          EMAIL_JINHONG_SALES_04_CLIENT_PASSWORD: ${{ secrets.EMAIL_JINHONG_SALES_04_CLIENT_PASSWORD }}
+          EMAIL_JINHONG_SALES_05_CLIENT_PASSWORD: ${{ secrets.EMAIL_JINHONG_SALES_05_CLIENT_PASSWORD }}
+          EMAIL_AILANDAO_SALES_01_CLIENT_PASSWORD: ${{ secrets.EMAIL_AILANDAO_SALES_01_CLIENT_PASSWORD }}
           ACTION: ${{ inputs.action }}
           DEPLOYMENT_ID: ${{ inputs.deployment_id }}
           TARGET_URL: ${{ inputs.target_url }}
@@ -46,7 +81,78 @@ jobs:
                   except Exception:o={'raw':raw[:300].decode('utf8','replace')}
                   return e.code,o
           scopes=[('default',''),('spartina-slug','slug=spartina-tech'),('jinhong-team','teamId='+os.environ['JINHONG_TEAM_ID'])]
-          if action=='probe-url':
+          if action=='disable-old-send':
+              oldpid='prj_GCNesM0ok2XTVSDMdia25YWbtv7q'; q='slug=spartina-tech'
+              code,p=api('/v9/projects/'+oldpid+'?'+q)
+              print('OLD_PROJECT_LOOKUP',code,p.get('id') if code==200 else p.get('error'))
+              assert code==200 and p.get('id')==oldpid and p.get('name')=='spartina-tech', 'old project identity mismatch'
+              code,o=api('/v10/projects/'+oldpid+'/env?'+q+'&upsert=true','POST',{'key':'EMAIL_ENABLE_SEND','value':'false','type':'encrypted','target':['production','preview']})
+              print('OLD_SEND_GATE_UPSERT',code,json.dumps({k:o.get(k) for k in ('key','target','id','error')})[:700])
+              assert code in (200,201), 'old send gate upsert failed'
+          elif action=='deploy-direct':
+              import re, pathlib
+              from urllib.parse import urlsplit, urlunsplit
+              assert os.environ.get('GITHUB_REPOSITORY')=='Spartina-Technology/universal-email-mcp'
+              pid=os.environ['EMAIL_PROJECT_ID']; target=os.environ.get('DEPLOY_TARGET','preview')
+              assert pid=='prj_CEEs18nyWix8trMipydr4VNDgWmr'
+              q='teamId='+os.environ['JINHONG_TEAM_ID']
+              raw=os.environ['NEON_DATABASE_URL'].strip()
+              raw=re.sub(r'^postgres(?:ql)?\+asyncpg://','postgresql://',raw)
+              u=urlsplit(raw); assert u.scheme.startswith('postgres') and 'neon.tech' in (u.hostname or '')
+              dbname='email_engine_preview' if target=='preview' else 'email_engine'
+              dburl=urlunsplit((u.scheme,u.netloc,'/'+dbname,u.query,u.fragment))
+              runtime={
+                'EMAIL_ENGINE_API_TOKEN':os.environ['EMAIL_ENGINE_API_TOKEN'],
+                'CRON_SECRET':os.environ['CRON_SECRET'],
+                'CONSOLE_SESSION_SECRET':os.environ['CONSOLE_SESSION_SECRET'],
+                'CONSOLE_PASSWORD':os.environ['CONSOLE_PASSWORD'],
+                'EMAIL_ENGINE_REGION':'iad1',
+                'EMAIL_ENABLE_SEND':'false',
+              }
+              if target=='preview':
+                  runtime['EMAIL_PREVIEW_DB_URL']=dburl
+                  runtime['VERCEL_ENV']='preview'
+              else:
+                  runtime['EMAIL_ENGINE_DB_URL']=dburl
+                  runtime['EMAIL_JINHONG_ADDRESS']='jinhong.sales@spartina.tech'
+                  for key in ['EMAIL_JINHONG_CLIENT_PASSWORD','EMAIL_JINHONG_SALES_02_CLIENT_PASSWORD','EMAIL_JINHONG_SALES_03_CLIENT_PASSWORD','EMAIL_JINHONG_SALES_04_CLIENT_PASSWORD','EMAIL_JINHONG_SALES_05_CLIENT_PASSWORD','EMAIL_AILANDAO_SALES_01_CLIENT_PASSWORD']:
+                      runtime[key]=os.environ[key]
+              files=[]
+              for name in ['package.json','vercel.json','api/handler.cjs','api/serverless.cjs']:
+                  p=pathlib.Path(name)
+                  assert p.is_file(), name
+                  files.append({'file':name,'data':p.read_bytes().decode('utf8')})
+              body={'name':'universal-email-mcp','project':pid,'target':None if target=='preview' else 'production','files':files,'env':runtime,
+                     'projectSettings':{'framework':None,'installCommand':'true','buildCommand':'true','nodeVersion':'22.x'}}
+              code,d=api('/v13/deployments?'+q+'skipAutoDetectionConfirmation=1','POST',body)
+              print('DIRECT_DEPLOY',target,'HTTP',code,json.dumps({k:d.get(k) for k in ('id','url','readyState','target','projectId','error')})[:1500])
+              if code not in (200,201): raise SystemExit(4)
+              print('DEPLOYMENT_ID='+d.get('id',''))
+          elif action=='repair-db-env':
+              import re
+              from urllib.parse import urlsplit, urlunsplit
+              q='teamId='+os.environ['JINHONG_TEAM_ID']; pid=os.environ['EMAIL_PROJECT_ID']
+              code,p=api('/v9/projects/'+pid+'?'+q)
+              print('PROJECT_LOOKUP HTTP',code)
+              if code!=200:
+                  print('PROJECT_ERROR',json.dumps(p)[:600]); raise SystemExit(2)
+              print('PROJECT_OK',p.get('id'),p.get('name'))
+              raw=os.environ.get('NEON_DATABASE_URL','').strip()
+              raw=re.sub(r'^postgres(?:ql)?\+asyncpg://','postgresql://',raw)
+              u=urlsplit(raw)
+              assert u.scheme in ('postgres','postgresql') and u.hostname and 'neon.tech' in u.hostname, 'NEON secret is not a Neon postgres URL'
+              def with_db(name):
+                  return urlunsplit((u.scheme,u.netloc,'/'+name,u.query,u.fragment))
+              values={'production':('EMAIL_ENGINE_DB_URL',with_db('email_engine')),'preview':('EMAIL_PREVIEW_DB_URL',with_db('email_engine_preview'))}
+              for target,(key,value) in values.items():
+                  print('PREPARED',target,key,'host',u.hostname,'database',urlsplit(value).path.lstrip('/'),'length',len(value))
+                  if os.environ.get('APPLY')!='true': continue
+                  # Upsert by project ID and key through the v10 endpoint; never print the value.
+                  code,o=api('/v10/projects/'+pid+'/env?'+q+'upsert=true','POST',{'key':key,'value':value,'type':'encrypted','target':[target]})
+                  print('UPSERT',target,key,'HTTP',code,json.dumps({k:o.get(k) for k in ('id','key','target','error')})[:600])
+                  if code not in (200,201): raise SystemExit(3)
+              print('REPAIR_DONE apply='+os.environ.get('APPLY','false'))
+          elif action=='probe-url':
               base=os.environ['TARGET_URL'].rstrip('/')
               assert base.startswith('https://'), 'target_url must be https'
               for path in ['/api/v1/boot','/api/v1/health','/api/v1/system/health','/.well-known/oauth-protected-resource','/openapi.json']:
