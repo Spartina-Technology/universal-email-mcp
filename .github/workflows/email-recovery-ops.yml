@@ -6,11 +6,15 @@ on:
         type: choice
         required: true
         default: probe
-        options: [probe, inspect-isolation, alias-email]
+        options: [probe, probe-url, inspect-isolation, alias-email]
       deployment_id:
         description: 'READY Email deployment used by alias-email'
         required: false
         default: dpl_BRixB7VQeoAdVdScqifnAE3jXvh8
+      target_url:
+        description: 'Base URL for probe-url (https only)'
+        required: false
+        default: 'https://email.spartina.tech'
 permissions: {}
 jobs:
   recover:
@@ -22,6 +26,7 @@ jobs:
           VERCEL_TOKEN: ${{ secrets.VERCEL_TOKEN }}
           ACTION: ${{ inputs.action }}
           DEPLOYMENT_ID: ${{ inputs.deployment_id }}
+          TARGET_URL: ${{ inputs.target_url }}
           EMAIL_PROJECT_ID: prj_CEEs18nyWix8trMipydr4VNDgWmr
           JINHONG_TEAM_ID: team_rIeXjdcLQam7O8oBPCoPM27g
         run: |
@@ -41,7 +46,19 @@ jobs:
                   except Exception:o={'raw':raw[:300].decode('utf8','replace')}
                   return e.code,o
           scopes=[('default',''),('spartina-slug','slug=spartina-tech'),('jinhong-team','teamId='+os.environ['JINHONG_TEAM_ID'])]
-          if action=='inspect-isolation':
+          if action=='probe-url':
+              base=os.environ['TARGET_URL'].rstrip('/')
+              assert base.startswith('https://'), 'target_url must be https'
+              for path in ['/api/v1/health','/api/v1/system/health','/.well-known/oauth-protected-resource','/openapi.json']:
+                  try:
+                      req=urllib.request.Request(base+path,headers={'User-Agent':'email-recovery-audit'})
+                      with urllib.request.urlopen(req,timeout=60) as r:
+                          body=r.read(6000).decode('utf8','replace')
+                          print('URL_RESULT',path,'HTTP',r.status,'BODY',body[:2500])
+                  except urllib.error.HTTPError as e:
+                      print('URL_RESULT',path,'HTTP',e.code,'BODY',e.read(2500).decode('utf8','replace'))
+                  except Exception as e: print('URL_RESULT',path,'ERROR',type(e).__name__,str(e)[:300])
+          elif action=='inspect-isolation':
               pid=os.environ['EMAIL_PROJECT_ID']
               target_dep=os.environ.get('TARGET_DEPLOYMENT_ID','dpl_4bKKs74iN4Ax1h5JAZaUXc2WWjRw')
               found=[]
@@ -86,7 +103,7 @@ jobs:
                   print('DEPLOYMENTS HTTP',code)
                   for d in (deps.get('deployments') or []):
                       print('DEP',json.dumps({'uid':d.get('uid'),'state':d.get('state') or d.get('readyState'),'target':d.get('target'),'url':d.get('url'),'createdAt':d.get('createdAt'),'sha':(d.get('meta') or {}).get('githubCommitSha')},ensure_ascii=False)[:1200])
-              for url in ['https://universal-email-mcp.vercel.app/api/v1/health','https://email.spartina.tech/api/v1/health']:
+              for url in ['https://universal-email-mcp.vercel.app/api/v1/health','https://7jgbLaVy7LGbrwZCQSfBqUgY9FFH.vercel.app/api/v1/health','https://86Mjisu5vB5AbSvcPW3iyXJeBd1Q.vercel.app/api/v1/health','https://email.spartina.tech/api/v1/health']:
                   try:
                       req=urllib.request.Request(url,headers={'User-Agent':'email-recovery-audit'})
                       with urllib.request.urlopen(req,timeout=45) as r:
