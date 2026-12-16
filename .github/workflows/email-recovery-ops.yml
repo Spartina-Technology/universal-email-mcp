@@ -6,7 +6,7 @@ on:
         type: choice
         required: true
         default: probe
-        options: [probe, alias-email]
+        options: [probe, inspect-isolation, alias-email]
       deployment_id:
         description: 'READY Email deployment used by alias-email'
         required: false
@@ -41,7 +41,40 @@ jobs:
                   except Exception:o={'raw':raw[:300].decode('utf8','replace')}
                   return e.code,o
           scopes=[('default',''),('spartina-slug','slug=spartina-tech'),('jinhong-team','teamId='+os.environ['JINHONG_TEAM_ID'])]
-          if action=='probe':
+          if action=='inspect-isolation':
+              q='teamId='+os.environ['JINHONG_TEAM_ID']
+              pid=os.environ['EMAIL_PROJECT_ID']
+              code,p=api('/v9/projects/'+pid+'?'+q)
+              print('PROJECT HTTP',code)
+              if code!=200:
+                  print(json.dumps(p)[:800]); raise SystemExit(1)
+              link=p.get('link') or {}
+              print('PROJECT',json.dumps({'id':p.get('id'),'name':p.get('name'),'teamId':p.get('teamId'),'nodeVersion':p.get('nodeVersion'),'rootDirectory':p.get('rootDirectory'),'buildCommand':p.get('buildCommand'),'installCommand':p.get('installCommand'),'framework':p.get('framework'),'link':{k:link.get(k) for k in ('type','org','repo','productionBranch','deployHooks')},'targets':{k:{'id':(v or {}).get('id'),'url':(v or {}).get('url'),'readyState':(v or {}).get('readyState')} for k,v in (p.get('targets') or {}).items()}},ensure_ascii=False,default=str)[:5000])
+              code,e=api('/v9/projects/'+pid+'/env?decrypt=true&'+q)
+              print('ENV HTTP',code,'count',len(e.get('envs',[])))
+              if code!=200: print(json.dumps(e)[:800])
+              for v in e.get('envs',[]):
+                  key=v.get('key',''); value=v.get('value') or ''
+                  item={'key':key,'target':v.get('target'),'type':v.get('type'),'id':v.get('id'),'updatedAt':v.get('updatedAt')}
+                  if 'DB_URL' in key or key=='DATABASE_URL':
+                      try:
+                          from urllib.parse import urlsplit
+                          u=urlsplit(value)
+                          item['shape']={'scheme':u.scheme,'host':u.hostname,'port':u.port,'database':u.path.lstrip('/').split('?')[0],'hasUsername':bool(u.username),'hasPassword':bool(u.password)}
+                      except Exception: item['shape']={'parse':'failed','prefix':value[:24]}
+                  elif any(x in key for x in ('TOKEN','SECRET','PASSWORD')):
+                      item['valuePresent']=bool(value); item['valueLength']=len(value)
+                  elif key in ('NODE_ENV','EMAIL_ENABLE_SEND','EMAIL_ENGINE_REGION','EMAIL_CATALOG_URL','VERCEL_ENV'):
+                      item['value']=value
+                  print('ENV',json.dumps(item,ensure_ascii=False))
+              for domain in ['email.spartina.tech','email-preview.spartina.tech','universal-email-mcp.vercel.app','spartina.tech','www.spartina.tech']:
+                  code,a=api('/v2/aliases/'+domain+'?'+q)
+                  print('ALIAS',domain,'HTTP',code,json.dumps({'projectId':a.get('projectId'),'deploymentId':a.get('deploymentId'),'url':(a.get('deployment') or {}).get('url'),'target':(a.get('deployment') or {}).get('target')}) if code==200 else json.dumps(a)[:250])
+              code,deps=api('/v6/deployments?projectId='+pid+'&limit=12&'+q)
+              print('DEPLOYMENTS HTTP',code)
+              for d in (deps.get('deployments') or []):
+                  print('DEP',json.dumps({'uid':d.get('uid'),'state':d.get('state') or d.get('readyState'),'target':d.get('target'),'url':d.get('url'),'createdAt':d.get('createdAt'),'meta':{k:(d.get('meta') or {}).get(k) for k in ('githubCommitSha','githubCommitRef','githubCommitMessage')},'alias':d.get('alias')},ensure_ascii=False)[:1600])
+          elif action=='probe':
               for label,q in scopes:
                   print('=== SCOPE',label,'===')
                   for name,path in [
