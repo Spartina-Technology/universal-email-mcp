@@ -14,6 +14,7 @@ import { SendBudget } from '../engine/send-budget.js';
 import { createDbApprovalService, createDbDraftStore } from '../engine/store-factory.js';
 import { createLogger, type Logger } from '../core/logger.js';
 import { nowIso } from '../engine/ids.js';
+import { resolveServerlessDatabaseUrl } from './serverless-db-url.js';
 
 /**
  * Serverless runtime (Vercel Functions) — P0-03.
@@ -62,11 +63,16 @@ async function buildRuntime(env: NodeJS.ProcessEnv, logger: Logger): Promise<Ser
   // env vars, so they provide EMAIL_PREVIEW_DB_URL (Neon
   // `email_engine_preview`). The fallback keeps preview isolated from the
   // production database — a preview runtime can never see production data.
-  const dbUrl = env.EMAIL_ENGINE_DB_URL ?? env.EMAIL_PREVIEW_DB_URL ?? '';
-  if (dbUrl.length === 0) {
-    throw new ServerlessConfigError(
-      'EMAIL_ENGINE_DB_URL is not configured (preview deployments must set EMAIL_PREVIEW_DB_URL)',
-    );
+  let dbUrl: string;
+  try {
+    // Preserve the original preview fallback for local/serverless test env;
+    // resolveServerlessDatabaseUrl forbids production fallback in Vercel preview.
+    if (env.VERCEL_ENV !== 'preview') {
+      env = { ...env, EMAIL_ENGINE_DB_URL: env.EMAIL_ENGINE_DB_URL ?? env.EMAIL_PREVIEW_DB_URL };
+    }
+    dbUrl = resolveServerlessDatabaseUrl(env);
+  } catch (error) {
+    throw new ServerlessConfigError(error instanceof Error ? error.message : String(error));
   }
   const db = await createEngineDatabase({ url: dbUrl, logger });
 
