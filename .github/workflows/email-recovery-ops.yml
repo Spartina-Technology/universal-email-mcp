@@ -161,7 +161,7 @@ jobs:
               print('PROTECTION_BEFORE',json.dumps({k:p.get(k) for k in ('id','name','deploymentProtection','ssoProtection','passwordProtection','protectionBypass')},default=str)[:2500])
               if os.environ.get('PROTECTION_ACTION')=='disable-preview-auth':
                   # Vercel project setting: standard protection applies to Preview only here.
-                  body={'ssoProtection':None,'passwordProtection':None,'deploymentProtection':'preview'}
+                  body={'ssoProtection':None,'passwordProtection':None}
                   code,o=api('/v9/projects/'+pid+'?'+q,'PATCH',body)
                   print('PROTECTION_UPDATE HTTP',code,json.dumps({k:o.get(k) for k in ('deploymentProtection','ssoProtection','passwordProtection','error')},default=str)[:1500])
                   if code!=200: raise SystemExit(3)
