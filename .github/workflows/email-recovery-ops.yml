@@ -160,9 +160,15 @@ jobs:
               for target,(key,value) in values.items():
                   print('PREPARED',target,key,'host',u.hostname,'database',urlsplit(value).path.lstrip('/'),'length',len(value))
                   if os.environ.get('APPLY')!='true': continue
-                  # Upsert by project ID and key through the v10 endpoint; never print the value.
-                  code,o=api('/v10/projects/'+pid+'/env?'+q+'upsert=true','POST',{'key':key,'value':value,'type':'encrypted','target':[target]})
-                  print('UPSERT',target,key,'HTTP',code,json.dumps({k:o.get(k) for k in ('id','key','target','error')})[:600])
+                  matches=[v for v in e.get('envs',[]) if v.get('key')==key and target in (v.get('target') or [])]
+                  if len(matches)>1:
+                      print('MULTIPLE_ENV_IDS',target,key,[v.get('id') for v in matches]); raise SystemExit(3)
+                  if len(matches)==1:
+                      env_id=matches[0]['id']
+                      code,o=api('/v9/projects/'+pid+'/env/'+env_id+'?'+q,'PATCH',{'value':value})
+                  else:
+                      code,o=api('/v10/projects/'+pid+'/env?'+q,'POST',[{'key':key,'value':value,'type':'encrypted','target':[target]}])
+                  print('DB_ENV_UPDATE',target,key,'HTTP',code,json.dumps({k:o.get(k) for k in ('id','key','target','error')})[:600])
                   if code not in (200,201): raise SystemExit(3)
               print('REPAIR_DONE apply='+os.environ.get('APPLY','false'))
           elif action=='probe-url':
