@@ -6,7 +6,7 @@ on:
         type: choice
         required: true
         default: probe
-        options: [probe, probe-url, inspect-isolation, repair-db-env, deploy-direct, alias-email]
+        options: [probe, probe-url, inspect-isolation, repair-db-env, deploy-direct, disable-old-send, alias-email]
       deploy_target:
         description: 'deploy-direct target; preview is isolated and never receives mailbox passwords'
         type: choice
@@ -81,7 +81,15 @@ jobs:
                   except Exception:o={'raw':raw[:300].decode('utf8','replace')}
                   return e.code,o
           scopes=[('default',''),('spartina-slug','slug=spartina-tech'),('jinhong-team','teamId='+os.environ['JINHONG_TEAM_ID'])]
-          if action=='deploy-direct':
+          if action=='disable-old-send':
+              oldpid='prj_GCNesM0ok2XTVSDMdia25YWbtv7q'; q='slug=spartina-tech'
+              code,p=api('/v9/projects/'+oldpid+'?'+q)
+              print('OLD_PROJECT_LOOKUP',code,p.get('id') if code==200 else p.get('error'))
+              assert code==200 and p.get('id')==oldpid and p.get('name')=='spartina-tech', 'old project identity mismatch'
+              code,o=api('/v10/projects/'+oldpid+'/env?'+q+'&upsert=true','POST',{'key':'EMAIL_ENABLE_SEND','value':'false','type':'encrypted','target':['production','preview']})
+              print('OLD_SEND_GATE_UPSERT',code,json.dumps({k:o.get(k) for k in ('key','target','id','error')})[:700])
+              assert code in (200,201), 'old send gate upsert failed'
+          elif action=='deploy-direct':
               import re, pathlib
               from urllib.parse import urlsplit, urlunsplit
               assert os.environ.get('GITHUB_REPOSITORY')=='Spartina-Technology/universal-email-mcp'
