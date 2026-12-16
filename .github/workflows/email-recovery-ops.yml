@@ -6,7 +6,11 @@ on:
         type: choice
         required: true
         default: probe
-        options: [probe, probe-url, inspect-isolation, alias-email]
+        options: [probe, probe-url, inspect-isolation, repair-db-env, alias-email]
+      apply:
+        description: 'repair-db-env: false=permission/shape check only; true=upsert Email DB URL'
+        type: boolean
+        default: false
       deployment_id:
         description: 'READY Email deployment used by alias-email'
         required: false
@@ -24,6 +28,8 @@ jobs:
       - name: Vercel read-only probe or fixed email alias recovery
         env:
           VERCEL_TOKEN: ${{ secrets.VERCEL_TOKEN }}
+          NEON_DATABASE_URL: ${{ secrets.NEON_DATABASE_URL }}
+          APPLY: ${{ inputs.apply }}
           ACTION: ${{ inputs.action }}
           DEPLOYMENT_ID: ${{ inputs.deployment_id }}
           TARGET_URL: ${{ inputs.target_url }}
@@ -46,7 +52,31 @@ jobs:
                   except Exception:o={'raw':raw[:300].decode('utf8','replace')}
                   return e.code,o
           scopes=[('default',''),('spartina-slug','slug=spartina-tech'),('jinhong-team','teamId='+os.environ['JINHONG_TEAM_ID'])]
-          if action=='probe-url':
+          if action=='repair-db-env':
+              import re
+              from urllib.parse import urlsplit, urlunsplit
+              q='teamId='+os.environ['JINHONG_TEAM_ID']; pid=os.environ['EMAIL_PROJECT_ID']
+              code,p=api('/v9/projects/'+pid+'?'+q)
+              print('PROJECT_LOOKUP HTTP',code)
+              if code!=200:
+                  print('PROJECT_ERROR',json.dumps(p)[:600]); raise SystemExit(2)
+              print('PROJECT_OK',p.get('id'),p.get('name'))
+              raw=os.environ.get('NEON_DATABASE_URL','').strip()
+              raw=re.sub(r'^postgres(?:ql)?\+asyncpg://','postgresql://',raw)
+              u=urlsplit(raw)
+              assert u.scheme in ('postgres','postgresql') and u.hostname and 'neon.tech' in u.hostname, 'NEON secret is not a Neon postgres URL'
+              def with_db(name):
+                  return urlunsplit((u.scheme,u.netloc,'/'+name,u.query,u.fragment))
+              values={'production':('EMAIL_ENGINE_DB_URL',with_db('email_engine')),'preview':('EMAIL_PREVIEW_DB_URL',with_db('email_engine_preview'))}
+              for target,(key,value) in values.items():
+                  print('PREPARED',target,key,'host',u.hostname,'database',urlsplit(value).path.lstrip('/'),'length',len(value))
+                  if os.environ.get('APPLY')!='true': continue
+                  # Upsert by project ID and key through the v10 endpoint; never print the value.
+                  code,o=api('/v10/projects/'+pid+'/env?'+q+'upsert=true','POST',{'key':key,'value':value,'type':'encrypted','target':[target]})
+                  print('UPSERT',target,key,'HTTP',code,json.dumps({k:o.get(k) for k in ('id','key','target','error')})[:600])
+                  if code not in (200,201): raise SystemExit(3)
+              print('REPAIR_DONE apply='+os.environ.get('APPLY','false'))
+          elif action=='probe-url':
               base=os.environ['TARGET_URL'].rstrip('/')
               assert base.startswith('https://'), 'target_url must be https'
               for path in ['/api/v1/boot','/api/v1/health','/api/v1/system/health','/.well-known/oauth-protected-resource','/openapi.json']:
