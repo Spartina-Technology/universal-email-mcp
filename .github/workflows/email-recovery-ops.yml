@@ -49,7 +49,7 @@ jobs:
           if action=='probe-url':
               base=os.environ['TARGET_URL'].rstrip('/')
               assert base.startswith('https://'), 'target_url must be https'
-              for path in ['/api/v1/health','/api/v1/system/health','/.well-known/oauth-protected-resource','/openapi.json']:
+              for path in ['/api/v1/boot','/api/v1/health','/api/v1/system/health','/.well-known/oauth-protected-resource','/openapi.json']:
                   try:
                       req=urllib.request.Request(base+path,headers={'User-Agent':'email-recovery-audit'})
                       with urllib.request.urlopen(req,timeout=60) as r:
