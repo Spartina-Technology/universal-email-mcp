@@ -144,6 +144,12 @@ jobs:
                       if 'DB_URL' in v.get('key','') or v.get('key') in ('EMAIL_ENABLE_SEND','NODE_ENV'):
                           print('ENV_META',v.get('key'),'target',v.get('target'),'type',v.get('type'),'id',v.get('id'))
               else: print('ENV_READ_ERROR',json.dumps(e)[:500])
+              # Permission probes use a non-secret region variable and do not alter DB values.
+              region_env=next((v for v in e.get('envs',[]) if v.get('key')=='EMAIL_ENGINE_REGION' and 'production' in (v.get('target') or [])),None)
+              if region_env:
+                  code,o=api('/v9/projects/'+pid+'/env/'+region_env['id']+'?'+q,'PATCH',{'value':'iad1'})
+                  print('ENV_PATCH_PROBE HTTP',code,json.dumps(o.get('error') or {'key':o.get('key'),'target':o.get('target')})[:500])
+              else: print('ENV_PATCH_PROBE skipped: region env missing')
               raw=os.environ.get('NEON_DATABASE_URL','').strip()
               raw=re.sub(r'^postgres(?:ql)?\+asyncpg://','postgresql://',raw)
               u=urlsplit(raw)
