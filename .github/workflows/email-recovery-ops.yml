@@ -70,6 +70,7 @@ jobs:
       - name: Vercel read-only probe or fixed email alias recovery
         env:
           VERCEL_TOKEN: ${{ secrets.VERCEL_TOKEN }}
+          LEGACY_VERCEL_TOKEN: ${{ secrets.VERCEL_LEGACY_WEBSITE_TOKEN }}
           NEON_DATABASE_URL: ${{ secrets.NEON_DATABASE_URL }}
           APPLY: ${{ inputs.apply }}
           DEPLOY_TARGET: ${{ inputs.deploy_target }}
@@ -95,6 +96,7 @@ jobs:
           python3 - <<'PY'
           import json, os, urllib.request, urllib.error, time
           token=os.environ['VERCEL_TOKEN']; action=os.environ['ACTION']; dep=os.environ['DEPLOYMENT_ID']
+          legacy_token=os.environ.get('LEGACY_VERCEL_TOKEN') or token
           def api(path, method='GET', body=None):
               req=urllib.request.Request('https://api.vercel.com'+path,method=method,
                   headers={'Authorization':'Bearer '+token,'Content-Type':'application/json'},
@@ -115,7 +117,9 @@ jobs:
               assert domain in ('email.spartina.tech','email-preview.spartina.tech'), 'only email subdomains may migrate'
               teamq='teamId='+os.environ['JINHONG_TEAM_ID']
               oldpid='prj_GCNesM0ok2XTVSDMdia25YWbtv7q'; newpid=os.environ['EMAIL_PROJECT_ID']
-              for label,pid,q in [('old',oldpid,teamq),('new',newpid,teamq)]:
+              for label,pid,q in [('old',oldpid,'slug=spartina-tech'),('new',newpid,teamq)]:
+                  if label=='old': token=legacy_token
+                  else: token=os.environ['VERCEL_TOKEN']
                   code,p=api('/v9/projects/'+pid+'?'+q)
                   print('DOMAIN_PROJECT',label,'HTTP',code,p.get('id') if code==200 else p.get('error'))
                   assert code==200 and p.get('id')==pid, label+' project identity mismatch'
@@ -123,11 +127,13 @@ jobs:
               before={'projectId':a.get('projectId'),'deploymentId':a.get('deploymentId'),'target':(a.get('deployment') or {}).get('target')} if code==200 else {'http':code}
               print('DOMAIN_BEFORE',domain,json.dumps(before))
               if os.environ.get('APPLY')!='true':
-                  code,doms=api('/v9/projects/'+oldpid+'/domains?'+teamq)
+                  token=legacy_token
+                  code,doms=api('/v9/projects/'+oldpid+'/domains?slug=spartina-tech')
                   print('OLD_DOMAINS_HTTP',code,'match',[d.get('name') for d in doms.get('domains',[]) if d.get('name')==domain])
               else:
                   # Remove from the old project first; never touch apex/www or MX DNS.
-                  code,o=api('/v9/projects/'+oldpid+'/domains/'+domain+'?'+teamq,'DELETE')
+                  token=legacy_token
+                  code,o=api('/v9/projects/'+oldpid+'/domains/'+domain+'?slug=spartina-tech','DELETE')
                   print('OLD_DOMAIN_REMOVE',domain,'HTTP',code,json.dumps(o.get('error') or {'removed':True})[:500])
                   if code not in (200,204,404): raise SystemExit(3)
                   dest=os.environ.get('DESTINATION_DEPLOYMENT_ID','').strip()
