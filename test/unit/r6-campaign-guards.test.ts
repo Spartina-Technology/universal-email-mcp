@@ -331,3 +331,19 @@ describe('R6 workflow guardrails', () => {
     expect(schedWf).not.toContain('--retry 2');
   });
 });
+
+
+import { EmailMcpError } from '../../src/core/errors.js';
+import { mapHttpError } from '../../src/http/router.js';
+
+describe('R6 mapHttpError guard status mapping', () => {
+  it('maps EmailMcpError RECIPIENT_SUPPRESSED to 403 and UNSUBSCRIBE_LINE_REQUIRED to 400', () => {
+    const sup = mapHttpError(new EmailMcpError('RECIPIENT_SUPPRESSED', 'Recipient is on suppression hold (bounce)'));
+    expect(sup.status).toBe(403);
+    expect(sup.payload.error.code).toBe('RECIPIENT_SUPPRESSED');
+
+    const unsub = mapHttpError(new EmailMcpError('UNSUBSCRIBE_LINE_REQUIRED', 'outreach messages must include an unsubscribe or opt-out line'));
+    expect(unsub.status).toBe(400);
+    expect(unsub.payload.error.code).toBe('UNSUBSCRIBE_LINE_REQUIRED');
+  });
+});
