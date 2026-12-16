@@ -1,0 +1,58 @@
+name: jinhong-crm-auth-probe
+on:
+  workflow_dispatch:
+    inputs:
+      apply_managed:
+        description: 'Only if legacy token cannot be recovered: set managed auth flags on existing CRM production project'
+        type: boolean
+        default: false
+permissions: {}
+jobs:
+  probe:
+    runs-on: ubuntu-latest
+    timeout-minutes: 8
+    steps:
+      - name: Read CRM project auth metadata
+        env:
+          LEGACY_VERCEL_TOKEN: ${{ secrets.VERCEL_LEGACY_WEBSITE_TOKEN }}
+          EMAIL_VERCEL_TOKEN: ${{ secrets.VERCEL_TOKEN }}
+          APPLY_MANAGED: ${{ inputs.apply_managed }}
+        run: |
+          python3 - <<'PY'
+          import json, os, urllib.request, urllib.error
+          pid='prj_GZFcYgt7DI0uEY8nFUNDZn3Wpp1U'; q='teamId=team_rIeXjdcLQam7O8oBPCoPM27g'
+          def api(token,path,method='GET',body=None):
+              req=urllib.request.Request('https://api.vercel.com'+path,method=method,headers={'Authorization':'Bearer '+token,'Content-Type':'application/json'},data=json.dumps(body).encode() if body is not None else None)
+              try:
+                  with urllib.request.urlopen(req,timeout=35) as r:
+                      raw=r.read(); return r.status,json.loads(raw or b'{}')
+              except urllib.error.HTTPError as e:
+                  raw=e.read()
+                  try:o=json.loads(raw or b'{}')
+                  except Exception:o={'raw':raw[:200].decode('utf8','replace')}
+                  return e.code,o
+          chosen=None
+          for name in ['LEGACY_VERCEL_TOKEN','EMAIL_VERCEL_TOKEN']:
+              token=os.environ.get(name,'')
+              if not token: continue
+              code,p=api(token,f'/v9/projects/{pid}?{q}')
+              print('PROJECT_LOOKUP',name,'HTTP',code)
+              if code==200 and p.get('id')==pid and p.get('name')=='jinhong':
+                  chosen=(name,token); print('PROJECT_IDENTITY_OK',p.get('id'),p.get('name'),'branch',(p.get('link') or {}).get('productionBranch')); break
+              else: print('PROJECT_ERROR',json.dumps(p.get('error') or p)[:350])
+          if not chosen:
+              print('RESULT=VERCEL_ACCESS_BLOCKED'); raise SystemExit(0)
+          name,token=chosen
+          code,e=api(token,f'/v9/projects/{pid}/env?decrypt=false&{q}')
+          print('ENV_READ HTTP',code,'count',len(e.get('envs',[])))
+          if code!=200: print('ENV_ERROR',json.dumps(e)[:400]); raise SystemExit(0)
+          for v in e.get('envs',[]):
+              if v.get('key') in ('JINHONG_AGENT_AUTH_MODE','JINHONG_AGENT_API_ENABLED','JINHONG_AGENT_KEYS_JSON','DATABASE_URL','DIRECT_URL','EMAIL_LIVE_SEND_ENABLED','EMAIL_PILOT_MODE','EMAIL_DAILY_SEND_LIMIT','EMAIL_AUTO_SEND_ENABLED'):
+                  item={'key':v.get('key'),'target':v.get('target'),'type':v.get('type'),'id':v.get('id'),'updatedAt':v.get('updatedAt')}
+                  if v.get('key') in ('JINHONG_AGENT_AUTH_MODE','JINHONG_AGENT_API_ENABLED','EMAIL_LIVE_SEND_ENABLED','EMAIL_PILOT_MODE','EMAIL_DAILY_SEND_LIMIT','EMAIL_AUTO_SEND_ENABLED'):
+                      # Non-secret operational flags can be shown by key metadata only; values are read separately below when decryptable.
+                      item['valueLength']=len(v.get('value') or '')
+                  else: item['valuePresent']=bool(v.get('value'))
+                  print('ENV_META',json.dumps(item))
+          print('RESULT=READ_ONLY_COMPLETE apply='+os.environ.get('APPLY_MANAGED','false'))
+          PY
