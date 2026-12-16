@@ -136,7 +136,14 @@ jobs:
               print('PROJECT_LOOKUP HTTP',code)
               if code!=200:
                   print('PROJECT_ERROR',json.dumps(p)[:600]); raise SystemExit(2)
-              print('PROJECT_OK',p.get('id'),p.get('name'))
+              print('PROJECT_OK',json.dumps({k:p.get(k) for k in ('id','name','teamId','role','membership','permissions','nodeVersion','rootDirectory')},default=str)[:1600])
+              code,e=api('/v9/projects/'+pid+'/env?decrypt=false&'+q)
+              print('ENV_READ HTTP',code,'count',len(e.get('envs',[])))
+              if code==200:
+                  for v in e.get('envs',[]):
+                      if 'DB_URL' in v.get('key','') or v.get('key') in ('EMAIL_ENABLE_SEND','NODE_ENV'):
+                          print('ENV_META',v.get('key'),'target',v.get('target'),'type',v.get('type'),'id',v.get('id'))
+              else: print('ENV_READ_ERROR',json.dumps(e)[:500])
               raw=os.environ.get('NEON_DATABASE_URL','').strip()
               raw=re.sub(r'^postgres(?:ql)?\+asyncpg://','postgresql://',raw)
               u=urlsplit(raw)
