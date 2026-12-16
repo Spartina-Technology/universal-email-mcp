@@ -6,7 +6,7 @@ on:
         type: choice
         required: true
         default: probe
-        options: [probe, probe-url, inspect-isolation, repair-db-env, sync-runtime-secrets, deploy-direct, deploy-cli, preview-protection, domain-migrate, disable-old-send, alias-email]
+        options: [probe, probe-url, inspect-isolation, repair-db-env, sync-runtime-secrets, sync-oauth-issuer, deploy-direct, deploy-cli, preview-protection, domain-migrate, disable-old-send, alias-email]
       apply:
         description: 'Apply requested mutation for repair/domain actions; false=inspect only'
         type: boolean
@@ -212,6 +212,25 @@ jobs:
               print('DIRECT_DEPLOY',target,'HTTP',code,json.dumps({k:d.get(k) for k in ('id','url','readyState','target','projectId','error')})[:1500])
               if code not in (200,201): raise SystemExit(4)
               print('DEPLOYMENT_ID='+d.get('id',''))
+          elif action=='sync-oauth-issuer':
+              q='teamId='+os.environ['JINHONG_TEAM_ID']; pid=os.environ['EMAIL_PROJECT_ID']
+              code,e=api('/v9/projects/'+pid+'/env?decrypt=false&'+q)
+              assert code==200, 'cannot read project env'
+              wanted={
+                'production':{'EMAIL_OAUTH_ISSUER':'https://email.spartina.tech','EMAIL_OAUTH_CONSENT_MODE':'password'},
+                'preview':{'EMAIL_OAUTH_ISSUER':'https://email-preview.spartina.tech','EMAIL_OAUTH_CONSENT_MODE':'password'},
+              }
+              for target,vals in wanted.items():
+                  for key,value in vals.items():
+                      matches=[v for v in e.get('envs',[]) if v.get('key')==key and target in (v.get('target') or [])]
+                      if len(matches)==1:
+                          code,o=api('/v9/projects/'+pid+'/env/'+matches[0]['id']+'?'+q,'PATCH',{'value':value})
+                      elif len(matches)==0:
+                          code,o=api('/v10/projects/'+pid+'/env?'+q,'POST',[{'key':key,'value':value,'type':'encrypted','target':[target]}])
+                      else: raise SystemExit('multiple env IDs for '+key+' '+target)
+                      print('OAUTH_ENV_SET',target,key,'HTTP',code)
+                      if code not in (200,201): raise SystemExit(3)
+              print('OAUTH_ENV_SYNC_DONE')
           elif action=='sync-runtime-secrets':
               q='teamId='+os.environ['JINHONG_TEAM_ID']; pid=os.environ['EMAIL_PROJECT_ID']
               code,e=api('/v9/projects/'+pid+'/env?decrypt=false&'+q)
