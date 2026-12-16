@@ -174,12 +174,26 @@ jobs:
           elif action=='probe-url':
               base=os.environ['TARGET_URL'].rstrip('/')
               assert base.startswith('https://'), 'target_url must be https'
-              for path in ['/api/v1/boot','/api/v1/health','/api/v1/system/health','/.well-known/oauth-protected-resource','/openapi.json']:
+              api_token=os.environ.get('EMAIL_ENGINE_API_TOKEN','')
+              for path in ['/api/v1/boot','/api/v1/health','/api/v1/system/health','/api/v1/accounts','/.well-known/oauth-protected-resource','/openapi.json']:
                   try:
-                      req=urllib.request.Request(base+path,headers={'User-Agent':'email-recovery-audit'})
+                      headers={'User-Agent':'email-recovery-audit'}
+                      if api_token and (path.startswith('/api/v1/system') or path=='/api/v1/accounts'):
+                          headers['Authorization']='Bearer '+api_token
+                      req=urllib.request.Request(base+path,headers=headers)
                       with urllib.request.urlopen(req,timeout=60) as r:
-                          body=r.read(6000).decode('utf8','replace')
-                          print('URL_RESULT',path,'HTTP',r.status,'BODY',body[:2500])
+                          body=r.read(20000).decode('utf8','replace')
+                          if path in ('/api/v1/system/health','/api/v1/accounts'):
+                              try:
+                                  obj=json.loads(body)
+                                  if path.endswith('/accounts'):
+                                      summary={'count':len(obj.get('accounts',[])),'accounts':[{'id':a.get('account_id'),'project':a.get('project_id'),'status':a.get('account_status'),'imap':a.get('imap_status'),'smtp':a.get('smtp_status'),'send':a.get('sending_enabled'),'limit':a.get('daily_limit'),'used':a.get('sent_today')} for a in obj.get('accounts',[])]}
+                                  else:
+                                      summary={'database':(obj.get('database') or '').split('@')[0],'policy':obj.get('policy'),'sentTotal':obj.get('sentTotal'),'failed':obj.get('failed'),'pendingJobs':obj.get('pendingJobs'),'unknown':obj.get('unknown'),'accountCount':len(obj.get('accounts',[]))}
+                                  print('URL_RESULT',path,'HTTP',r.status,'SUMMARY',json.dumps(summary,ensure_ascii=False))
+                              except Exception: print('URL_RESULT',path,'HTTP',r.status,'BODY',body[:500])
+                          else:
+                              print('URL_RESULT',path,'HTTP',r.status,'BODY',body[:1200])
                   except urllib.error.HTTPError as e:
                       print('URL_RESULT',path,'HTTP',e.code,'BODY',e.read(2500).decode('utf8','replace'))
                   except Exception as e: print('URL_RESULT',path,'ERROR',type(e).__name__,str(e)[:300])
