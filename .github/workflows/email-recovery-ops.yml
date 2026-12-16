@@ -6,7 +6,7 @@ on:
         type: choice
         required: true
         default: probe
-        options: [probe, probe-url, inspect-isolation, repair-db-env, sync-runtime-secrets, deploy-direct, disable-old-send, alias-email]
+        options: [probe, probe-url, inspect-isolation, repair-db-env, sync-runtime-secrets, deploy-direct, deploy-cli, disable-old-send, alias-email]
       deploy_target:
         description: 'deploy-direct target; preview is isolated and never receives mailbox passwords'
         type: choice
@@ -32,17 +32,27 @@ jobs:
     timeout-minutes: 15
     steps:
       - uses: actions/checkout@v4
-        if: ${{ inputs.action == 'deploy-direct' }}
+        if: ${{ inputs.action == 'deploy-direct' || inputs.action == 'deploy-cli' }}
         with:
           ref: ${{ github.ref }}
       - uses: actions/setup-node@v4
-        if: ${{ inputs.action == 'deploy-direct' }}
+        if: ${{ inputs.action == 'deploy-direct' || inputs.action == 'deploy-cli' }}
         with:
           node-version: 22
           cache: npm
-      - name: Build serverless bundle for direct deployment
-        if: ${{ inputs.action == 'deploy-direct' }}
+      - name: Build serverless bundle for deployment
+        if: ${{ inputs.action == 'deploy-direct' || inputs.action == 'deploy-cli' }}
         run: npm ci --no-audit --no-fund && node scripts/build-serverless-bundle.mjs
+      - name: Deploy with Vercel CLI from GitHub Runner
+        if: ${{ inputs.action == 'deploy-cli' }}
+        env:
+          VERCEL_TOKEN: ${{ secrets.VERCEL_TOKEN }}
+          DEPLOY_TARGET: ${{ inputs.deploy_target }}
+        run: |
+          set -euo pipefail
+          args=(deploy --yes --token="$VERCEL_TOKEN" --scope=team_rIeXjdcLQam7O8oBPCoPM27g)
+          if [ "$DEPLOY_TARGET" = production ]; then args+=(--prod); fi
+          npx --yes vercel "${args[@]}" 2>&1 | tee /tmp/vercel-cli.out | grep -E 'Inspect|Production|Preview|Aliased|Ready|Error|error' | tail -20
       - name: Vercel read-only probe or fixed email alias recovery
         env:
           VERCEL_TOKEN: ${{ secrets.VERCEL_TOKEN }}
