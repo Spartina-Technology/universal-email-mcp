@@ -1,6 +1,7 @@
 import type { EngineCore } from '../engine/core.js';
 import { classifyReply } from '../engine/classifier.js';
 import { nowIso } from '../engine/ids.js';
+import { isEmailMcpError } from '../core/errors.js';
 import { addSuppression, addSuppressionHashes, listSuppressions } from '../engine/safety.js';
 
 /**
@@ -23,6 +24,14 @@ export interface MappedHttpError {
 
 /** Map thrown errors to the same HTTP responses the local server emits. */
 export function mapHttpError(error: unknown): MappedHttpError {
+  if (isEmailMcpError(error)) {
+    if (error.code === 'RECIPIENT_SUPPRESSED') {
+      return { status: 403, payload: { error: { code: error.code, message: error.message } } };
+    }
+    if (error.code === 'UNSUBSCRIBE_LINE_REQUIRED' || error.code === 'INVALID_ARGUMENT') {
+      return { status: 400, payload: { error: { code: error.code, message: error.message } } };
+    }
+  }
   const message = error instanceof Error ? error.message : String(error);
   if (message.startsWith('NOT_FOUND:')) {
     return { status: 404, payload: { error: { code: 'NOT_FOUND', message: message.slice(9) } } };
