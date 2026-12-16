@@ -115,7 +115,7 @@ jobs:
               assert domain in ('email.spartina.tech','email-preview.spartina.tech'), 'only email subdomains may migrate'
               teamq='teamId='+os.environ['JINHONG_TEAM_ID']
               oldpid='prj_GCNesM0ok2XTVSDMdia25YWbtv7q'; newpid=os.environ['EMAIL_PROJECT_ID']
-              for label,pid,q in [('old',oldpid,'slug=spartina-tech'),('new',newpid,teamq)]:
+              for label,pid,q in [('old',oldpid,teamq),('new',newpid,teamq)]:
                   code,p=api('/v9/projects/'+pid+'?'+q)
                   print('DOMAIN_PROJECT',label,'HTTP',code,p.get('id') if code==200 else p.get('error'))
                   assert code==200 and p.get('id')==pid, label+' project identity mismatch'
