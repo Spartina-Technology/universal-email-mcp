@@ -6,7 +6,13 @@ on:
         type: choice
         required: true
         default: probe
-        options: [probe, probe-url, inspect-isolation, repair-db-env, sync-runtime-secrets, deploy-direct, deploy-cli, disable-old-send, alias-email]
+        options: [probe, probe-url, inspect-isolation, repair-db-env, sync-runtime-secrets, deploy-direct, deploy-cli, preview-protection, disable-old-send, alias-email]
+      protection_action:
+        description: 'preview-protection: inspect or disable Vercel authentication for Preview only'
+        type: choice
+        required: false
+        default: inspect
+        options: [inspect, disable-preview-auth]
       deploy_target:
         description: 'deploy-direct target; preview is isolated and never receives mailbox passwords'
         type: choice
@@ -59,6 +65,7 @@ jobs:
           NEON_DATABASE_URL: ${{ secrets.NEON_DATABASE_URL }}
           APPLY: ${{ inputs.apply }}
           DEPLOY_TARGET: ${{ inputs.deploy_target }}
+          PROTECTION_ACTION: ${{ inputs.protection_action }}
           EMAIL_ENGINE_API_TOKEN: ${{ secrets.EMAIL_ENGINE_API_TOKEN }}
           CRON_SECRET: ${{ secrets.CRON_SECRET }}
           CONSOLE_SESSION_SECRET: ${{ secrets.CONSOLE_SESSION_SECRET }}
@@ -91,7 +98,18 @@ jobs:
                   except Exception:o={'raw':raw[:300].decode('utf8','replace')}
                   return e.code,o
           scopes=[('default',''),('spartina-slug','slug=spartina-tech'),('jinhong-team','teamId='+os.environ['JINHONG_TEAM_ID'])]
-          if action=='disable-old-send':
+          if action=='preview-protection':
+              q='teamId='+os.environ['JINHONG_TEAM_ID']; pid=os.environ['EMAIL_PROJECT_ID']
+              code,p=api('/v9/projects/'+pid+'?'+q)
+              assert code==200, 'project read failed'
+              print('PROTECTION_BEFORE',json.dumps({k:p.get(k) for k in ('id','name','deploymentProtection','ssoProtection','passwordProtection','protectionBypass')},default=str)[:2500])
+              if os.environ.get('PROTECTION_ACTION')=='disable-preview-auth':
+                  # Vercel project setting: standard protection applies to Preview only here.
+                  body={'ssoProtection':None,'passwordProtection':None,'deploymentProtection':'preview'}
+                  code,o=api('/v9/projects/'+pid+'?'+q,'PATCH',body)
+                  print('PROTECTION_UPDATE HTTP',code,json.dumps({k:o.get(k) for k in ('deploymentProtection','ssoProtection','passwordProtection','error')},default=str)[:1500])
+                  if code!=200: raise SystemExit(3)
+          elif action=='disable-old-send':
               oldpid='prj_GCNesM0ok2XTVSDMdia25YWbtv7q'; q='slug=spartina-tech'
               code,p=api('/v9/projects/'+oldpid+'?'+q)
               print('OLD_PROJECT_LOOKUP',code,p.get('id') if code==200 else p.get('error'))
