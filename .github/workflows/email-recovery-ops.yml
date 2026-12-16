@@ -137,6 +137,7 @@ jobs:
                   print('OLD_DOMAIN_REMOVE',domain,'HTTP',code,json.dumps(o.get('error') or {'removed':True})[:500])
                   if code not in (200,204,404): raise SystemExit(3)
                   dest=os.environ.get('DESTINATION_DEPLOYMENT_ID','').strip()
+                  token=os.environ['VERCEL_TOKEN']
                   if domain=='email-preview.spartina.tech':
                       assert dest, 'preview migration requires the validated isolated preview deployment ID'
                       code,o=api('/v2/deployments/'+dest+'/aliases?'+teamq,'POST',{'alias':domain})
