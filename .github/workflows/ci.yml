@@ -26,6 +26,9 @@ jobs:
       - name: Checkout
         uses: actions/checkout@v4
 
+      - name: Test CRM auth probe with synthetic HTTP
+        run: python3 scripts/test-crm-auth-probe.py .github/workflows/jinhong-crm-auth-probe.yml
+
       # The default branch currently has no application code (it arrives via
       # PR #3); skip verification until package.json exists so that
       # workflow-registration PRs can merge cleanly.
