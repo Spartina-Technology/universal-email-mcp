@@ -123,6 +123,14 @@ jobs:
                   code,p=api('/v9/projects/'+pid+'?'+q)
                   print('DOMAIN_PROJECT',label,'HTTP',code,p.get('id') if code==200 else p.get('error'))
                   assert code==200 and p.get('id')==pid, label+' project identity mismatch'
+              if os.environ.get('APPLY')=='true' and domain=='email-preview.spartina.tech' and not os.environ.get('DESTINATION_DEPLOYMENT_ID','').startswith('dpl_'):
+                  code,deps=api('/v6/deployments?projectId='+newpid+'&limit=20&'+teamq)
+                  print('PREVIEW_DEPLOYMENT_LOOKUP HTTP',code)
+                  for d in (deps.get('deployments') or []):
+                      if d.get('target') in (None,'preview') and d.get('state')=='READY':
+                          dest=d.get('uid'); print('SELECTED_PREVIEW_DPL',dest,d.get('url'),d.get('createdAt')); break
+                  assert dest, 'no ready preview deployment found'
+                  os.environ['DESTINATION_DEPLOYMENT_ID']=dest
               code,a=api('/v2/aliases/'+domain+'?'+teamq)
               before={'projectId':a.get('projectId'),'deploymentId':a.get('deploymentId'),'target':(a.get('deployment') or {}).get('target')} if code==200 else {'http':code}
               print('DOMAIN_BEFORE',domain,json.dumps(before))
