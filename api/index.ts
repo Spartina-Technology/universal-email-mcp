@@ -282,7 +282,9 @@ export default async function handler(request: Request): Promise<Response> {
   try {
     // Liveness probe (no secrets in response)
     if (path === '/api/v1/health' && method === 'GET') {
-      return jsonResponse({ status: 'ok', ts: nowIso() }, 200);
+      const revision = process.env.VERCEL_GIT_COMMIT_SHA;
+      const gitCommitSha = revision?.length === 40 && /^[0-9a-f]{40}$/i.test(revision) ? revision.toLowerCase() : undefined;
+      return jsonResponse({ status: 'ok', ts: nowIso(), ...(gitCommitSha ? { git_commit_sha: gitCommitSha } : {}) }, 200);
     }
     // OpenAPI metadata (public, read-only)
     if (path === '/openapi.json' && method === 'GET') {
