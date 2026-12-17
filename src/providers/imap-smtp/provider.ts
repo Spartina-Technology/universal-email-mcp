@@ -498,6 +498,10 @@ export class ImapSmtpProvider implements EmailProvider {
     });
   }
 
+  getSenderIdentity() {
+    return this.smtpSender?.getSenderIdentity();
+  }
+
   async send(message: OutgoingMessage): Promise<SendReceipt> {
     if (this.smtpSender === null) {
       throw new EmailMcpError('CAPABILITY_UNSUPPORTED', 'SMTP is not configured for this account');

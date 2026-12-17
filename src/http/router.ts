@@ -2,6 +2,7 @@ import type { EngineCore } from '../engine/core.js';
 import { classifyReply } from '../engine/classifier.js';
 import { nowIso } from '../engine/ids.js';
 import { isEmailMcpError } from '../core/errors.js';
+import { senderIdentityBindingEnabled } from '../core/sender-identity.js';
 import { addSuppression, addSuppressionHashes, listSuppressions } from '../engine/safety.js';
 
 /**
@@ -25,7 +26,7 @@ export interface MappedHttpError {
 /** Map thrown errors to the same HTTP responses the local server emits. */
 export function mapHttpError(error: unknown): MappedHttpError {
   if (isEmailMcpError(error)) {
-    if (error.code === 'RECIPIENT_SUPPRESSED') {
+    if (error.code === 'RECIPIENT_SUPPRESSED' || error.code === 'SENDER_IDENTITY_MISMATCH' || error.code === 'CAPABILITY_UNSUPPORTED') {
       return { status: 403, payload: { error: { code: error.code, message: error.message } } };
     }
     if (error.code === 'UNSUBSCRIBE_LINE_REQUIRED' || error.code === 'INVALID_ARGUMENT') {
@@ -66,6 +67,10 @@ export async function handleApiRoute(
   // ---- system
   if (path === '/api/v1/system/health' && method === 'GET') {
     return { status: 200, json: await core.systemHealth() };
+  }
+
+  if (path === '/api/v1/system/capabilities' && method === 'GET') {
+    return { status: 200, json: { sender_identity_binding: senderIdentityBindingEnabled() ? 1 : null } };
   }
 
   // ---- accounts
@@ -145,6 +150,7 @@ export async function handleApiRoute(
       draft_id: body.draft_id === undefined ? undefined : String(body.draft_id),
       approval_token: body.approval_token === undefined ? undefined : String(body.approval_token),
       idempotency_key: body.idempotency_key === undefined ? undefined : String(body.idempotency_key),
+      expected_sender: body.expected_sender,
       created_by: body.created_by === undefined ? undefined : String(body.created_by),
     });
     return { status: 202, json: view };

@@ -12,6 +12,11 @@ export class SmtpSender {
     this.transport = transport;
   }
 
+  getSenderIdentity() {
+    const { id, projectId, email } = this.config;
+    return projectId === undefined ? undefined : { account_id: id, project_id: projectId, address: email };
+  }
+
   async send(message: OutgoingMessage): Promise<SendReceipt> {
     if (!this.config.sendEnabled) {
       throw new EmailMcpError('SEND_DISABLED', 'Sending is disabled for this account in the server configuration');

@@ -423,6 +423,7 @@ export class AccountRegistry {
       ?? null;
     const config: ResolvedAccountConfig = {
       id: String(row.account_id),
+      projectId: String(row.project_id),
       label: String(row.email),
       email: String(row.email),
       provider: String(row.provider) as ProviderKind,

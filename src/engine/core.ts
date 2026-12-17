@@ -11,6 +11,7 @@ import type { InboxSyncService, SyncPassResult } from './sync.js';
 import type { ReportService, SnapshotStats } from './reports.js';
 import { computeSnapshot } from './reports.js';
 import { EmailMcpError } from '../core/errors.js';
+import { readExpectedSender, sameSender, senderIdentityBindingEnabled } from '../core/sender-identity.js';
 import { LIMITS } from '../core/limits.js';
 import type { Draft } from '../core/draft-store.js';
 import type { DraftStore } from '../core/draft-store.js';
@@ -66,6 +67,7 @@ export interface CreateJobRequest {
   approval_token?: string;
   idempotency_key?: string;
   created_by?: string;
+  expected_sender?: unknown;
 }
 
 export class EngineCore {
@@ -182,6 +184,15 @@ export class EngineCore {
     }
     assertOutreachUnsubscribe(request.mail_type, request.text, request.html);
     const projectScope = request.project_id ?? account.project_id;
+    if (request.expected_sender !== undefined && !senderIdentityBindingEnabled()) {
+      throw new EmailMcpError('CAPABILITY_UNSUPPORTED', 'Sender identity binding is not enabled');
+    }
+    const expected = request.expected_sender === undefined ? undefined : readExpectedSender(request.expected_sender);
+    if (expected === null) throw new EmailMcpError('INVALID_ARGUMENT', 'Malformed expected sender identity');
+    if (expected !== undefined && (expected.project_id !== projectScope
+      || !sameSender(expected, { account_id: account.account_id, project_id: account.project_id, address: account.email }))) {
+      throw new EmailMcpError('SENDER_IDENTITY_MISMATCH', 'Approved sender does not match the registered account');
+    }
     for (const addr of [...request.to, ...(request.cc ?? []), ...(request.bcc ?? [])]) {
       const heldReason = await isRecipientSuppressed(this.db, projectScope, addr);
       if (heldReason !== null) {
@@ -190,6 +201,7 @@ export class EngineCore {
     }
     const payload: JobPayload = {
       mail_type: request.mail_type,
+      ...(expected === undefined ? {} : { expected_sender: expected }),
       subject: request.subject,
       to: request.to,
       ...(request.cc === undefined ? {} : { cc: request.cc }),
