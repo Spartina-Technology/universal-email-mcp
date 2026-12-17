@@ -3,6 +3,8 @@ import { createHash } from 'node:crypto';
 import type { EmailStore } from './db.js';
 import type { GrantService } from './grants.js';
 import { generateId, nowIso } from './ids.js';
+import { EmailMcpError } from '../core/errors.js';
+import { sameSender, type ExpectedSender } from '../core/sender-identity.js';
 
 /**
  * Persistent email job queue.
@@ -35,6 +37,7 @@ export type JobType = 'send' | 'reply';
 
 export interface JobPayload {
   mail_type: string;
+  expected_sender?: ExpectedSender;
   subject: string;
   to: string[];
   cc?: string[];
@@ -121,7 +124,7 @@ export class JobQueue {
         input.idempotencyKey,
       );
       if (existing !== undefined) {
-        return await this.get(String(existing.job_id));
+        return await this.reuseIdempotentJob(String(existing.job_id), input);
       }
     }
     const jobId = generateId('job');
@@ -130,11 +133,12 @@ export class JobQueue {
     // reads the column (ClaimedJob.draftId) to load the draft + consume its
     // approval token. Omitting it here silently broke every draft send.
     const draftId = typeof input.payload.draft_id === 'string' ? input.payload.draft_id : null;
-    await this.db.run(
+    const inserted = await this.db.run(
       `INSERT INTO jobs (job_id, project_id, account_id, job_type, status, payload,
          draft_id, idempotency_key, approval_token_hash, grant_id, max_attempts, next_attempt_at,
          created_by, created_at, updated_at)
-       VALUES (?, ?, ?, ?, 'QUEUED', ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+       VALUES (?, ?, ?, ?, 'QUEUED', ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+       ON CONFLICT (idempotency_key) DO NOTHING`,
       jobId,
       input.projectId,
       input.accountId,
@@ -150,7 +154,29 @@ export class JobQueue {
       now,
       now,
     );
+    if (input.idempotencyKey !== undefined && inserted.affected === 0) {
+      // A concurrent caller inserted this key after our initial lookup.
+      const winner = await this.db.get(
+        'SELECT job_id FROM jobs WHERE idempotency_key = ?',
+        input.idempotencyKey,
+      );
+      if (winner !== undefined) return await this.reuseIdempotentJob(String(winner.job_id), input);
+      throw new Error('JOB_IDEMPOTENCY_CONFLICT');
+    }
     return await this.get(jobId);
+  }
+
+  private async reuseIdempotentJob(jobId: string, input: CreateJobInput): Promise<JobView> {
+    const job = await this.get(jobId);
+    const prior = job.payload.expected_sender;
+    const incoming = input.payload.expected_sender;
+    // Enforce the same scope after the initial lookup and after an insert race.
+    // Never downgrade the expectation or expose another account's job.
+    if (job.account_id !== input.accountId || job.project_id !== input.projectId
+      || ((prior !== undefined || incoming !== undefined) && !sameSender(prior, incoming))) {
+      throw new EmailMcpError('SENDER_IDENTITY_MISMATCH', 'Idempotency key is bound to a different sender identity');
+    }
+    return job;
   }
 
   async get(jobId: string): Promise<JobView> {

@@ -1,3 +1,5 @@
+import type { ExpectedSender } from './sender-identity.js';
+
 export type ProviderKind = 'imap-smtp' | 'mock' | 'gmail' | 'graph';
 
 export type VerificationStatus =
@@ -185,6 +187,8 @@ export interface EndpointConfig {
 
 export interface ResolvedAccountConfig {
   id: string;
+  /** Registry ownership snapshot for sender-bound jobs. */
+  projectId?: string;
   label: string;
   email: string;
   provider: ProviderKind;
@@ -214,6 +218,8 @@ export interface PublicAccount {
 
 export interface EmailProvider {
   readonly kind: ProviderKind;
+  /** Effective envelope identity from this provider instance, never a From override. */
+  getSenderIdentity?(): ExpectedSender | undefined;
   capabilities(): ProviderCapabilities;
   listFolders(): Promise<FolderInfo[]>;
   listMessages(options: ListMessagesOptions): Promise<Page<MessageSummary>>;

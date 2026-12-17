@@ -10,9 +10,10 @@ import type { DraftStore } from '../core/draft-store.js';
 import { isEmailMcpError } from '../core/errors.js';
 import type { Logger } from '../core/logger.js';
 import type { SendPolicy } from '../core/policy.js';
-import type { OutgoingMessage, SendReceipt } from '../core/types.js';
+import type { OutgoingMessage, ResolvedAccountConfig, SendReceipt } from '../core/types.js';
 import type { SendBudget } from './send-budget.js';
 import { consumeApprovalByHashFromDb } from './db-approvals.js';
+import { sameSender } from '../core/sender-identity.js';
 
 /**
  * Engine worker — the ONLY component that performs SMTP sends.
@@ -215,6 +216,16 @@ export class EngineWorker {
 
   private async sendWithProvider(job: ClaimedJob): Promise<SendOutcome> {
     const provider = await this.registry.providerFor(job.accountId);
+    let senderConfig: ResolvedAccountConfig | undefined;
+    if (job.payload.expected_sender !== undefined) {
+      senderConfig = await this.registry.resolvedConfigFor(job.accountId);
+      const expected = job.payload.expected_sender;
+      if (expected?.account_id !== job.accountId || expected.project_id !== job.projectId
+        || !sameSender(expected, { account_id: senderConfig.id, project_id: senderConfig.projectId, address: senderConfig.email })
+        || !sameSender(expected, provider.getSenderIdentity?.())) {
+        return { kind: 'failed', errorCode: 'SENDER_IDENTITY_MISMATCH', message: 'Approved sender no longer matches the sending account' };
+      }
+    }
     if (!provider.capabilities().send) {
       return { kind: 'failed', errorCode: 'CAPABILITY_UNSUPPORTED', message: 'account provider cannot send' };
     }
@@ -243,7 +254,7 @@ export class EngineWorker {
     // Policy gates still apply (global EMAIL_ENABLE_SEND, recipient allowlist).
     // V0.4.4 P1-02: the temporary authorization expiry is a hard gate on the
     // SMTP boundary too — a lapsed test window can never dispatch a job.
-    this.policy.assertSendEnabled(await this.registry.resolvedConfigFor(job.accountId));
+    this.policy.assertSendEnabled(senderConfig ?? await this.registry.resolvedConfigFor(job.accountId));
     this.budget?.assertWithinAuthorizationWindow();
     // V0.4.4 P1-01: the allowlist check must cover EVERY envelope recipient —
     // cc and bcc included — not just the primary To list.
