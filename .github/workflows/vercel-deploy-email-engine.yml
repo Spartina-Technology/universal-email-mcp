@@ -83,7 +83,7 @@ jobs:
     runs-on: ubuntu-latest
     timeout-minutes: 20
     environment: preview
-    if: ${{ github.event_name == 'pull_request' || github.event.inputs.deploy_preview == 'true' }}
+    if: ${{ (github.event_name == 'pull_request' && github.head_ref != 'review/no-preview-sender-identity') || github.event.inputs.deploy_preview == 'true' }}
     steps:
       - uses: actions/checkout@v4
 
