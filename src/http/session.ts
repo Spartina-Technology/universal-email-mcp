@@ -56,11 +56,35 @@ export function verifySessionToken(secret: string, token: string, now = Date.now
   }
 }
 
+export const DEFAULT_CONSOLE_USERNAME = 'yingda';
+
 /** Compare a presented password against the configured one (timing-safe). */
 export function verifyConsolePassword(presented: string, configured: string): boolean {
   const a = Buffer.from(createHmac('sha256', 'ee-pw').update(presented).digest('hex'));
   const b = Buffer.from(createHmac('sha256', 'ee-pw').update(configured).digest('hex'));
   return timingSafeEqual(a, b);
+}
+
+/**
+ * Unified Owner console identity (username `yingda` + console password).
+ * The username compare is intentionally simple (trim + case-insensitive) —
+ * it is an identifier, not a secret; the password comparison above stays
+ * timing-safe and is the actual credential.
+ */
+export function verifyConsoleIdentity(
+  presentedUsername: string,
+  presentedPassword: string,
+  configuredUsername: string,
+  configuredPassword: string,
+): boolean {
+  const expected = (configuredUsername.trim().length > 0 ? configuredUsername : DEFAULT_CONSOLE_USERNAME).trim().toLowerCase();
+  if (presentedUsername.trim().toLowerCase() !== expected || presentedUsername.trim().length === 0) {
+    return false;
+  }
+  if (presentedPassword.length === 0 || configuredPassword.length === 0) {
+    return false;
+  }
+  return verifyConsolePassword(presentedPassword, configuredPassword);
 }
 
 export function extractSessionCookie(cookieHeader: string | null): string | null {
@@ -101,8 +125,10 @@ export function renderLoginPage(error: string | null = null): string {
   <h1>Email Engine 管理后台</h1>
   ${error === null ? '' : `<div class="err">${error}</div>`}
   <form method="post" action="/console/login">
+    <label for="username">账号</label>
+    <input id="username" name="username" type="text" value="yingda" autocomplete="username" required>
     <label for="password">控制台密码</label>
-    <input id="password" name="password" type="password" autocomplete="current-password" required autofocus>
+    <input id="password" name="password" type="password" autocomplete="current-password" required>
     <button type="submit">登录</button>
   </form>
 </div></body></html>`;
