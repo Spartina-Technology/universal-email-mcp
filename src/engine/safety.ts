@@ -10,7 +10,7 @@ import { EmailMcpError } from '../core/errors.js';
  */
 
 export const UNSUBSCRIBE_LINE_RE =
-  /unsubscribe|opt[- ]?out|reply\s+stop|退订|停止接收|do\s+not\s+contact/i;
+  /unsubscribe|opt[- ]?out|reply\s+stop|退订|停止接收|do\s+not\s+contact|darse\s+de\s+baja|cancelar\s+(?:(?:la|su)\s+)?suscripci[oó]n|no\s+desea(?:r)?\s+recibir\s+(?:m[aá]s|nuevos?\s+(?:mensajes|correos))|dejar\s+de\s+recibir|(?:responda|responder|responde)\s+(?:a\s+este\s+correo\s+)?(?:con\s+)?(?:la\s+palabra\s+)?baja|cancelar\s+(?:(?:a|sua)\s+)?(?:inscri[çc][aã]o|assinatura)|n[ãa]o\s+(?:deseja|quer)\s+receber\s+mais|deixar\s+de\s+receber|(?:responda|responder|responda)\s+(?:a\s+este\s+e-?mail\s+)?(?:com\s+)?(?:a\s+palavra\s+)?(?:cancelar|sair|remover)|remover\s+(?:da|de)\s+(?:lista|mailing)|sair\s+(?:da|de)\s+(?:lista|mailing)/i;
 
 export function normalizeRecipientAddress(address: string): string {
   return address.trim().toLowerCase();
