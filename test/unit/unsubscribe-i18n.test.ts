@@ -21,6 +21,9 @@ describe('outreach unsubscribe line detection', () => {
     expect(() =>
       assertOutreachUnsubscribe('outreach', 'Fabricamos mangueras de baja densidad para duchas.'),
     ).toThrowError(expect.objectContaining({ code: 'UNSUBSCRIBE_LINE_REQUIRED' }));
+    expect(() =>
+      assertOutreachUnsubscribe('outreach', 'Puede cancelar el pedido cuando lo desee.'),
+    ).toThrowError(expect.objectContaining({ code: 'UNSUBSCRIBE_LINE_REQUIRED' }));
   });
 
   it('does not require an unsubscribe line for transactional mail', () => {

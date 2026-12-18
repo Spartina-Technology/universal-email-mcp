@@ -9,8 +9,40 @@ import { EmailMcpError } from '../core/errors.js';
  * NDR bounce-recipient extraction, and outreach unsubscribe-line enforcement.
  */
 
-export const UNSUBSCRIBE_LINE_RE =
-  /unsubscribe|opt[- ]?out|reply\s+stop|退订|停止接收|do\s+not\s+contact|darse\s+de\s+baja|cancelar\s+(?:(?:la|su)\s+)?suscripci[oó]n|no\s+desea(?:r)?\s+recibir\s+(?:m[aá]s|nuevos?\s+(?:mensajes|correos))|dejar\s+de\s+recibir|(?:responda|responder|responde)\s+(?:a\s+este\s+correo\s+)?(?:con\s+)?(?:la\s+palabra\s+)?baja|cancelar\s+(?:(?:a|sua)\s+)?(?:inscri[çc][aã]o|assinatura)|n[ãa]o\s+(?:deseja|quer)\s+receber\s+mais|deixar\s+de\s+receber|(?:responda|responder|responda)\s+(?:a\s+este\s+e-?mail\s+)?(?:com\s+)?(?:a\s+palavra\s+)?(?:cancelar|sair|remover)|remover\s+(?:da|de)\s+(?:lista|mailing)|sair\s+(?:da|de)\s+(?:lista|mailing)/i;
+/**
+ * Accepted unsubscribe / opt-out markers. Every alternative is an explicit
+ * stop-mailing/stop-contact instruction; ordinary words such as "baja" or
+ * "cancelar" alone are not sufficient.
+ */
+export const UNSUBSCRIBE_LINE_RE = new RegExp(
+  [
+    'unsubscribe',
+    'opt[- ]?out',
+    'reply\\s+stop',
+    'do\\s+not\\s+contact',
+    '退订',
+    '停止接收',
+    // Spanish
+    'darse\\s+de\\s+baja',
+    'cancelar\\s+(?:(?:la|su)\\s+)?suscripci[óo]n',
+    'no\\s+(?:desea(?:r)?|recibir)\\s+(?:recibir\\s+)?m[áa]s\\s+(?:correos?|mensajes|e-?mails?)',
+    'no\\s+desea(?:r)?\\s+recibir\\s+nuevos?\\s+(?:mensajes|correos)',
+    'dejar\\s+de\\s+recibir',
+    'dej(?:aremos|en|ad|ar|e)\\s+de\\s+contactar',
+    '(?:responda|responder|responde)\\s+(?:a\\s+este\\s+correo\\s+)?(?:con\\s+)?(?:la\\s+palabra\\s+)?baja',
+    // Portuguese
+    'n[ãa]o\\s+(?:receber|deseja|quer)\\s+(?:receber\\s+)?mais',
+    'cancelar\\s+(?:(?:a|sua)\\s+)?(?:inscri[çc][aã]o|assinatura)',
+    'cancelar\\s+(?:o\\s+)?recebimento',
+    'deixar\\s+de\\s+receber',
+    'deixaremos\\s+de\\s+entrar\\s+em\\s+contato',
+    'descadastr',
+    '(?:responda|responder)\\s+(?:a\\s+este\\s+e-?mail\\s+)?(?:com\\s+)?(?:a\\s+palavra\\s+)?(?:cancelar|sair|remover)',
+    'remover\\s+(?:da|de)\\s+(?:lista|mailing)',
+    'sair\\s+(?:da|de)\\s+(?:lista|mailing)',
+  ].join('|'),
+  'i',
+);
 
 export function normalizeRecipientAddress(address: string): string {
   return address.trim().toLowerCase();
