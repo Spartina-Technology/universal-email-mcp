@@ -36,6 +36,11 @@ describe('deploy workflow: production/preview isolation (V0.4.1 P0-01)', () => {
     expect(previewJob).not.toContain("'/email_engine\\1'"); // production derivation
   });
 
+  it('production enables strict sender identity advertisement for the CRM adapter', () => {
+    expect(productionJob).toContain('upsert_env EMAIL_SENDER_IDENTITY_BINDING_ENABLED "true"');
+    expect(previewJob).not.toContain('EMAIL_SENDER_IDENTITY_BINDING_ENABLED');
+  });
+
   it('production job only syncs EMAIL_ENGINE_DB_URL (email_engine), never the preview URL', () => {
     expect(productionJob).toContain('EMAIL_ENGINE_DB_URL');
     expect(productionJob).toContain('/email_engine\\1');
