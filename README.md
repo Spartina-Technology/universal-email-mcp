@@ -144,7 +144,7 @@ This repository deploys exclusively to its dedicated isolated Vercel project (`u
 | :--- | :--- | :--- |
 | **Remote Streamable HTTP MCP** | `https://email.spartina.tech/mcp` | `Authorization: Bearer <EMAIL_ENGINE_API_TOKEN>` **or** OAuth 2.1 (`PKCE S256`) |
 | **REST Control Plane API** | `https://email.spartina.tech/api/v1/*` | `Authorization: Bearer <EMAIL_ENGINE_API_TOKEN>` |
-| **Operator Admin Console** | `https://email.spartina.tech/console/login` | Dedicated console password login (separate from Bearer token) |
+| **Operator Admin Console** | `https://email.spartina.tech/console/login` | Owner identity login: username `yingda` + console password (separate from Bearer tokens). Rotate via `scripts/console-admin-reset.mjs`; optional `CONSOLE_TRUSTED_IPS` enables intranet auto-login |
 | **Health Probe** | `https://email.spartina.tech/api/v1/health` | Unauthenticated liveness probe |
 
 **Codex (`~/.codex/config.toml`):**

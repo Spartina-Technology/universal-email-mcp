@@ -10,14 +10,16 @@ import { handleApiRoute, mapHttpError } from '../src/http/router.js';
 import { renderConsolePage, handleConsoleAction } from '../src/http/console.js';
 import { openApiDocument } from '../src/http/openapi.js';
 import {
+  DEFAULT_CONSOLE_USERNAME,
   createSessionToken,
   extractSessionCookie,
   renderLoginPage,
   sessionClearCookie,
   sessionSetCookie,
-  verifyConsolePassword,
+  verifyConsoleIdentity,
   verifySessionToken,
 } from '../src/http/session.js';
+import { clientIpFromHeaders, isTrustedClientIp, parseTrustedIpList } from '../src/http/trusted-ip.js';
 import { registerAllTools } from '../src/tools/register-all.js';
 import { SERVER_INSTRUCTIONS } from '../src/server.js';
 import { SERVER_NAME, VERSION } from '../src/version.js';
@@ -175,14 +177,21 @@ function checkMcpBodyScopes(auth: McpAuthContext, bodyText: string): string | nu
   return null;
 }
 
-function consoleConfig(request: Request): { secret: string; password: string } | null {
+function consoleConfig(request: Request): {
+  secret: string;
+  password: string;
+  username: string;
+  trustedIps: string[];
+  clientIp: string | null;
+} | null {
   const secret = process.env.CONSOLE_SESSION_SECRET ?? '';
   const password = process.env.CONSOLE_PASSWORD ?? '';
   if (secret.length === 0 || password.length === 0) {
     return null;
   }
-  void request;
-  return { secret, password };
+  const username = process.env.CONSOLE_USERNAME ?? DEFAULT_CONSOLE_USERNAME;
+  const trustedIps = parseTrustedIpList(process.env.CONSOLE_TRUSTED_IPS);
+  return { secret, password, username, trustedIps, clientIp: clientIpFromHeaders(request.headers) };
 }
 
 async function handleConsole(request: Request, runtimeInstance: ServerlessRuntime, path: string): Promise<Response> {
@@ -197,11 +206,13 @@ async function handleConsole(request: Request, runtimeInstance: ServerlessRuntim
 
   if (method === 'POST' && path === '/console/login') {
     const form = new URLSearchParams(await request.text());
+    const username = form.get('username') ?? '';
     const password = form.get('password') ?? '';
-    if (!verifyConsolePassword(password, config.password)) {
-      return htmlResponse(renderLoginPage('密码不正确'), 401);
+    if (!verifyConsoleIdentity(username, password, config.username, config.password)) {
+      // Generic message: do not reveal whether the username or password failed.
+      return htmlResponse(renderLoginPage('账号或密码不正确'), 401);
     }
-    const token = createSessionToken(config.secret);
+    const token = createSessionToken(config.secret, username.trim().toLowerCase());
     return new Response(null, {
       status: 302,
       headers: { location: '/console/overview', 'set-cookie': sessionSetCookie(token) },
@@ -217,6 +228,15 @@ async function handleConsole(request: Request, runtimeInstance: ServerlessRuntim
   const token = extractSessionCookie(request.headers.get('cookie'));
   const claims = token === null ? null : verifySessionToken(config.secret, token);
   if (claims === null) {
+    // Trusted-network convenience path (Owner intranet): issue a session
+    // without re-entering the password. The list is empty by default, so the
+    // public internet ALWAYS requires the full username + password login.
+    if (method === 'GET' && isTrustedClientIp(config.clientIp, config.trustedIps)) {
+      const trustedToken = createSessionToken(config.secret, DEFAULT_CONSOLE_USERNAME);
+      return htmlResponse(await renderConsolePage(path === '/' ? '/console/overview' : path, runtimeInstance.core, new URL(request.url).searchParams), 200, {
+        'set-cookie': sessionSetCookie(trustedToken),
+      });
+    }
     if (method === 'GET') {
       return htmlResponse(renderLoginPage(null), 200);
     }

@@ -135,7 +135,7 @@ npm test
 | :--- | :--- | :--- |
 | **远程 Streamable HTTP MCP** | `https://email.spartina.tech/mcp` | `Authorization: Bearer <EMAIL_ENGINE_API_TOKEN>` 或 OAuth 2.1（`PKCE S256`） |
 | **REST 控制面 API** | `https://email.spartina.tech/api/v1/*` | `Authorization: Bearer <EMAIL_ENGINE_API_TOKEN>` |
-| **运维管理控制台** | `https://email.spartina.tech/console/login` | 独立控制台密码登录 |
+| **运维管理控制台** | `https://email.spartina.tech/console/login` | Owner 身份登录：账号 `yingda` + 控制台密码（与 Bearer Token 相互独立）。密码通过 `scripts/console-admin-reset.mjs` 由 Owner 自行设置/轮换；可选 `CONSOLE_TRUSTED_IPS` 实现内网免重复登录 |
 | **健康探测** | `https://email.spartina.tech/api/v1/health` | 免鉴权存活检查 |
 
 - **Codex / OpenCode / TRAE-CN**：配置 Streamable HTTP 指向 `https://email.spartina.tech/mcp` 并附带 `Authorization: Bearer <EMAIL_ENGINE_API_TOKEN>` 请求头即可。

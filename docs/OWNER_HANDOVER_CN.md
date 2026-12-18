@@ -15,7 +15,7 @@
 | **固定生产域** | ✅ | **https://spartina-tech.vercel.app**（自动指向最新 production 部署，无需再追随机 URL） |
 | Remote MCP | ✅ | `https://spartina-tech.vercel.app/mcp`，Bearer `EMAIL_ENGINE_API_TOKEN`，27 个工具 |
 | REST API | ✅ | `https://spartina-tech.vercel.app/api/v1/*`（Bearer） |
-| Console | ✅ | https://spartina-tech.vercel.app/console/login（密码 = `engine-runtime-secrets.txt` 的 CONSOLE_PASSWORD） |
+| Console | ✅ | https://email.spartina.tech/console/login（账号 `yingda`；密码由 Owner 运行 `scripts/console-admin-reset.mjs` 自行设置/轮换，Agent 不生成、不知晓） |
 | 真实邮箱账号 | ✅ 已注册 | `jinhong-sales`（jinhong 项目，netease-enterprise 预设） |
 | **网易 IMAP** | ✅ **认证成功** | runner 直连 LOGIN OK；真实文件夹/收发件/搜索/正文/附件/线程全部可读 |
 | **网易 SMTP** | ✅ **认证成功** | TLS 465 + AUTH；V0.4.4 已完成 3 封受控真实发送（250 Accepted + Sent 文件夹复核） |
