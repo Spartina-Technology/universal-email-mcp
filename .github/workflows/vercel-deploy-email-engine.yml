@@ -511,6 +511,8 @@ jobs:
           upsert_env EMAIL_JINHONG_ADDRESS "jinhong.sales@spartina.tech"
           upsert_env EMAIL_JINHONG_CLIENT_PASSWORD "$EMAIL_JINHONG_CLIENT_PASSWORD"
           upsert_env EMAIL_ENGINE_REGION "$REGION"
+          # PR #58/#60 CRM adapter requires bound-sender capability; enforcement remains fail-closed.
+          upsert_env EMAIL_SENDER_IDENTITY_BINDING_ENABLED "true"
           # P0-02：仅当 Owner 显式勾选 enable_production_send 才注入；否则主动删除
           if [ "${ENABLE_PRODUCTION_SEND:-false}" == "true" ]; then
             upsert_env EMAIL_ENABLE_SEND "true"
