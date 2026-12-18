@@ -9,8 +9,34 @@ import { EmailMcpError } from '../core/errors.js';
  * NDR bounce-recipient extraction, and outreach unsubscribe-line enforcement.
  */
 
-export const UNSUBSCRIBE_LINE_RE =
-  /unsubscribe|opt[- ]?out|reply\s+stop|退订|停止接收|do\s+not\s+contact/i;
+/**
+ * Accepted unsubscribe / opt-out markers. English and Chinese phrasings plus
+ * the Spanish and Portuguese opt-out statements used by real outreach
+ * templates. Matching stays conservative: every alternative is an explicit
+ * "stop sending me mail / stop contacting me" statement. Marketing footers
+ * keep passing through the English 'unsubscribe' branch they always include.
+ */
+export const UNSUBSCRIBE_LINE_RE = new RegExp(
+  [
+    'unsubscribe',
+    'opt[- ]?out',
+    'reply\\s+stop',
+    'do\\s+not\\s+contact',
+    '退订',
+    '停止接收',
+    // Spanish: darse de baja / cancelar la suscripción / explicit stop-mailing statements
+    'darse\\s+de\\s+baja',
+    'cancelar\\s+(?:la\\s+)?suscripci[óo]n',
+    'no\\s+recibir\\s+m[áa]s\\s+(?:correos?|mensajes|e-?mails)',
+    'dej(?:aremos|en|ad|ar|e)\\s+de\\s+contactar',
+    // Portuguese: não receber mais / cancelar recebimento / descadastrar
+    'n[ãa]o\\s+receber\\s+mais',
+    'deixaremos\\s+de\\s+entrar\\s+em\\s+contato',
+    'cancelar\\s+(?:o\\s+)?recebimento',
+    'descadastr',
+  ].join('|'),
+  'i',
+);
 
 export function normalizeRecipientAddress(address: string): string {
   return address.trim().toLowerCase();
