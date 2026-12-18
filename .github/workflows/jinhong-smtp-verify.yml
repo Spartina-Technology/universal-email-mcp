@@ -1,0 +1,43 @@
+name: jinhong-smtp-verify
+on:
+  workflow_dispatch:
+permissions: {}
+jobs:
+  verify:
+    runs-on: ubuntu-latest
+    timeout-minutes: 8
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+      - run: npm ci --no-audit --no-fund
+      - name: SMTP verify without sending
+        env:
+          EMAIL_JINHONG_CLIENT_PASSWORD: ${{ secrets.EMAIL_JINHONG_CLIENT_PASSWORD }}
+          EMAIL_JINHONG_SALES_02_CLIENT_PASSWORD: ${{ secrets.EMAIL_JINHONG_SALES_02_CLIENT_PASSWORD }}
+          EMAIL_JINHONG_SALES_03_CLIENT_PASSWORD: ${{ secrets.EMAIL_JINHONG_SALES_03_CLIENT_PASSWORD }}
+          EMAIL_JINHONG_SALES_04_CLIENT_PASSWORD: ${{ secrets.EMAIL_JINHONG_SALES_04_CLIENT_PASSWORD }}
+          EMAIL_JINHONG_SALES_05_CLIENT_PASSWORD: ${{ secrets.EMAIL_JINHONG_SALES_05_CLIENT_PASSWORD }}
+        run: |
+          node --input-type=module <<'JS'
+          import nodemailer from 'nodemailer';
+          const accounts = [
+            ['jinhong-sales-01','jinhong.sales@spartina.tech',process.env.EMAIL_JINHONG_CLIENT_PASSWORD],
+            ['jinhong-sales-02','jinhong.sales02@spartina.tech',process.env.EMAIL_JINHONG_SALES_02_CLIENT_PASSWORD],
+            ['jinhong-sales-03','jinhong.sales03@spartina.tech',process.env.EMAIL_JINHONG_SALES_03_CLIENT_PASSWORD],
+            ['jinhong-sales-04','jinhong.sales04@spartina.tech',process.env.EMAIL_JINHONG_SALES_04_CLIENT_PASSWORD],
+            ['jinhong-sales-05','jinhong.sales05@spartina.tech',process.env.EMAIL_JINHONG_SALES_05_CLIENT_PASSWORD],
+          ];
+          let failed=0;
+          for (const [id,user,pass] of accounts) {
+            if (!pass) { console.log(JSON.stringify({account:id,smtp:'MISSING_SECRET'})); failed++; continue; }
+            const t=Date.now();
+            const transporter=nodemailer.createTransport({host:'smtp.qiye.163.com',port:465,secure:true,auth:{user,pass},connectionTimeout:20000,greetingTimeout:20000,socketTimeout:25000});
+            try { await transporter.verify(); console.log(JSON.stringify({account:id,email:user,smtp:'PASS',elapsedMs:Date.now()-t,mailSent:false})); }
+            catch(e) { failed++; console.log(JSON.stringify({account:id,email:user,smtp:'FAIL',code:e.code||null,responseCode:e.responseCode||null,response:String(e.response||e.message||'').replace(/(token|password|auth)[^\s]*/ig,'$1=<redacted>').slice(0,350),elapsedMs:Date.now()-t})); }
+            finally { transporter.close(); }
+          }
+          if (failed) process.exitCode=1;
+          JS
