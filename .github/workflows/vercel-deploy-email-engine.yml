@@ -325,7 +325,7 @@ jobs:
           code=$(curl -s -o /tmp/sys.json -w '%{http_code}' --max-time 60 \
             -H "Authorization: Bearer ${API_TOKEN}" "${url}/api/v1/system/health")
           [[ "$code" == "200" ]] || { echo "::error::system/health HTTP ${code}"; head -c 400 /tmp/sys.json; exit 1; }
-          jq -e '.database | startswith("email_engine_preview")' /tmp/sys.json > /dev/null \
+          jq -e '.database | split("@")[0] == "email_engine_preview"' /tmp/sys.json > /dev/null \
             || { echo "::error::隔离证据失败：preview 未使用 email_engine_preview"; cat /tmp/sys.json; exit 1; }
           jq -e '.policy.global_send_enabled == false' /tmp/sys.json > /dev/null \
             || { echo "::error::禁发证据失败：preview global_send_enabled != false"; cat /tmp/sys.json; exit 1; }

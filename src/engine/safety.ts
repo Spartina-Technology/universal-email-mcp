@@ -10,11 +10,9 @@ import { EmailMcpError } from '../core/errors.js';
  */
 
 /**
- * Accepted unsubscribe / opt-out markers. English and Chinese phrasings plus
- * the Spanish and Portuguese opt-out statements used by real outreach
- * templates. Matching stays conservative: every alternative is an explicit
- * "stop sending me mail / stop contacting me" statement. Marketing footers
- * keep passing through the English 'unsubscribe' branch they always include.
+ * Accepted unsubscribe / opt-out markers. Every alternative is an explicit
+ * stop-mailing/stop-contact instruction; ordinary words such as "baja" or
+ * "cancelar" alone are not sufficient.
  */
 export const UNSUBSCRIBE_LINE_RE = new RegExp(
   [
@@ -24,16 +22,24 @@ export const UNSUBSCRIBE_LINE_RE = new RegExp(
     'do\\s+not\\s+contact',
     '退订',
     '停止接收',
-    // Spanish: darse de baja / cancelar la suscripción / explicit stop-mailing statements
+    // Spanish
     'darse\\s+de\\s+baja',
-    'cancelar\\s+(?:la\\s+)?suscripci[óo]n',
-    'no\\s+recibir\\s+m[áa]s\\s+(?:correos?|mensajes|e-?mails)',
+    'cancelar\\s+(?:(?:la|su)\\s+)?suscripci[óo]n',
+    'no\\s+(?:desea(?:r)?|recibir)\\s+(?:recibir\\s+)?m[áa]s\\s+(?:correos?|mensajes|e-?mails?)',
+    'no\\s+desea(?:r)?\\s+recibir\\s+nuevos?\\s+(?:mensajes|correos)',
+    'dejar\\s+de\\s+recibir',
     'dej(?:aremos|en|ad|ar|e)\\s+de\\s+contactar',
-    // Portuguese: não receber mais / cancelar recebimento / descadastrar
-    'n[ãa]o\\s+receber\\s+mais',
-    'deixaremos\\s+de\\s+entrar\\s+em\\s+contato',
+    '(?:responda|responder|responde)\\s+(?:a\\s+este\\s+correo\\s+)?(?:con\\s+)?(?:la\\s+palabra\\s+)?baja',
+    // Portuguese
+    'n[ãa]o\\s+(?:receber|deseja|quer)\\s+(?:receber\\s+)?mais',
+    'cancelar\\s+(?:(?:a|sua)\\s+)?(?:inscri[çc][aã]o|assinatura)',
     'cancelar\\s+(?:o\\s+)?recebimento',
+    'deixar\\s+de\\s+receber',
+    'deixaremos\\s+de\\s+entrar\\s+em\\s+contato',
     'descadastr',
+    '(?:responda|responder)\\s+(?:a\\s+este\\s+e-?mail\\s+)?(?:com\\s+)?(?:a\\s+palavra\\s+)?(?:cancelar|sair|remover)',
+    'remover\\s+(?:da|de)\\s+(?:lista|mailing)',
+    'sair\\s+(?:da|de)\\s+(?:lista|mailing)',
   ].join('|'),
   'i',
 );

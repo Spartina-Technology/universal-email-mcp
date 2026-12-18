@@ -131,6 +131,8 @@ describe('deploy workflow: hardening (V0.4.1 P0-04)', () => {
 
   it('deep smoke test asserts DB isolation, send-disabled, MCP initialize and exactly 27 tools', () => {
     expect(previewJob).toContain('email_engine_preview');
+    expect(previewJob).toContain('.database | split("@")[0] == "email_engine_preview"');
+    expect(previewJob).not.toContain("jq -e '.database == \"email_engine_preview\"'");
     expect(previewJob).toContain('.policy.global_send_enabled == false');
     expect(previewJob).toContain('.result.tools | length');
     expect(previewJob).toContain('"27"');
