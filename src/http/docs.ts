@@ -14,7 +14,10 @@ import type { RouteResult } from '../auth/oauth-routes.js';
  * Security: strict whitelist only. No path traversal, no directory listing;
  * any other name yields null (caller maps that to a 404).
  */
-export const PUBLIC_DOC_NAMES: readonly string[] = ['CHATGPT_SETUP_CN.md'];
+export const PUBLIC_DOC_NAMES: readonly string[] = [
+  'CHATGPT_SETUP_CN.md',
+  'JINHONG_INTEGRATION_CONTRACT_CN.md',
+];
 
 function loadDoc(name: string): string | null {
   for (const base of [join(process.cwd(), 'docs'), join(process.cwd(), '..', 'docs')]) {

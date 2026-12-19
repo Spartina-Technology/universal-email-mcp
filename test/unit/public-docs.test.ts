@@ -22,6 +22,13 @@ describe('public documentation pages', () => {
     expect(PUBLIC_DOC_NAMES).toContain('CHATGPT_SETUP_CN.md');
   });
 
+  it('exposes the Jinhong integration contract in the whitelist', () => {
+    expect(PUBLIC_DOC_NAMES).toContain('JINHONG_INTEGRATION_CONTRACT_CN.md');
+    const page = renderDocPage('JINHONG_INTEGRATION_CONTRACT_CN.md');
+    expect(page?.status).toBe(200);
+    expect(String(page?.body)).toContain('jinhong-sales-01');
+  });
+
   it('returns null for unknown names, traversal and non-whitelisted repo files', () => {
     expect(renderDocPage('ARCHITECTURE.md')).toBeNull();
     expect(renderDocPage('UNKNOWN.md')).toBeNull();
