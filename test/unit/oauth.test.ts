@@ -22,7 +22,7 @@ import {
   resolveConsentMode,
 } from '../../src/auth/oauth-routes.js';
 import { authenticateMcpRequest, checkToolCallScope } from '../../src/auth/mcp-auth.js';
-import { READ_SCOPES, TOOL_REQUIRED_SCOPE } from '../../src/auth/scopes.js';
+import { ALL_SCOPES, READ_SCOPES, TOOL_REQUIRED_SCOPE } from '../../src/auth/scopes.js';
 
 /**
  * V0.5 — OAuth 2.1 authorization server protocol tests (SQLite dialect).
@@ -519,5 +519,104 @@ describe('consent mode resolution (production red line: passwordless can never b
     expect(result.status).toBe(401);
     expect(result.headers?.location).toBeUndefined();
     expect(result.body).toContain('密码不正确');
+  });
+});
+
+describe('write scopes: explicit owner opt-in on the consent page', () => {
+  let clientId = '';
+  const redirectUri = 'https://chatgpt.example/callback-write';
+  const writeScopes = ALL_SCOPES.filter((s) => !s.endsWith(':read'));
+
+  it('renders write scopes on the consent page UNCHECKED (default stays read-only)', async () => {
+    const reg = await handleDynamicClientRegistration(deps(), {
+      client_name: 'ChatGPT',
+      redirect_uris: [redirectUri],
+    });
+    expect(reg.status).toBe(201);
+    clientId = String((JSON.parse(reg.body ?? '{}') as Record<string, unknown>).client_id);
+
+    const { challenge } = pkcePair();
+    const query = new URLSearchParams({
+      response_type: 'code', client_id: clientId, redirect_uri: redirectUri,
+      scope: READ_SCOPES.join(' '), state: 'optin', code_challenge: challenge,
+      code_challenge_method: 'S256', resource: ORIGIN,
+    });
+    const page = await handleAuthorizeGet(deps(), query);
+    expect(page.status).toBe(200);
+    const body = String(page.body);
+    // requested read scopes are pre-checked
+    for (const s of READ_SCOPES) {
+      expect(body).toContain(`value="${s}" checked`);
+    }
+    // every write scope is OFFERED for opt-in but NOT pre-checked
+    for (const s of writeScopes) {
+      expect(body).toContain(`value="${s}"`);
+      expect(body).not.toContain(`value="${s}" checked`);
+    }
+  });
+
+  it('token carries a write scope ONLY when the owner explicitly checks it', async () => {
+    expect(clientId).not.toBe('');
+    const { verifier, challenge } = pkcePair();
+    const form = new URLSearchParams({
+      response_type: 'code', client_id: clientId, redirect_uri: redirectUri,
+      scope: READ_SCOPES.join(' '), state: 'optin-send', code_challenge: challenge,
+      code_challenge_method: 'S256', resource: ORIGIN, password: CONSOLE_PASSWORD,
+    });
+    // one explicit checkbox for the send scope (as the rendered form emits it)
+    form.append('scope', 'email:messages:send');
+    const result = await handleAuthorizePost(deps(), form);
+    expect(result.status).toBe(302);
+    const code = new URL(result.headers?.location ?? '').searchParams.get('code') ?? '';
+    expect(code.startsWith('eamcp_ac_')).toBe(true);
+
+    const token = await handleTokenPost(deps(), {
+      grant_type: 'authorization_code', code, redirect_uri: redirectUri,
+      client_id: clientId, code_verifier: verifier, resource: ORIGIN,
+    });
+    expect(token.status).toBe(200);
+    const body = JSON.parse(token.body ?? '{}') as Record<string, unknown>;
+    expect(String(body.scope)).toContain('email:messages:send');
+  });
+
+  it('never grants write scopes when their checkboxes are left unchecked', async () => {
+    const { verifier, challenge } = pkcePair();
+    const form = new URLSearchParams({
+      response_type: 'code', client_id: clientId, redirect_uri: redirectUri,
+      scope: READ_SCOPES.join(' '), state: 'optin-ro', code_challenge: challenge,
+      code_challenge_method: 'S256', resource: ORIGIN, password: CONSOLE_PASSWORD,
+      // no write-scope checkbox at all
+    });
+    const result = await handleAuthorizePost(deps(), form);
+    expect(result.status).toBe(302);
+    const code = new URL(result.headers?.location ?? '').searchParams.get('code') ?? '';
+    const token = await handleTokenPost(deps(), {
+      grant_type: 'authorization_code', code, redirect_uri: redirectUri,
+      client_id: clientId, code_verifier: verifier, resource: ORIGIN,
+    });
+    expect(token.status).toBe(200);
+    const granted = String((JSON.parse(token.body ?? '{}') as Record<string, unknown>).scope).split(/\s+/);
+    for (const s of writeScopes) {
+      expect(granted).not.toContain(s);
+    }
+    for (const s of READ_SCOPES) {
+      expect(granted).toContain(s);
+    }
+  });
+
+  it('a wrong password keeps the re-rendered page write-scopes-unchecked', async () => {
+    const { challenge } = pkcePair();
+    const form = new URLSearchParams({
+      response_type: 'code', client_id: clientId, redirect_uri: redirectUri,
+      scope: READ_SCOPES.join(' '), state: 'optin-fail', code_challenge: challenge,
+      code_challenge_method: 'S256', resource: ORIGIN, password: 'wrong',
+    });
+    form.append('scope', 'email:messages:send');
+    const result = await handleAuthorizePost(deps(), form);
+    expect(result.status).toBe(401);
+    const body = String(result.body);
+    expect(body).toContain('密码不正确');
+    expect(body).toContain('value="email:messages:send"');
+    expect(body).not.toContain('value="email:messages:send" checked');
   });
 });

@@ -7,7 +7,10 @@
 | 环境 | MCP Server URL | 说明 |
 | --- | --- | --- |
 | **Preview（协议验收，建议先用这个）** | `https://email-preview-spartina-tech.vercel.app/mcp` | **固定域名（只需配置一次）**，每次 preview 部署 READY 后由 workflow 自动 re-alias 到最新部署；独立测试库 `email_engine_preview`，**无真实邮箱凭证、禁发**；含合成测试账号 `demo-a` 与 GET /mcp 405 修复 |
-| Production（正式） | `https://spartina-tech.vercel.app/mcp` | V0.4.4 生产引擎（真实邮箱，全局禁发） |
+| Production（正式） | `https://email.spartina.tech/mcp` | V0.4 生产引擎（真实邮箱，全局禁发，商业发送策略生效中） |
+
+> 正式接入地址为固定企业域名 `https://email.spartina.tech`（MCP：`/mcp`，
+> 本文档：`/docs/CHATGPT_SETUP_CN.md`，OAuth 发现：`/.well-known/oauth-authorization-server`）。
 
 > 固定域名由部署 workflow 维护（deploy 日志输出 `FIXED_ALIAS_ASSIGNED=…`），
 > Owner 不再需要追每次部署的随机子域。
@@ -104,7 +107,7 @@
 
 ## 切换到 Production（验收通过后）
 
-1. 同样入口 "Create app"，MCP server URL 改为 `https://spartina-tech.vercel.app/mcp`。
+1. 同样入口 "Create app"，MCP server URL 改为 `https://email.spartina.tech/mcp`。
 2. 授权页同样出现；授权后即连接生产引擎（真实邮箱，只读 scope）。
 3. 旧的 Preview 应用可在 Settings → Plugins 删除。
 
