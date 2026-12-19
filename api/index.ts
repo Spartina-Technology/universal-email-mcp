@@ -8,6 +8,7 @@ import {
 } from '../src/runtime/serverless.js';
 import { handleApiRoute, mapHttpError } from '../src/http/router.js';
 import { renderConsolePage, handleConsoleAction } from '../src/http/console.js';
+import { renderDocPage } from '../src/http/docs.js';
 import { openApiDocument } from '../src/http/openapi.js';
 import {
   DEFAULT_CONSOLE_USERNAME,
@@ -286,6 +287,18 @@ export default async function handler(request: Request): Promise<Response> {
       },
       200,
     );
+  }
+
+  // Public documentation pages (/docs/<NAME>.md) — strict whitelist, no DB
+  // needed, served before runtime bootstrap. The ChatGPT setup guide is
+  // referenced by the OAuth service_documentation metadata and must not 404.
+  if (path.startsWith('/docs/') && method === 'GET') {
+    const docName = decodeURIComponent(path.slice('/docs/'.length));
+    const docPage = renderDocPage(docName);
+    if (docPage === null) {
+      return jsonResponse({ error: { code: 'NOT_FOUND', message: 'unknown documentation page' } }, 404);
+    }
+    return htmlResponse(docPage.body ?? '', docPage.status, docPage.headers);
   }
 
   let runtimeInstance: ServerlessRuntime;

@@ -9,6 +9,7 @@ import {
 } from './oauth-crypto.js';
 import {
   ADVERTISED_SCOPES,
+  ALL_SCOPES,
   SCOPE_DESCRIPTIONS,
   grantableScopes,
   parseScopeString,
@@ -241,13 +242,32 @@ function parseAuthorizeQuery(query: URLSearchParams): AuthorizeQuery {
   };
 }
 
-function renderConsentPage(params: AuthorizeQuery, clientName: string, scopes: string[], error: string | null, consentMode: 'password' | 'open' = 'password'): string {
+/**
+ * Write scopes that are NOT part of the requested/granted set — offered on
+ * the consent page as explicit opt-in checkboxes (never pre-checked).
+ */
+function writeOptInScopes(grantedOrRequested: string[]): string[] {
+  return ALL_SCOPES.filter((s) => !s.endsWith(':read') && !grantedOrRequested.includes(s));
+}
+
+function renderConsentPage(params: AuthorizeQuery, clientName: string, scopes: string[], additionalScopes: string[], error: string | null, consentMode: 'password' | 'open' = 'password'): string {
   const scopeRows = scopes
     .map(
       (s) =>
         `<li><label class="scopel ${s.endsWith(':read') ? 'is-read' : 'is-write'}"><input type="checkbox" name="scope" value="${s}" checked> <code>${s}</code> — ${SCOPE_DESCRIPTIONS[s] ?? ''}</label></li>`,
     )
     .join('\n');
+  // Write scopes the client did not request: the owner MAY grant them by
+  // checking the box, but the default stays read-only (never pre-checked).
+  const additionalRows = additionalScopes
+    .map(
+      (s) =>
+        `<li><label class="scopel is-write"><input type="checkbox" name="scope" value="${s}"> <code>${s}</code> — ${SCOPE_DESCRIPTIONS[s] ?? ''}</label></li>`,
+    )
+    .join('\n');
+  const additionalBlock = additionalScopes.length === 0
+    ? ''
+    : `<p class="optin-head">可选写入权限（默认不授予，如需启用请手动勾选）：</p><ul>${additionalRows}</ul>`;
   const hidden = [
     ['response_type', params.response_type.length > 0 ? params.response_type : 'code'],
     ['client_id', params.client_id],
@@ -274,6 +294,7 @@ function renderConsentPage(params: AuthorizeQuery, clientName: string, scopes: s
   li { margin: 6px 0; }
   .scopel { display: block; background: #f6f8fb; border: 1px solid #e2e8f1; border-radius: 6px; padding: 8px 10px; }
   .scopel.is-write { background: #fff7ec; border-color: #f2d9b0; }
+  .optin-head { color: #5b6472; font-size: 12px; margin: 4px 0 0; }
   code { font-size: 12px; color: #10233f; }
   input[type="password"] { width: 100%; padding: 9px 10px; margin: 4px 0 14px; border: 1px solid #c8d2e0; border-radius: 6px; box-sizing: border-box; }
   button { width: 100%; padding: 9px; background: #10233f; color: #fff; border: 0; border-radius: 6px; font-size: 14px; cursor: pointer; }
@@ -288,6 +309,7 @@ function renderConsentPage(params: AuthorizeQuery, clientName: string, scopes: s
   <form method="post" action="/oauth/authorize">
     ${hidden}
     <ul>${scopeRows}</ul>
+    ${additionalBlock}
     ${consentMode === 'open'
       ? ''
       : `<label for="password">控制台密码（Owner 确认）</label>
@@ -319,7 +341,7 @@ export async function handleAuthorizeGet(deps: OAuthRouteDeps, query: URLSearchP
   return {
     status: 200,
     headers: { 'content-type': 'text/html; charset=utf-8', 'cache-control': 'no-store' },
-    body: renderConsentPage(params, client.client_name, scopes, null, deps.consentMode ?? 'password'),
+    body: renderConsentPage(params, client.client_name, scopes, writeOptInScopes(scopes), null, deps.consentMode ?? 'password'),
   };
 }
 
@@ -408,7 +430,7 @@ export async function handleAuthorizePost(deps: OAuthRouteDeps, form: URLSearchP
       return {
         status: 401,
         headers: { 'content-type': 'text/html; charset=utf-8' },
-        body: renderConsentPage(params, client.client_name, scopes, '密码不正确'),
+        body: renderConsentPage(params, client.client_name, scopes, writeOptInScopes(scopes), '密码不正确'),
       };
     }
   }
@@ -427,7 +449,7 @@ export async function handleAuthorizePost(deps: OAuthRouteDeps, form: URLSearchP
     return {
       status: 400,
       headers: { 'content-type': 'text/html; charset=utf-8' },
-      body: renderConsentPage(params, client.client_name, scopes, '至少选择一项权限'),
+      body: renderConsentPage(params, client.client_name, scopes, writeOptInScopes(scopes), '至少选择一项权限'),
     };
   }
 

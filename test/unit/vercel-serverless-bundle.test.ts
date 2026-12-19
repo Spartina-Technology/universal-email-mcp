@@ -68,5 +68,14 @@ describe('Vercel serverless bundle configuration and handler loading', () => {
     const healthText = await healthResponse.text();
     expect(healthText).not.toContain('BUNDLE_LOAD_FAILED');
     expect([200, 503]).toContain(healthResponse.status);
+
+    // Public docs route: the ChatGPT setup guide (referenced by the OAuth
+    // service_documentation metadata) must resolve, not 404.
+    const docsResponse = await handler(new Request('https://preview.local/docs/CHATGPT_SETUP_CN.md'));
+    expect(docsResponse.status).toBe(200);
+    expect(docsResponse.headers.get('content-type') ?? '').toContain('text/html');
+    const docsText = await docsResponse.text();
+    expect(docsText).toContain('ChatGPT');
+    expect(docsText).not.toContain('BUNDLE_LOAD_FAILED');
   });
 });
