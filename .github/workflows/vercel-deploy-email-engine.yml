@@ -337,27 +337,38 @@ jobs:
           jq -e '.policy.global_send_enabled == false' /tmp/sys.json > /dev/null \
             || { echo "::error::禁发证据失败：preview global_send_enabled != false"; cat /tmp/sys.json; exit 1; }
           echo "2) DB isolation OK ($(jq -r .database /tmp/sys.json)), send disabled OK"
-          # 3) MCP initialize
-          code=$(curl "${ROPT[@]}" -s --max-time 60 --retry 2 --retry-all-errors -w '%{http_code}' -X POST "${url}/mcp" \
-            -H "Authorization: Bearer ${API_TOKEN}" \
-            -H 'content-type: application/json' \
-            -H 'accept: application/json, text/event-stream' \
-            -d '{"jsonrpc":"2.0","id":1,"method":"initialize","params":{"protocolVersion":"2025-03-26","capabilities":{},"clientInfo":{"name":"deploy-smoke","version":"0.0.0"}}}' \
-            -o /tmp/init.json) || true
-          [[ "$code" == "200" ]] || { echo "::error::MCP initialize HTTP ${code}"; exit 1; }
-          jq -e '.result.serverInfo.name == "universal-email-mcp"' /tmp/init.json > /dev/null \
-            || { echo "::error::MCP initialize 失败"; cat /tmp/init.json; exit 1; }
+          # 3) MCP initialize（新部署边缘路由存在传播延迟：serverInfo 不符时重试）
+          init_ok=''
+          for i in $(seq 1 10); do
+            code=$(curl "${ROPT[@]}" -s --max-time 60 --retry 2 --retry-all-errors -w '%{http_code}' -X POST "${url}/mcp" \
+              -H "Authorization: Bearer ${API_TOKEN}" \
+              -H 'content-type: application/json' \
+              -H 'accept: application/json' \
+              -d '{"jsonrpc":"2.0","id":1,"method":"initialize","params":{"protocolVersion":"2025-03-26","capabilities":{},"clientInfo":{"name":"deploy-smoke","version":"0.0.0"}}}' \
+              -o /tmp/init.json) || true
+            if [[ "$code" == "200" ]] && jq -e '.result.serverInfo.name == "universal-email-mcp"' /tmp/init.json > /dev/null 2>&1; then
+              init_ok=1; break
+            fi
+            echo "init attempt $i: HTTP ${code} $(head -c 80 /tmp/init.json 2>/dev/null)"
+            sleep 15
+          done
+          [[ -n "$init_ok" ]] || { echo "::error::MCP initialize 失败"; cat /tmp/init.json 2>/dev/null; exit 1; }
           echo "3) MCP initialize OK"
-          # 4) tools/list 必须返回全部 27 个真实注册工具
-          code=$(curl "${ROPT[@]}" -s --max-time 60 --retry 2 --retry-all-errors -w '%{http_code}' -X POST "${url}/mcp" \
-            -H "Authorization: Bearer ${API_TOKEN}" \
-            -H 'content-type: application/json' \
-            -H 'accept: application/json, text/event-stream' \
-            -d '{"jsonrpc":"2.0","id":2,"method":"tools/list"}' \
-            -o /tmp/tools.json) || true
-          [[ "$code" == "200" ]] || { echo "::error::MCP tools/list HTTP ${code}"; exit 1; }
-          count=$(jq '.result.tools | length' /tmp/tools.json)
-          [[ "$count" == "27" ]] || { echo "::error::tools/list 返回 ${count} 个工具（应为 27）"; cat /tmp/tools.json; exit 1; }
+          # 4) tools/list 必须返回全部 27 个真实注册工具（同样容忍边缘传播延迟）
+          tools_ok=''
+          for i in $(seq 1 10); do
+            code=$(curl "${ROPT[@]}" -s --max-time 60 --retry 2 --retry-all-errors -w '%{http_code}' -X POST "${url}/mcp" \
+              -H "Authorization: Bearer ${API_TOKEN}" \
+              -H 'content-type: application/json' \
+              -H 'accept: application/json' \
+              -d '{"jsonrpc":"2.0","id":2,"method":"tools/list"}' \
+              -o /tmp/tools.json) || true
+            count=$(jq '.result.tools | length' /tmp/tools.json 2>/dev/null || echo 0)
+            if [[ "$code" == "200" ]] && [[ "$count" == "27" ]]; then tools_ok=1; break; fi
+            echo "tools attempt $i: HTTP ${code} count=${count}"
+            sleep 15
+          done
+          [[ -n "$tools_ok" ]] || { echo "::error::tools/list 失败（最后 count=${count}）"; cat /tmp/tools.json 2>/dev/null; exit 1; }
           jq -r '.result.tools[].name' /tmp/tools.json | sed 's/^/   - /'
           echo "4) MCP tools/list OK (27 tools)"
           # 5) 真实 MCP 客户端会话（@modelcontextprotocol/sdk）：完整握手 + 工具调用
