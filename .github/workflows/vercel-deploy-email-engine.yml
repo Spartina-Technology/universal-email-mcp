@@ -339,7 +339,7 @@ jobs:
           echo "2) DB isolation OK ($(jq -r .database /tmp/sys.json)), send disabled OK"
           # 3) MCP initialize（新部署边缘路由存在传播延迟：serverInfo 不符时重试）
           init_ok=''
-          for i in $(seq 1 10); do
+          for i in $(seq 1 20); do
             code=$(curl "${ROPT[@]}" -s --max-time 60 --retry 2 --retry-all-errors -w '%{http_code}' -X POST "${url}/mcp" \
               -H "Authorization: Bearer ${API_TOKEN}" \
               -H 'content-type: application/json' \
@@ -350,13 +350,13 @@ jobs:
               init_ok=1; break
             fi
             echo "init attempt $i: HTTP ${code} $(head -c 80 /tmp/init.json 2>/dev/null)"
-            sleep 15
+            sleep 30
           done
           [[ -n "$init_ok" ]] || { echo "::error::MCP initialize 失败"; cat /tmp/init.json 2>/dev/null; exit 1; }
           echo "3) MCP initialize OK"
           # 4) tools/list 必须返回全部 27 个真实注册工具（同样容忍边缘传播延迟）
           tools_ok=''
-          for i in $(seq 1 10); do
+          for i in $(seq 1 20); do
             code=$(curl "${ROPT[@]}" -s --max-time 60 --retry 2 --retry-all-errors -w '%{http_code}' -X POST "${url}/mcp" \
               -H "Authorization: Bearer ${API_TOKEN}" \
               -H 'content-type: application/json' \
@@ -366,7 +366,7 @@ jobs:
             count=$(jq '.result.tools | length' /tmp/tools.json 2>/dev/null || echo 0)
             if [[ "$code" == "200" ]] && [[ "$count" == "27" ]]; then tools_ok=1; break; fi
             echo "tools attempt $i: HTTP ${code} count=${count}"
-            sleep 15
+            sleep 30
           done
           [[ -n "$tools_ok" ]] || { echo "::error::tools/list 失败（最后 count=${count}）"; cat /tmp/tools.json 2>/dev/null; exit 1; }
           jq -r '.result.tools[].name' /tmp/tools.json | sed 's/^/   - /'
