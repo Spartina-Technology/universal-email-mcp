@@ -308,12 +308,19 @@ jobs:
         run: |
           set -euo pipefail
           url=$(cat /tmp/preview-url.txt)
+          host="${url#https://}"; host="${host%%/*}"
+          # 中国大陆网络对 *.vercel.app 默认 DNS 解析存在污染：直连失败时改用 Vercel 边缘 IP 固定解析
+          ROPT=()
+          if ! curl -s -o /dev/null --max-time 10 "${url}/api/v1/health"; then
+            echo "direct DNS unreachable, pinning Vercel edge IP for ${host}"
+            ROPT=(--resolve "${host}:443:76.76.21.61")
+          fi
           # 0) boot diagnostic（模块加载 + 环境变量接线，无敏感值）
-          echo "0) boot: $(curl -s --max-time 30 "${url}/api/v1/boot" | head -c 400)"
+          echo "0) boot: $(curl "${ROPT[@]}" -s --max-time 30 "${url}/api/v1/boot" | head -c 400)"
           # 1) liveness
           ok=''
           for i in $(seq 1 12); do
-            code=$(curl -s -D /tmp/h.headers -o /tmp/h.json -w '%{http_code}' --max-time 30 "${url}/api/v1/health") || true
+            code=$(curl "${ROPT[@]}" -s -D /tmp/h.headers -o /tmp/h.json -w '%{http_code}' --max-time 30 "${url}/api/v1/health") || true
             [[ "$code" == "200" ]] && { ok=1; break; }
             echo "attempt $i: HTTP ${code}"; grep -iE '^(x-vercel-error|location)' /tmp/h.headers 2>/dev/null | head -2 || true
             [ -s /tmp/h.json ] && head -c 300 /tmp/h.json && echo
@@ -322,7 +329,7 @@ jobs:
           [[ -n "$ok" ]] || { echo "::error::preview /api/v1/health 未通过"; exit 1; }
           echo "1) health OK"
           # 2) system/health：数据库隔离 + 禁发证据
-          code=$(curl -s -o /tmp/sys.json -w '%{http_code}' --max-time 60 \
+          code=$(curl "${ROPT[@]}" -s -o /tmp/sys.json -w '%{http_code}' --max-time 60 \
             -H "Authorization: Bearer ${API_TOKEN}" "${url}/api/v1/system/health")
           [[ "$code" == "200" ]] || { echo "::error::system/health HTTP ${code}"; head -c 400 /tmp/sys.json; exit 1; }
           jq -e '.database == "email_engine_preview"' /tmp/sys.json > /dev/null \
@@ -331,7 +338,7 @@ jobs:
             || { echo "::error::禁发证据失败：preview global_send_enabled != false"; cat /tmp/sys.json; exit 1; }
           echo "2) DB isolation OK ($(jq -r .database /tmp/sys.json)), send disabled OK"
           # 3) MCP initialize
-          code=$(curl -s --max-time 60 -w '%{http_code}' -X POST "${url}/mcp" \
+          code=$(curl "${ROPT[@]}" -s --max-time 60 -w '%{http_code}' -X POST "${url}/mcp" \
             -H "Authorization: Bearer ${API_TOKEN}" \
             -H 'content-type: application/json' \
             -H 'accept: application/json, text/event-stream' \
@@ -342,7 +349,7 @@ jobs:
             || { echo "::error::MCP initialize 失败"; cat /tmp/init.json; exit 1; }
           echo "3) MCP initialize OK"
           # 4) tools/list 必须返回全部 27 个真实注册工具
-          code=$(curl -s --max-time 60 -w '%{http_code}' -X POST "${url}/mcp" \
+          code=$(curl "${ROPT[@]}" -s --max-time 60 -w '%{http_code}' -X POST "${url}/mcp" \
             -H "Authorization: Bearer ${API_TOKEN}" \
             -H 'content-type: application/json' \
             -H 'accept: application/json, text/event-stream' \
