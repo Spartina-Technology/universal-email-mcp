@@ -80,7 +80,7 @@ jobs:
   # --------------------------------------------------------------- preview
   preview:
     name: Deploy preview (isolated DB, send disabled)
-    runs-on: ubuntu-latest
+    runs-on: [self-hosted, linux, x64]
     timeout-minutes: 20
     environment: preview
     if: ${{ github.event_name == 'pull_request' || github.event.inputs.deploy_preview == 'true' }}
@@ -360,7 +360,7 @@ jobs:
   # ------------------------------------------------------------- production
   production:
     name: Deploy production
-    runs-on: ubuntu-latest
+    runs-on: [self-hosted, linux, x64]
     timeout-minutes: 20
     environment: production
     if: ${{ github.event_name == 'workflow_dispatch' && github.event.inputs.deploy_production == 'true' }}
