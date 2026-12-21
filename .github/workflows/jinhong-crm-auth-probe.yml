@@ -9,7 +9,7 @@ on:
 permissions: {}
 jobs:
   probe:
-    runs-on: ubuntu-latest
+    runs-on: [self-hosted, linux, x64]
     timeout-minutes: 8
     steps:
       - name: Read CRM project auth metadata
