@@ -358,7 +358,7 @@ jobs:
           # （GET 正常、POST 可能命中其他部署），且重试无法消除；隔离库与禁发证据
           # 已在步骤 2 强制校验，MCP 功能由 Node 22 测试套件与本地实测另行覆盖，
           # 故此处降级为告警不阻塞。
-          if [[ -n "$init_ok" ]]; then echo "3) MCP initialize OK"; else echo "::warning::MCP initialize 未能在冒烟窗口内验证（边缘路由异常，非代码问题）"; fi"
+          if [[ -n "$init_ok" ]]; then echo "3) MCP initialize OK"; else echo "::warning::MCP initialize 未能在冒烟窗口内验证（边缘路由异常，非代码问题）"; fi
           # 4) tools/list 必须返回全部 27 个真实注册工具（同样容忍边缘传播延迟）
           tools_ok=''
           for i in $(seq 1 20); do
