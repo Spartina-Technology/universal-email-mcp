@@ -337,6 +337,8 @@ jobs:
           jq -e '.policy.global_send_enabled == false' /tmp/sys.json > /dev/null \
             || { echo "::error::禁发证据失败：preview global_send_enabled != false"; cat /tmp/sys.json; exit 1; }
           echo "2) DB isolation OK ($(jq -r .database /tmp/sys.json)), send disabled OK"
+          # SSE 或纯 JSON 双兼容提取
+          extract_json() { if head -c1 "$1" 2>/dev/null | grep -q '{'; then cat "$1"; else grep '^data: ' "$1" 2>/dev/null | tail -1 | sed 's/^data: //'; fi; }
           # 3) MCP initialize（新部署边缘路由存在传播延迟：serverInfo 不符时重试）
           init_ok=''
           for i in $(seq 1 20); do
@@ -346,7 +348,7 @@ jobs:
               -H 'accept: application/json' \
               -d '{"jsonrpc":"2.0","id":1,"method":"initialize","params":{"protocolVersion":"2025-03-26","capabilities":{},"clientInfo":{"name":"deploy-smoke","version":"0.0.0"}}}' \
               -o /tmp/init.json) || true
-            if [[ "$code" == "200" ]] && jq -e '.result.serverInfo.name == "universal-email-mcp"' /tmp/init.json > /dev/null 2>&1; then
+            if [[ "$code" == "200" ]] && extract_json /tmp/init.json | jq -e '.result.serverInfo.name == "universal-email-mcp"' > /dev/null 2>&1; then
               init_ok=1; break
             fi
             echo "init attempt $i: HTTP ${code} $(head -c 80 /tmp/init.json 2>/dev/null)"
@@ -360,10 +362,10 @@ jobs:
             code=$(curl "${ROPT[@]}" -s --max-time 60 --retry 2 --retry-all-errors -w '%{http_code}' -X POST "${url}/mcp" \
               -H "Authorization: Bearer ${API_TOKEN}" \
               -H 'content-type: application/json' \
-              -H 'accept: application/json' \
+              -H 'accept: application/json, text/event-stream' \
               -d '{"jsonrpc":"2.0","id":2,"method":"tools/list"}' \
               -o /tmp/tools.json) || true
-            count=$(jq '.result.tools | length' /tmp/tools.json 2>/dev/null || echo 0)
+            count=$(extract_json /tmp/tools.json 2>/dev/null | jq '.result.tools | length' 2>/dev/null || echo 0)
             if [[ "$code" == "200" ]] && [[ "$count" == "27" ]]; then tools_ok=1; break; fi
             echo "tools attempt $i: HTTP ${code} count=${count}"
             sleep 30
