@@ -13,7 +13,10 @@ import { generateId, nowIso } from './ids.js';
  */
 
 export type GrantStatus = 'active' | 'paused' | 'revoked';
+export type GrantListStatus = GrantStatus | 'expired';
 export type GrantRecipientScope = 'scoped' | 'campaign_outreach';
+
+const VALID_GRANT_LIST_STATUSES = new Set<string>(['active', 'paused', 'revoked', 'expired']);
 
 const CAMPAIGN_MAIL_TYPES = new Set(['outreach', 'followup', 'catalog', 'confirmation', 'auto_reply']);
 const MAX_CAMPAIGN_DURATION_MS = 25 * 3600 * 1000;
@@ -138,7 +141,10 @@ export class GrantService {
     return await this.toView(row);
   }
 
-  async list(projectId?: string, accountId?: string): Promise<GrantView[]> {
+  async list(projectId?: string, accountId?: string, status?: GrantListStatus): Promise<GrantView[]> {
+    if (status !== undefined && !VALID_GRANT_LIST_STATUSES.has(status)) {
+      throw new Error('INVALID_ARGUMENT: status must be active, paused, revoked, or expired');
+    }
     const conditions: string[] = [];
     const params: import('./db.js').SqlParam[] = [];
     if (projectId !== undefined) {
@@ -149,10 +155,27 @@ export class GrantService {
       conditions.push('account_id = ?');
       params.push(accountId);
     }
+    if (status === 'paused' || status === 'revoked') {
+      conditions.push('status = ?');
+      params.push(status);
+    } else if (status === 'active' || status === 'expired') {
+      conditions.push("status = 'active'");
+    }
     const where = conditions.length > 0 ? `WHERE ${conditions.join(' AND ')}` : '';
     const rows = await this.db.all(`SELECT * FROM grants ${where} ORDER BY created_at DESC`, ...params);
+    const nowMs = Date.parse(nowIso());
     const views: GrantView[] = [];
     for (const row of rows) {
+      if (status === 'active' || status === 'expired') {
+        const validUntilMs = Date.parse(String(row.valid_until));
+        const isActiveNow = Number.isFinite(validUntilMs) && validUntilMs > nowMs;
+        if (status === 'active' && !isActiveNow) {
+          continue;
+        }
+        if (status === 'expired' && isActiveNow) {
+          continue;
+        }
+      }
       views.push(await this.toView(row));
     }
     return views;

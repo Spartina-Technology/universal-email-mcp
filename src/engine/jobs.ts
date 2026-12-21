@@ -97,6 +97,8 @@ export interface ClaimedJob {
   draftId: string | null;
 }
 
+export const CLAIM_SCAN_LIMIT = 50;
+
 export const RETRYABLE_ERROR_CODES = new Set([
   'CONNECTION_FAILED',
   'TIMEOUT',
@@ -232,51 +234,57 @@ export class JobQueue {
   }
 
   /**
-   * Claim the next due job: atomically moves it to SENDING and returns it.
-   * QUEUED jobs are promoted to APPROVED when a grant authorizes them
-   * (approval-token jobs are authorized by the token itself).
+   * Claim the next due authorized job: atomically moves it to SENDING and
+   * returns it. QUEUED jobs are promoted to APPROVED when a grant authorizes
+   * them (approval-token jobs are authorized by the token itself).
    *
-   * PostgreSQL stores take a row lock (`FOR UPDATE` after LIMIT) so
-   * concurrent serverless instances never claim the same job; SQLite
-   * serializes via the single-writer IMMEDIATE transaction instead.
+   * Scans up to CLAIM_SCAN_LIMIT due rows in created_at ASC order so a single
+   * unauthorized or capped job cannot cause Head-of-Line queue freeze behind
+   * it. Unauthorized rows are left untouched for later re-evaluation.
+   *
+   * PostgreSQL stores take a row lock (`FOR UPDATE SKIP LOCKED` after LIMIT)
+   * so concurrent serverless instances never claim or stall on the same job;
+   * SQLite serializes via the single-writer IMMEDIATE transaction instead.
    */
   claimNext(now: Date): Promise<ClaimedJob | null> {
     const nowIsoStr = now.toISOString();
-    const rowLock = this.db.supportsRowLock ? ' FOR UPDATE' : '';
+    const rowLock = this.db.supportsRowLock ? ' FOR UPDATE SKIP LOCKED' : '';
     return this.db.transaction(async () => {
-      // Fetch due jobs in claimable states (QUEUED may become authorized via grant).
-      const row = await this.db.get(
+      // Fetch up to CLAIM_SCAN_LIMIT due jobs in claimable states.
+      const rows = await this.db.all(
         `SELECT * FROM jobs
          WHERE status IN ('APPROVED','QUEUED') AND next_attempt_at <= ?
-         ORDER BY created_at ASC LIMIT 1${rowLock}`,
+         ORDER BY created_at ASC LIMIT ${CLAIM_SCAN_LIMIT}${rowLock}`,
         nowIsoStr,
       );
-      if (row === undefined) {
-        return null;
-      }
-      const jobId = String(row.job_id);
-      const payload = JSON.parse(String(row.payload)) as JobPayload;
-      const recipients = [...payload.to, ...(payload.cc ?? []), ...(payload.bcc ?? [])];
+      for (const row of rows) {
+        const jobId = String(row.job_id);
+        const payload = JSON.parse(String(row.payload)) as JobPayload;
+        const recipients = [...payload.to, ...(payload.cc ?? []), ...(payload.bcc ?? [])];
 
-      let grantId: string | null = row.grant_id === null ? null : String(row.grant_id);
-      let approved = false;
-      if (row.approval_token_hash !== null) {
-        // A human approval token binds this job to send authorization.
-        approved = true;
-      } else {
-        const check = await this.grants.checkAuthorization({
-          accountId: String(row.account_id),
-          recipients,
-          mailType: payload.mail_type,
-          requireAutoSend: true,
-        });
-        if (check.ok) {
-          grantId = check.grantId;
+        let grantId: string | null = row.grant_id === null ? null : String(row.grant_id);
+        let approved = false;
+        if (row.approval_token_hash !== null) {
+          // A human approval token binds this job to send authorization.
           approved = true;
+        } else {
+          const check = await this.grants.checkAuthorization({
+            accountId: String(row.account_id),
+            recipients,
+            mailType: payload.mail_type,
+            requireAutoSend: true,
+          });
+          if (check.ok) {
+            grantId = check.grantId;
+            approved = true;
+          }
         }
-      }
 
-      if (approved) {
+        if (!approved) {
+          // Not authorized: leave untouched (QUEUED/APPROVED) and continue scanning.
+          continue;
+        }
+
         if (String(row.status) === 'QUEUED') {
           await this.db.run(
             `UPDATE jobs SET status = 'APPROVED', grant_id = ?, updated_at = ? WHERE job_id = ?`,
@@ -305,7 +313,6 @@ export class JobQueue {
           draftId: row.draft_id === null ? null : String(row.draft_id),
         };
       }
-      // Not authorized: leave QUEUED (it will be re-evaluated later).
       return null;
     });
   }
