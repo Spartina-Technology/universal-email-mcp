@@ -16,7 +16,7 @@ permissions: {}
 jobs:
   bootstrap:
     name: Bootstrap project via deployment API
-    runs-on: ubuntu-latest
+    runs-on: [self-hosted, linux, x64]
     timeout-minutes: 10
     steps:
       - name: Try deployment-led project creation

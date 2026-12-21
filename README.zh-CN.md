@@ -1,5 +1,7 @@
 # universal-email-mcp
 
+> **合作者与 AI Agent 必读：** [AGENTS.md](AGENTS.md)（统一执行规范）、[接入与运维手册](docs/INTEGRATION_AND_OPERATIONS.md)（MCP/REST、Forge/CRM/Grass 接入及故障处理）、[开发与发布要求](docs/DEVELOPMENT_REQUIREMENTS.md)（代码、测试、部署、验收标准）。文档描述的是目标架构，生产是否完成迁移必须以实时域名归属、部署与实际调用证据为准。
+
 一个供应商无关、支持多账号的 [Model Context Protocol (MCP)](https://modelcontextprotocol.io) 邮件服务器与云端邮件引擎，面向 AI Agent 提供邮件读取、搜索、会话还原、分类整理与本地草稿能力，并将所有外发动作严格置于策略开关与人工一次性审批令牌之后。同一套 TypeScript 核心（`Node >= 22.5`）同时驱动 **9 工具本地 stdio 模式** 与 **27 工具云端 Streamable HTTP 引擎**，默认关闭外发并内置完全离线的 Mock 邮箱测试套件。
 
 [系统总览](#1-系统总览) · [离线快速体验](#2-离线全流程实操本地-stdio) · [9 工具 vs 27 工具](#3-本地-stdio-9-工具与云端-http-27-工具对比) · [审批与安全边界](#4-邮件生命周期与默认拒绝安全模型) · [云端部署与隔离](#5-云端部署oauth-21-与-vercel-隔离) · [配置与邮箱预设](#6-配置项与邮箱服务商预设) · [English README](README.md) · [架构深度指南](docs/ARCHITECTURE-BLOG.md)

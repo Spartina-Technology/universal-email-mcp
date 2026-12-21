@@ -1,5 +1,7 @@
 # universal-email-mcp
 
+> **For collaborators and AI agents:** Start with [AGENTS.md](AGENTS.md) (mandatory operating contract), [Integration & Operations](docs/INTEGRATION_AND_OPERATIONS.md) (MCP/REST setup, Forge/CRM/Grass handoff, production incident recovery), and [Development Requirements](docs/DEVELOPMENT_REQUIREMENTS.md) (coding, CI, deployment and acceptance gates). These documents describe the **intended** architecture; always verify actual live project ownership and readiness before claiming migration complete.
+
 A provider-agnostic, multi-account [Model Context Protocol (MCP)](https://modelcontextprotocol.io) server and cloud email engine that lets AI agents read, search, thread, triage, and draft email—while gating every outbound send behind explicit policy switches and human-minted single-use approvals. Both the **9-tool local stdio server** and the **27-tool Streamable HTTP cloud engine** share one TypeScript core (`Node >= 22.5`), run completely offline against deterministic mock mailboxes, and keep sending disabled by default.
 
 [Overview](#1-system-overview) · [Local Quickstart](#2-run-the-offline-worked-trace-local-stdio) · [9 vs 27 Tools](#3-local-stdio-9-tools-vs-cloud-http-27-tools) · [Approval Lifecycle](#4-email-lifecycle-and-fail-closed-safety) · [Cloud & Vercel Isolation](#5-cloud-deployment-oauth-21-and-vercel-isolation) · [Providers & Env](#6-configuration-and-provider-presets) · [中文文档](README.zh-CN.md) · [Architecture Guide](docs/ARCHITECTURE-BLOG.md)
