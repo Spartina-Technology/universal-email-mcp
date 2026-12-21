@@ -81,7 +81,7 @@ jobs:
   preview:
     name: Deploy preview (isolated DB, send disabled)
     runs-on: [self-hosted, linux, x64]
-    timeout-minutes: 20
+    timeout-minutes: 35
     environment: preview
     if: ${{ github.event_name == 'pull_request' || github.event.inputs.deploy_preview == 'true' }}
     steps:
