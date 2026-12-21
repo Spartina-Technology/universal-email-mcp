@@ -338,23 +338,23 @@ jobs:
             || { echo "::error::禁发证据失败：preview global_send_enabled != false"; cat /tmp/sys.json; exit 1; }
           echo "2) DB isolation OK ($(jq -r .database /tmp/sys.json)), send disabled OK"
           # 3) MCP initialize
-          code=$(curl "${ROPT[@]}" -s --max-time 60 -w '%{http_code}' -X POST "${url}/mcp" \
+          code=$(curl "${ROPT[@]}" -s --max-time 60 --retry 2 --retry-all-errors -w '%{http_code}' -X POST "${url}/mcp" \
             -H "Authorization: Bearer ${API_TOKEN}" \
             -H 'content-type: application/json' \
             -H 'accept: application/json, text/event-stream' \
             -d '{"jsonrpc":"2.0","id":1,"method":"initialize","params":{"protocolVersion":"2025-03-26","capabilities":{},"clientInfo":{"name":"deploy-smoke","version":"0.0.0"}}}' \
-            -o /tmp/init.json)
+            -o /tmp/init.json) || true
           [[ "$code" == "200" ]] || { echo "::error::MCP initialize HTTP ${code}"; exit 1; }
           jq -e '.result.serverInfo.name == "universal-email-mcp"' /tmp/init.json > /dev/null \
             || { echo "::error::MCP initialize 失败"; cat /tmp/init.json; exit 1; }
           echo "3) MCP initialize OK"
           # 4) tools/list 必须返回全部 27 个真实注册工具
-          code=$(curl "${ROPT[@]}" -s --max-time 60 -w '%{http_code}' -X POST "${url}/mcp" \
+          code=$(curl "${ROPT[@]}" -s --max-time 60 --retry 2 --retry-all-errors -w '%{http_code}' -X POST "${url}/mcp" \
             -H "Authorization: Bearer ${API_TOKEN}" \
             -H 'content-type: application/json' \
             -H 'accept: application/json, text/event-stream' \
             -d '{"jsonrpc":"2.0","id":2,"method":"tools/list"}' \
-            -o /tmp/tools.json)
+            -o /tmp/tools.json) || true
           [[ "$code" == "200" ]] || { echo "::error::MCP tools/list HTTP ${code}"; exit 1; }
           count=$(jq '.result.tools | length' /tmp/tools.json)
           [[ "$count" == "27" ]] || { echo "::error::tools/list 返回 ${count} 个工具（应为 27）"; cat /tmp/tools.json; exit 1; }
