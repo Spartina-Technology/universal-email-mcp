@@ -1,4 +1,5 @@
 import type { EngineCore } from '../engine/core.js';
+import type { GrantListStatus } from '../engine/grants.js';
 import { classifyReply } from '../engine/classifier.js';
 import { nowIso } from '../engine/ids.js';
 import { isEmailMcpError } from '../core/errors.js';
@@ -241,9 +242,20 @@ export async function handleApiRoute(
 
   // ---- grants
   if (path === '/api/v1/grants' && method === 'GET') {
+    const rawStatus = query.get('status');
+    const status = rawStatus === null || rawStatus === '' ? undefined : rawStatus;
+    if (status !== undefined && !['active', 'paused', 'revoked', 'expired'].includes(status)) {
+      throw new Error('INVALID_ARGUMENT: status must be active, paused, revoked, or expired');
+    }
     return {
       status: 200,
-      json: { grants: await core.grants.list(query.get('project_id') ?? undefined, query.get('account_id') ?? undefined) },
+      json: {
+        grants: await core.grants.list(
+          query.get('project_id') ?? undefined,
+          query.get('account_id') ?? undefined,
+          status as GrantListStatus | undefined,
+        ),
+      },
     };
   }
   if (path === '/api/v1/grants' && method === 'POST') {

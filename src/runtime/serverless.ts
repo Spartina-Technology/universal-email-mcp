@@ -34,9 +34,29 @@ import { resolveServerlessDatabaseUrl } from './serverless-db-url.js';
  */
 
 const BATCH_DEADLINE_MS = 55_000;
-const MAX_DISPATCH_JOBS = 10;
+const DEFAULT_MAX_DISPATCH_JOBS = 10;
+const MIN_MAX_DISPATCH_JOBS = 1;
+const MAX_MAX_DISPATCH_JOBS = 25;
 const MAX_HEALTH_ACCOUNTS = 20;
 const PROGRESS_REPORT_MIN_INTERVAL_MS = 30 * 60 * 1000;
+
+export function resolveMaxDispatchJobs(env: NodeJS.ProcessEnv, logger: Logger): number {
+  const raw = env.EMAIL_CRON_MAX_DISPATCH_JOBS;
+  if (raw === undefined || raw.trim() === '') {
+    return DEFAULT_MAX_DISPATCH_JOBS;
+  }
+  const trimmed = raw.trim();
+  if (!/^\d+$/.test(trimmed)) {
+    logger.warn('invalid_max_dispatch_jobs', { value: trimmed, fallback: DEFAULT_MAX_DISPATCH_JOBS });
+    return DEFAULT_MAX_DISPATCH_JOBS;
+  }
+  const parsed = Number.parseInt(trimmed, 10);
+  if (!Number.isSafeInteger(parsed) || parsed <= 0) {
+    logger.warn('invalid_max_dispatch_jobs', { value: trimmed, fallback: DEFAULT_MAX_DISPATCH_JOBS });
+    return DEFAULT_MAX_DISPATCH_JOBS;
+  }
+  return Math.min(Math.max(parsed, MIN_MAX_DISPATCH_JOBS), MAX_MAX_DISPATCH_JOBS);
+}
 
 export interface CronTaskResult {
   task: string;
@@ -146,14 +166,16 @@ async function buildRuntime(env: NodeJS.ProcessEnv, logger: Logger): Promise<Ser
     );
   };
 
+  const maxDispatchJobs = resolveMaxDispatchJobs(env, logger);
+
   const cronDispatch = async (): Promise<CronTaskResult> => {
     const end = deadline();
     await registry.rollDailyCountersIfNeeded();
     // tick() itself recovers stale SENDING leases, atomically claims one job
-    // (FOR UPDATE on PostgreSQL) and executes it — never call claimNext
-    // separately or the claimed lease would be left unprocessed.
+    // (FOR UPDATE SKIP LOCKED on PostgreSQL) and executes it — never call
+    // claimNext separately or the claimed lease would be left unprocessed.
     let processed = 0;
-    while (processed < MAX_DISPATCH_JOBS && Date.now() < end) {
+    while (processed < maxDispatchJobs && Date.now() < end) {
       const n = await worker.tick();
       if (n === 0) {
         break;
