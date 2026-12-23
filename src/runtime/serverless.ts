@@ -194,17 +194,24 @@ async function buildRuntime(env: NodeJS.ProcessEnv, logger: Logger): Promise<Ser
     const results = await Promise.all(
       accounts.map(async (account): Promise<Record<string, unknown>> => {
         let timeoutHandle: NodeJS.Timeout | undefined;
+        let capturedProvider: Awaited<ReturnType<typeof registry.providerFor>> | undefined;
         try {
+          capturedProvider = await registry.providerFor(account.account_id).catch(() => undefined);
           return await Promise.race([
             sync
               .syncAccount(account)
               .then((res) => ({ account_id: account.account_id, ...res }))
-              .finally(() => registry.closeProvider(account.account_id).catch(() => undefined)),
+              .finally(() =>
+                capturedProvider === undefined
+                  ? undefined
+                  : registry.closeProviderIfSame(account.account_id, capturedProvider).catch(() => undefined),
+              ),
             new Promise<Record<string, unknown>>((resolve) => {
               timeoutHandle = setTimeout(() => {
-                // Force-close the timed-out account's idle IMAP socket immediately
-                // instead of leaving it dangling inside a warm serverless container.
-                void registry.closeProvider(account.account_id).catch(() => undefined);
+                // Close only the specific provider instance started for this sync pass.
+                if (capturedProvider !== undefined) {
+                  void registry.closeProviderIfSame(account.account_id, capturedProvider).catch(() => undefined);
+                }
                 resolve({ account_id: account.account_id, skipped: 'deadline', errors: ['deadline'] });
               }, remainingMs);
             }),
@@ -212,6 +219,12 @@ async function buildRuntime(env: NodeJS.ProcessEnv, logger: Logger): Promise<Ser
         } finally {
           if (timeoutHandle !== undefined) {
             clearTimeout(timeoutHandle);
+          }
+          if (capturedProvider !== undefined) {
+            await Promise.race([
+              registry.closeProviderIfSame(account.account_id, capturedProvider).catch(() => undefined),
+              new Promise<void>((r) => setTimeout(r, 2_500)),
+            ]);
           }
         }
       }),
@@ -281,9 +294,10 @@ async function buildRuntime(env: NodeJS.ProcessEnv, logger: Logger): Promise<Ser
       if (account.provider !== 'imap-smtp' || account.account_status !== 'active') {
         continue;
       }
+      let healthProvider: Awaited<ReturnType<typeof registry.providerFor>> | undefined;
       try {
-        const provider = await registry.providerFor(account.account_id);
-        const folders = await provider.listFolders();
+        healthProvider = await registry.providerFor(account.account_id);
+        const folders = await healthProvider.listFolders();
         await registry.recordImapSuccess(account.account_id);
         checked.push({ account_id: account.account_id, imap_status: 'ok', folders: folders.length });
       } catch (error) {
@@ -291,7 +305,12 @@ async function buildRuntime(env: NodeJS.ProcessEnv, logger: Logger): Promise<Ser
         await registry.setStatus(account.account_id, { imapStatus: 'unreachable', lastError: message.slice(0, 300) });
         checked.push({ account_id: account.account_id, imap_status: 'unreachable', error: message.slice(0, 200) });
       } finally {
-        await registry.closeProvider(account.account_id).catch(() => undefined);
+        if (healthProvider !== undefined) {
+          await Promise.race([
+            registry.closeProviderIfSame(account.account_id, healthProvider).catch(() => undefined),
+            new Promise<void>((r) => setTimeout(r, 2_500)),
+          ]);
+        }
       }
     }
     await heartbeat('cron-health');

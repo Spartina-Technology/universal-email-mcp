@@ -122,28 +122,29 @@ export class EngineWorker {
   }
 
   async tick(): Promise<number> {
-    await this.registry.rollDailyCountersIfNeeded();
-    const recovered = await this.jobs.recoverStaleSending(this.options.staleSendingRecoveryMs);
-    if (recovered > 0) {
-      this.logger.warn('stale_sending_recovered', { jobs: recovered });
-      await this.events.emit('warn', 'stale_sending_recovered', null, `reset ${recovered} stale SENDING job(s)`);
-    }
+    // Check and reserve inflight synchronously before any await to prevent TOCTOU races.
     if (this.inflight) {
-      return 0;
-    }
-    const claimed = await this.jobs.claimNext(new Date());
-    if (claimed === null) {
-      await this.heartbeat();
       return 0;
     }
     this.inflight = true;
     try {
+      await this.registry.rollDailyCountersIfNeeded();
+      const recovered = await this.jobs.recoverStaleSending(this.options.staleSendingRecoveryMs);
+      if (recovered > 0) {
+        this.logger.warn('stale_sending_recovered', { jobs: recovered });
+        await this.events.emit('warn', 'stale_sending_recovered', null, `reset ${recovered} stale SENDING job(s)`);
+      }
+      const claimed = await this.jobs.claimNext(new Date());
+      if (claimed === null) {
+        await this.heartbeat();
+        return 0;
+      }
       await this.executeJob(claimed);
+      await this.heartbeat();
+      return 1;
     } finally {
       this.inflight = false;
-      await this.heartbeat();
     }
-    return 1;
   }
 
   /**
@@ -152,22 +153,22 @@ export class EngineWorker {
    * unauthorized jobs return false without side effects.
    */
   async dispatchJob(jobId: string): Promise<boolean> {
-    await this.registry.rollDailyCountersIfNeeded();
     if (this.inflight) {
-      return false;
-    }
-    const claimed = await this.jobs.claimById(jobId, new Date());
-    if (claimed === null) {
       return false;
     }
     this.inflight = true;
     try {
+      await this.registry.rollDailyCountersIfNeeded();
+      const claimed = await this.jobs.claimById(jobId, new Date());
+      if (claimed === null) {
+        return false;
+      }
       await this.executeJob(claimed);
+      await this.heartbeat();
+      return true;
     } finally {
       this.inflight = false;
-      await this.heartbeat();
     }
-    return true;
   }
 
   private async executeJob(job: ClaimedJob): Promise<void> {

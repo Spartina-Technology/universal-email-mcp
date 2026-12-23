@@ -120,3 +120,17 @@ describe('POST /api/v1/jobs/:id/dispatch (targeted immediate dispatch)', () => {
     ).rejects.toThrow(/NOT_FOUND/);
   });
 });
+
+describe('POST /api/v1/jobs/:id/dispatch EGM edge cases', () => {
+  it('returns 501 when dispatchJob handler is not configured and 400 on malformed URI encoding', async () => {
+    const stubCore = { jobStatus: async () => { throw new Error('should not reach'); } } as never;
+    const noHandler = await handleApiRoute(stubCore, '/api/v1/jobs/job_1/dispatch', 'POST', new URLSearchParams(), {});
+    expect(noHandler.status).toBe(501);
+
+    await expect(
+      handleApiRoute(stubCore, '/api/v1/jobs/%E0%A4%A/dispatch', 'POST', new URLSearchParams(), {}, {
+        dispatchJob: async () => false,
+      }),
+    ).rejects.toThrow(/INVALID_ARGUMENT/);
+  });
+});

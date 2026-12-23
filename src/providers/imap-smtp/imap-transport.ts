@@ -119,6 +119,7 @@ export class ImapFlowTransport implements ImapTransport {
   private connectPromise: Promise<ImapFlow> | null = null;
   /** Last selected mailbox path, restored on reconnects inside withSessionRetry. */
   private lastMailbox: string | null = null;
+  private closed = false;
 
   constructor(options: ImapTransportOptions) {
     this.options = options;
@@ -147,6 +148,9 @@ export class ImapFlowTransport implements ImapTransport {
   }
 
   private async connect(): Promise<ImapFlow> {
+    if (this.closed) {
+      throw new EmailMcpError('CONNECTION_FAILED', 'IMAP transport is closed');
+    }
     // A previously healthy connection that the server dropped (NetEase closes
     // sessions after heavy fetch bursts) must not be reused: its commands all
     // fail with PROVIDER_ERROR. Reconnect on unusable clients.
@@ -162,6 +166,9 @@ export class ImapFlowTransport implements ImapTransport {
     }
     this.connectPromise = (async () => {
       await this.ensureSafeHost();
+      if (this.closed) {
+        throw new EmailMcpError('CONNECTION_FAILED', 'IMAP transport is closed');
+      }
       const client = new ImapFlow({
         host: this.options.host,
         port: this.options.port,
@@ -184,11 +191,15 @@ export class ImapFlowTransport implements ImapTransport {
         clientInfo: { name: 'universal-email-mcp', version: VERSION },
       });
       let tornDown = false;
-      const teardown = (): void => {
+      const teardown = (err?: unknown): void => {
         if (tornDown) {
           return;
         }
         tornDown = true;
+        if (err !== undefined) {
+          const code = err instanceof Error && /timeout/i.test(err.message) ? 'timeout' : 'socket_error';
+          process.stderr.write(`{"level":"warn","event":"imap_socket_teardown","reason":"${code}"}\n`);
+        }
         // Drop the cached client so the next operation reconnects instead of
         // replaying commands into a dead socket.
         if (this.client === client) {
@@ -204,12 +215,16 @@ export class ImapFlowTransport implements ImapTransport {
       // idle or timed-out NetEase TLSSocket emits 'error' (e.g. Socket timeout)
       // without a listener, Node terminates the container (exit status 129).
       client.on('error', teardown);
-      client.on('close', teardown);
+      client.on('close', () => teardown());
       try {
         await client.connect();
       } catch (error) {
         teardown();
         throw mapImapError(error);
+      }
+      if (tornDown || this.closed) {
+        teardown();
+        throw new EmailMcpError('CONNECTION_FAILED', 'IMAP client closed during connect');
       }
       this.client = client;
       return client;
@@ -294,6 +309,9 @@ export class ImapFlowTransport implements ImapTransport {
         this.client = null;
       }
       try { first.close(); } catch { /* ignore */ }
+      if (this.closed) {
+        throw new EmailMcpError('CONNECTION_FAILED', 'IMAP transport is closed');
+      }
       const second = await this.connect();
       if (this.lastMailbox !== null) {
         await second.mailboxOpen(this.lastMailbox);
@@ -428,18 +446,31 @@ export class ImapFlowTransport implements ImapTransport {
   }
 
   async close(): Promise<void> {
+    this.closed = true;
+    const bounded = async (promise: Promise<unknown>, ms: number): Promise<boolean> => {
+      let timer: NodeJS.Timeout | undefined;
+      try {
+        return await Promise.race([
+          promise.then(() => true, () => true),
+          new Promise<boolean>((resolve) => {
+            timer = setTimeout(() => resolve(false), ms);
+          }),
+        ]);
+      } finally {
+        if (timer !== undefined) clearTimeout(timer);
+      }
+    };
     const pending = this.connectPromise;
     if (pending !== null) {
-      await pending.catch(() => undefined);
+      await bounded(pending, 2_000);
     }
     const client = this.client;
     this.client = null;
     if (client === null) {
       return;
     }
-    try {
-      await client.logout();
-    } catch {
+    const loggedOut = await bounded(client.logout(), 2_000);
+    if (!loggedOut) {
       try { client.close(); } catch { /* already closed */ }
     }
   }

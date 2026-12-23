@@ -167,12 +167,22 @@ export async function handleApiRoute(
   }
   const jobDispatchMatch = /^\/api\/v1\/jobs\/([^/]+)\/dispatch$/.exec(path);
   if (jobDispatchMatch !== null && method === 'POST') {
-    const jobId = decodeURIComponent(jobDispatchMatch[1] ?? '');
-    await core.jobStatus(jobId); // 404 before mutating anything
-    if (options?.dispatchJob !== undefined) {
-      await options.dispatchJob(jobId);
+    let jobId: string;
+    try {
+      jobId = decodeURIComponent(jobDispatchMatch[1] ?? '');
+    } catch {
+      throw new Error('INVALID_ARGUMENT: malformed job id encoding');
     }
-    return { status: 200, json: await core.jobStatus(jobId) };
+    if (options?.dispatchJob === undefined) {
+      return {
+        status: 501,
+        json: { error: { code: 'NOT_IMPLEMENTED', message: 'Immediate dispatch unavailable in this runtime' } },
+      };
+    }
+    await core.jobStatus(jobId); // 404 before mutating anything
+    const dispatched = await options.dispatchJob(jobId);
+    const view = await core.jobStatus(jobId);
+    return { status: 200, json: { ...view, dispatched } };
   }
   const jobCancelMatch = /^\/api\/v1\/jobs\/([^/]+)\/cancel$/.exec(path);
   if (jobCancelMatch !== null && method === 'POST') {
