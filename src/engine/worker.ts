@@ -146,6 +146,30 @@ export class EngineWorker {
     return 1;
   }
 
+  /**
+   * Dispatch one specific authorized job immediately if due and claimable.
+   * Safe for idempotent calls: already-SENT/FAILED/UNKNOWN/SENDING or
+   * unauthorized jobs return false without side effects.
+   */
+  async dispatchJob(jobId: string): Promise<boolean> {
+    await this.registry.rollDailyCountersIfNeeded();
+    if (this.inflight) {
+      return false;
+    }
+    const claimed = await this.jobs.claimById(jobId, new Date());
+    if (claimed === null) {
+      return false;
+    }
+    this.inflight = true;
+    try {
+      await this.executeJob(claimed);
+    } finally {
+      this.inflight = false;
+      await this.heartbeat();
+    }
+    return true;
+  }
+
   private async executeJob(job: ClaimedJob): Promise<void> {
     this.logger.info('job_claimed', { job_id: job.jobId, account_id: job.accountId, attempt: job.attempts });
     let outcome: SendOutcome;

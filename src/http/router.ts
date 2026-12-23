@@ -58,12 +58,17 @@ export function mapHttpError(error: unknown): MappedHttpError {
 
 type Query = URLSearchParams;
 
+export interface ApiRouteOptions {
+  dispatchJob?: (jobId: string) => Promise<boolean>;
+}
+
 export async function handleApiRoute(
   core: EngineCore,
   path: string,
   method: string,
   query: Query,
   body: Record<string, unknown>,
+  options?: ApiRouteOptions,
 ): Promise<RouteResult> {
   // ---- system
   if (path === '/api/v1/system/health' && method === 'GET') {
@@ -159,6 +164,15 @@ export async function handleApiRoute(
   const jobMatch = /^\/api\/v1\/jobs\/([^/]+)$/.exec(path);
   if (jobMatch !== null && method === 'GET') {
     return { status: 200, json: await core.jobStatus(decodeURIComponent(jobMatch[1] ?? '')) };
+  }
+  const jobDispatchMatch = /^\/api\/v1\/jobs\/([^/]+)\/dispatch$/.exec(path);
+  if (jobDispatchMatch !== null && method === 'POST') {
+    const jobId = decodeURIComponent(jobDispatchMatch[1] ?? '');
+    await core.jobStatus(jobId); // 404 before mutating anything
+    if (options?.dispatchJob !== undefined) {
+      await options.dispatchJob(jobId);
+    }
+    return { status: 200, json: await core.jobStatus(jobId) };
   }
   const jobCancelMatch = /^\/api\/v1\/jobs\/([^/]+)\/cancel$/.exec(path);
   if (jobCancelMatch !== null && method === 'POST') {

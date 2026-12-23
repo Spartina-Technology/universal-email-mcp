@@ -258,63 +258,91 @@ export class JobQueue {
         nowIsoStr,
       );
       for (const row of rows) {
-        const jobId = String(row.job_id);
-        const payload = JSON.parse(String(row.payload)) as JobPayload;
-        const recipients = [...payload.to, ...(payload.cc ?? []), ...(payload.bcc ?? [])];
-
-        let grantId: string | null = row.grant_id === null ? null : String(row.grant_id);
-        let approved = false;
-        if (row.approval_token_hash !== null) {
-          // A human approval token binds this job to send authorization.
-          approved = true;
-        } else {
-          const check = await this.grants.checkAuthorization({
-            accountId: String(row.account_id),
-            recipients,
-            mailType: payload.mail_type,
-            requireAutoSend: true,
-          });
-          if (check.ok) {
-            grantId = check.grantId;
-            approved = true;
-          }
+        const claimed = await this.tryClaimRow(row, nowIsoStr);
+        if (claimed !== null) {
+          return claimed;
         }
-
-        if (!approved) {
-          // Not authorized: leave untouched (QUEUED/APPROVED) and continue scanning.
-          continue;
-        }
-
-        if (String(row.status) === 'QUEUED') {
-          await this.db.run(
-            `UPDATE jobs SET status = 'APPROVED', grant_id = ?, updated_at = ? WHERE job_id = ?`,
-            grantId,
-            nowIsoStr,
-            jobId,
-          );
-        }
-        // Transition to SENDING
-        await this.db.run(
-          `UPDATE jobs SET status = 'SENDING', attempts = attempts + 1, heartbeat_at = ?, updated_at = ? WHERE job_id = ?`,
-          nowIsoStr,
-          nowIsoStr,
-          jobId,
-        );
-        return {
-          jobId,
-          accountId: String(row.account_id),
-          projectId: String(row.project_id),
-          jobType: String(row.job_type),
-          payload,
-          attempts: Number(row.attempts) + 1,
-          maxAttempts: Number(row.max_attempts),
-          approvalTokenHash: row.approval_token_hash === null ? null : String(row.approval_token_hash),
-          grantId,
-          draftId: row.draft_id === null ? null : String(row.draft_id),
-        };
       }
       return null;
     });
+  }
+
+  /**
+   * Atomically claim one specific due authorized job by ID (for synchronous
+   * single-job dispatch from trusted API callers). Shares the exact same
+   * authorization and state transition logic as claimNext().
+   */
+  claimById(jobId: string, now: Date): Promise<ClaimedJob | null> {
+    const nowIsoStr = now.toISOString();
+    const rowLock = this.db.supportsRowLock ? ' FOR UPDATE SKIP LOCKED' : '';
+    return this.db.transaction(async () => {
+      const row = await this.db.get(
+        `SELECT * FROM jobs
+         WHERE job_id = ? AND status IN ('APPROVED','QUEUED') AND next_attempt_at <= ?${rowLock}`,
+        jobId,
+        nowIsoStr,
+      );
+      if (row === undefined) {
+        return null;
+      }
+      return this.tryClaimRow(row, nowIsoStr);
+    });
+  }
+
+  private async tryClaimRow(row: Record<string, unknown>, nowIsoStr: string): Promise<ClaimedJob | null> {
+    const jobId = String(row.job_id);
+    const payload = JSON.parse(String(row.payload)) as JobPayload;
+    const recipients = [...payload.to, ...(payload.cc ?? []), ...(payload.bcc ?? [])];
+
+    let grantId: string | null = row.grant_id === null ? null : String(row.grant_id);
+    let approved = false;
+    if (row.approval_token_hash !== null) {
+      // A human approval token binds this job to send authorization.
+      approved = true;
+    } else {
+      const check = await this.grants.checkAuthorization({
+        accountId: String(row.account_id),
+        recipients,
+        mailType: payload.mail_type,
+        requireAutoSend: true,
+      });
+      if (check.ok) {
+        grantId = check.grantId;
+        approved = true;
+      }
+    }
+
+    if (!approved) {
+      return null;
+    }
+
+    if (String(row.status) === 'QUEUED') {
+      await this.db.run(
+        `UPDATE jobs SET status = 'APPROVED', grant_id = ?, updated_at = ? WHERE job_id = ?`,
+        grantId,
+        nowIsoStr,
+        jobId,
+      );
+    }
+    // Transition to SENDING
+    await this.db.run(
+      `UPDATE jobs SET status = 'SENDING', attempts = attempts + 1, heartbeat_at = ?, updated_at = ? WHERE job_id = ?`,
+      nowIsoStr,
+      nowIsoStr,
+      jobId,
+    );
+    return {
+      jobId,
+      accountId: String(row.account_id),
+      projectId: String(row.project_id),
+      jobType: String(row.job_type),
+      payload,
+      attempts: Number(row.attempts) + 1,
+      maxAttempts: Number(row.max_attempts),
+      approvalTokenHash: row.approval_token_hash === null ? null : String(row.approval_token_hash),
+      grantId,
+      draftId: row.draft_id === null ? null : String(row.draft_id),
+    };
   }
 
   async markSent(jobId: string, providerMessageId: string | null, sentAt: string): Promise<void> {

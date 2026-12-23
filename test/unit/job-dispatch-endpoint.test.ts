@@ -1,0 +1,122 @@
+import { mkdtempSync, rmSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
+import { afterAll, beforeAll, describe, expect, it } from 'vitest';
+
+import { createServerlessRuntime, resetServerlessRuntimeCache, type ServerlessRuntime } from '../../src/runtime/serverless.js';
+import { handleApiRoute } from '../../src/http/router.js';
+import { silentLogger } from '../../src/core/logger.js';
+
+describe('POST /api/v1/jobs/:id/dispatch (targeted immediate dispatch)', () => {
+  const dataDir = mkdtempSync(join(tmpdir(), 'email-dispatch-id-test-'));
+  let runtime: ServerlessRuntime;
+
+  beforeAll(async () => {
+    resetServerlessRuntimeCache();
+    runtime = await createServerlessRuntime(
+      {
+        EMAIL_ENGINE_DB_URL: join(dataDir, 'engine.db'),
+        EMAIL_ENABLE_SEND: 'true',
+        EMAIL_ENGINE_TMP_DIR: dataDir,
+      },
+      silentLogger(),
+    );
+    runtime.core.registry.setProviderOptions({ env: {}, mockSeeds: { empty: { folders: ['INBOX', 'Sent'], messages: [] } } });
+    await runtime.core.registry.upsert({
+      accountId: 'sales-a',
+      projectId: 'jinhong',
+      provider: 'mock',
+      email: 'sales-a@example.tech',
+      mockFixture: 'empty',
+      dailyLimit: 100,
+    });
+    await runtime.core.registry.upsert({
+      accountId: 'sales-b',
+      projectId: 'ailandao',
+      provider: 'mock',
+      email: 'sales-b@example.tech',
+      mockFixture: 'empty',
+      dailyLimit: 100,
+    });
+    for (const [acc, proj] of [['sales-a', 'jinhong'], ['sales-b', 'ailandao']] as const) {
+      await runtime.core.grants.create({
+        projectId: proj,
+        accountId: acc,
+        name: `${proj} auto`,
+        mailTypes: ['outreach'],
+        recipientExact: [],
+        recipientDomains: ['@buyer.example'],
+        dailyCap: 100,
+        autoSend: true,
+        validFrom: new Date(Date.now() - 1000).toISOString(),
+        validUntil: new Date(Date.now() + 86_400_000).toISOString(),
+      });
+    }
+  });
+
+  afterAll(async () => {
+    await runtime.close();
+    resetServerlessRuntimeCache();
+    rmSync(dataDir, { recursive: true, force: true });
+  });
+
+  it('dispatches only the requested job without touching sibling queued jobs, and is idempotent', async () => {
+    const first = await runtime.core.jobCreate({
+      account_id: 'sales-b',
+      project_id: 'ailandao',
+      mail_type: 'outreach',
+      subject: 'Sibling',
+      to: ['other@buyer.example'],
+      text: 'Hello\n\nReply STOP to unsubscribe.',
+    });
+    const second = await runtime.core.jobCreate({
+      account_id: 'sales-a',
+      project_id: 'jinhong',
+      mail_type: 'outreach',
+      subject: 'Target',
+      to: ['target@buyer.example'],
+      text: 'Hello\n\nReply STOP to unsubscribe.',
+    });
+
+    const dispatched = await handleApiRoute(
+      runtime.core,
+      `/api/v1/jobs/${second.job_id}/dispatch`,
+      'POST',
+      new URLSearchParams(),
+      {},
+      { dispatchJob: (id) => runtime.worker.dispatchJob(id) },
+    );
+    expect(dispatched.status).toBe(200);
+    expect((dispatched.json as { status: string }).status).toBe('SENT');
+
+    // Sibling job from another project must remain untouched (QUEUED).
+    const siblingAfter = await runtime.core.jobStatus(first.job_id);
+    expect(siblingAfter.status).toBe('QUEUED');
+
+    // Calling dispatch a second time on a SENT job is a safe no-op returning SENT.
+    const replay = await handleApiRoute(
+      runtime.core,
+      `/api/v1/jobs/${second.job_id}/dispatch`,
+      'POST',
+      new URLSearchParams(),
+      {},
+      { dispatchJob: (id) => runtime.worker.dispatchJob(id) },
+    );
+    expect(replay.status).toBe(200);
+    expect((replay.json as { status: string; provider_message_id: string }).provider_message_id)
+      .toBe((dispatched.json as { provider_message_id: string }).provider_message_id);
+  });
+
+  it('returns 404 for unknown job IDs', async () => {
+    await expect(
+      handleApiRoute(
+        runtime.core,
+        '/api/v1/jobs/job_missing_000/dispatch',
+        'POST',
+        new URLSearchParams(),
+        {},
+        { dispatchJob: (id) => runtime.worker.dispatchJob(id) },
+      ),
+    ).rejects.toThrow(/NOT_FOUND/);
+  });
+});

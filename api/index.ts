@@ -437,7 +437,9 @@ export default async function handler(request: Request): Promise<Response> {
       if (path === '/api/v1/accounts' && method === 'POST' && String(body.provider) === 'mock' && process.env.EMAIL_ALLOW_MOCK_ACCOUNTS !== 'true') {
         return jsonResponse({ error: { code: 'FORBIDDEN', message: 'mock accounts are not allowed in the cloud runtime (set EMAIL_ALLOW_MOCK_ACCOUNTS=true only for scratch/staging databases)' } }, 403);
       }
-      const result = await handleApiRoute(runtimeInstance.core, path, method, url.searchParams, body);
+      const result = await handleApiRoute(runtimeInstance.core, path, method, url.searchParams, body, {
+        dispatchJob: (jobId) => runtimeInstance.worker.dispatchJob(jobId),
+      });
       return jsonResponse(result.json, result.status);
     }
 
