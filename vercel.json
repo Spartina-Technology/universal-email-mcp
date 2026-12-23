@@ -13,11 +13,21 @@
       "config": {
         "maxDuration": 60,
         "memory": 1024,
-        "includeFiles": ["api/serverless.cjs", "docs/CHATGPT_SETUP_CN.md", "docs/JINHONG_INTEGRATION_CONTRACT_CN.md"]
+        "includeFiles": [
+          "api/serverless.cjs",
+          "docs/CHATGPT_SETUP_CN.md",
+          "docs/JINHONG_INTEGRATION_CONTRACT_CN.md"
+        ]
       }
     }
   ],
   "routes": [
-    { "src": "/(.*)", "dest": "/api/handler.cjs" }
+    {
+      "src": "/(.*)",
+      "dest": "/api/handler.cjs"
+    }
+  ],
+  "regions": [
+    "sin1"
   ]
 }
