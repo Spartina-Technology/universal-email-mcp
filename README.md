@@ -4,6 +4,8 @@ A provider-agnostic, multi-account [Model Context Protocol (MCP)](https://modelc
 
 [Overview](#1-system-overview) · [Local Quickstart](#2-run-the-offline-worked-trace-local-stdio) · [9 vs 27 Tools](#3-local-stdio-9-tools-vs-cloud-http-27-tools) · [Approval Lifecycle](#4-email-lifecycle-and-fail-closed-safety) · [Cloud & Vercel Isolation](#5-cloud-deployment-oauth-21-and-vercel-isolation) · [Providers & Env](#6-configuration-and-provider-presets) · [中文文档](README.zh-CN.md) · [Architecture Guide](docs/ARCHITECTURE-BLOG.md)
 
+**Related Ecosystem & Case Studies:** [Lead Qualification & Fail-Closed Email Ops Case Study](https://1235357.github.io/projects/wku-overseas-lead-qualification.html) · [Engineering Note](https://1235357.github.io/agent-delivery-handbook/notes/blog-universal-email-mcp.html) · [Agent Continue Docs](https://spartina-technology.github.io/agent-continue/) · [Spartina Technology Preview](https://spartina-technology.github.io/spartina-tech-preview/) · [Advisor Portfolio](https://1235357.github.io/)
+
 ---
 
 ## 1. System Overview
@@ -123,8 +125,7 @@ All tools accept and return structured JSON with a stable error envelope (`error
 | **Default Config (Fail-Closed)** | `EMAIL_ENABLE_SEND` unset or `false` (or per-account `send.enabled=false`). | Refused immediately with `SEND_DISABLED`; zero SMTP sockets opened. | Dual opt-in switch required before any outbound path activates. |
 | **Draft Tampered or Replayed (Fail-Closed)** | Draft edited after approval, token expired (`>15m` default / `>1h` max), or token reused. | Refused with `APPROVAL_INVALID`; token ledger stores hashes only (`0600`). | SHA-256 binding prevents silent recipient or body modification. |
 | **Authorization Window Expired (Fail-Closed)** | `EMAIL_SEND_AUTHORIZATION_EXPIRES_AT` passed or `EMAIL_SEND_SUBMISSION_LIMIT` reached in current `EMAIL_SEND_WINDOW_KEY`. | Both submission API and background worker refuse (`SEND_AUTHORIZATION_EXPIRED` / budget cap). | Durable DB counter stops runaway retries across serverless instances. |
-| **Prompt Injection / SSRF / CRLF (Boundary)** | Malicious HTML/script in body, private/loopback IMAP host, or `
-` header injection. | HTML sanitized & tagged `untrusted-external`; private host & CRLF rejected pre-connect. | Model cannot self-mint tokens or pivot into internal networks. |
+| **Prompt Injection / SSRF / CRLF (Boundary)** | Malicious HTML/script in body, private/loopback IMAP host, or `\r\n` header injection. | HTML sanitized & tagged `untrusted-external`; private host & CRLF rejected pre-connect. | Model cannot self-mint tokens or pivot into internal networks. |
 
 > **Trust Boundary:** If an autonomous agent can execute arbitrary shell commands in the same OS environment as `dist/cli/approve.js`, treat the local approval boundary as compromised—run `approve.js` in a separate operator terminal outside the agent's shell context. See [`SECURITY.md`](SECURITY.md) for the full threat model.
 
