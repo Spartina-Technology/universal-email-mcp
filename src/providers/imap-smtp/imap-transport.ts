@@ -183,17 +183,32 @@ export class ImapFlowTransport implements ImapTransport {
         socketTimeout: this.options.socketTimeoutMs ?? 30_000,
         clientInfo: { name: 'universal-email-mcp', version: VERSION },
       });
-      client.on('close', () => {
+      let tornDown = false;
+      const teardown = (): void => {
+        if (tornDown) {
+          return;
+        }
+        tornDown = true;
         // Drop the cached client so the next operation reconnects instead of
         // replaying commands into a dead socket.
         if (this.client === client) {
           this.client = null;
         }
-      });
+        try {
+          client.close();
+        } catch {
+          // Already closed or socket destroyed.
+        }
+      };
+      // Serverless containers freeze/reuse processes between invocations. If an
+      // idle or timed-out NetEase TLSSocket emits 'error' (e.g. Socket timeout)
+      // without a listener, Node terminates the container (exit status 129).
+      client.on('error', teardown);
+      client.on('close', teardown);
       try {
         await client.connect();
       } catch (error) {
-        client.close();
+        teardown();
         throw mapImapError(error);
       }
       this.client = client;
@@ -275,7 +290,9 @@ export class ImapFlowTransport implements ImapTransport {
       }
       // Force a fresh session for the retry, then re-select the mailbox the
       // original attempt was operating on (fresh sessions select nothing).
-      this.client = null;
+      if (this.client === first) {
+        this.client = null;
+      }
       try { first.close(); } catch { /* ignore */ }
       const second = await this.connect();
       if (this.lastMailbox !== null) {
@@ -411,6 +428,10 @@ export class ImapFlowTransport implements ImapTransport {
   }
 
   async close(): Promise<void> {
+    const pending = this.connectPromise;
+    if (pending !== null) {
+      await pending.catch(() => undefined);
+    }
     const client = this.client;
     this.client = null;
     if (client === null) {
@@ -419,7 +440,7 @@ export class ImapFlowTransport implements ImapTransport {
     try {
       await client.logout();
     } catch {
-      client.close();
+      try { client.close(); } catch { /* already closed */ }
     }
   }
 }

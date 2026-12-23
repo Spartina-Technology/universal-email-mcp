@@ -196,12 +196,17 @@ async function buildRuntime(env: NodeJS.ProcessEnv, logger: Logger): Promise<Ser
         let timeoutHandle: NodeJS.Timeout | undefined;
         try {
           return await Promise.race([
-            sync.syncAccount(account).then((res) => ({ account_id: account.account_id, ...res })),
+            sync
+              .syncAccount(account)
+              .then((res) => ({ account_id: account.account_id, ...res }))
+              .finally(() => registry.closeProvider(account.account_id).catch(() => undefined)),
             new Promise<Record<string, unknown>>((resolve) => {
-              timeoutHandle = setTimeout(
-                () => resolve({ account_id: account.account_id, skipped: 'deadline', errors: ['deadline'] }),
-                remainingMs,
-              );
+              timeoutHandle = setTimeout(() => {
+                // Force-close the timed-out account's idle IMAP socket immediately
+                // instead of leaving it dangling inside a warm serverless container.
+                void registry.closeProvider(account.account_id).catch(() => undefined);
+                resolve({ account_id: account.account_id, skipped: 'deadline', errors: ['deadline'] });
+              }, remainingMs);
             }),
           ]);
         } finally {
@@ -285,6 +290,8 @@ async function buildRuntime(env: NodeJS.ProcessEnv, logger: Logger): Promise<Ser
         const message = error instanceof Error ? error.message : String(error);
         await registry.setStatus(account.account_id, { imapStatus: 'unreachable', lastError: message.slice(0, 300) });
         checked.push({ account_id: account.account_id, imap_status: 'unreachable', error: message.slice(0, 200) });
+      } finally {
+        await registry.closeProvider(account.account_id).catch(() => undefined);
       }
     }
     await heartbeat('cron-health');

@@ -459,10 +459,20 @@ export class AccountRegistry {
     return value;
   }
 
+  async closeProvider(accountId: string): Promise<void> {
+    const provider = this.providers.get(accountId);
+    if (provider === undefined) {
+      return;
+    }
+    this.providers.delete(accountId);
+    await provider.close();
+  }
+
   async closeAll(): Promise<void> {
-    for (const provider of this.providers.values()) {
+    const active = [...this.providers.values()];
+    this.providers.clear();
+    for (const provider of active) {
       await provider.close();
     }
-    this.providers.clear();
   }
 }
