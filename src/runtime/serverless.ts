@@ -195,37 +195,40 @@ async function buildRuntime(env: NodeJS.ProcessEnv, logger: Logger): Promise<Ser
       accounts.map(async (account): Promise<Record<string, unknown>> => {
         let timeoutHandle: NodeJS.Timeout | undefined;
         let capturedProvider: Awaited<ReturnType<typeof registry.providerFor>> | undefined;
+        const boundedClose = async (prov: typeof capturedProvider): Promise<void> => {
+          if (prov === undefined) return;
+          let closeTimer: NodeJS.Timeout | undefined;
+          try {
+            await Promise.race([
+              registry.closeProviderIfSame(account.account_id, prov).catch(() => undefined),
+              new Promise<void>((r) => { closeTimer = setTimeout(r, 3_500); }),
+            ]);
+          } finally {
+            if (closeTimer !== undefined) clearTimeout(closeTimer);
+          }
+        };
         try {
-          capturedProvider = await registry.providerFor(account.account_id).catch(() => undefined);
           return await Promise.race([
-            sync
-              .syncAccount(account)
-              .then((res) => ({ account_id: account.account_id, ...res }))
-              .finally(() =>
-                capturedProvider === undefined
-                  ? undefined
-                  : registry.closeProviderIfSame(account.account_id, capturedProvider).catch(() => undefined),
-              ),
+            (async () => {
+              capturedProvider = await registry.providerFor(account.account_id);
+              const res = await sync.syncAccount(account);
+              return { account_id: account.account_id, ...res };
+            })().finally(() => boundedClose(capturedProvider)),
             new Promise<Record<string, unknown>>((resolve) => {
               timeoutHandle = setTimeout(() => {
-                // Close only the specific provider instance started for this sync pass.
-                if (capturedProvider !== undefined) {
-                  void registry.closeProviderIfSame(account.account_id, capturedProvider).catch(() => undefined);
-                }
+                void boundedClose(capturedProvider);
                 resolve({ account_id: account.account_id, skipped: 'deadline', errors: ['deadline'] });
               }, remainingMs);
             }),
           ]);
+        } catch (error) {
+          const message = error instanceof Error ? error.message : String(error);
+          return { account_id: account.account_id, errors: [message.slice(0, 200)] };
         } finally {
           if (timeoutHandle !== undefined) {
             clearTimeout(timeoutHandle);
           }
-          if (capturedProvider !== undefined) {
-            await Promise.race([
-              registry.closeProviderIfSame(account.account_id, capturedProvider).catch(() => undefined),
-              new Promise<void>((r) => setTimeout(r, 2_500)),
-            ]);
-          }
+          await boundedClose(capturedProvider);
         }
       }),
     );
@@ -306,10 +309,15 @@ async function buildRuntime(env: NodeJS.ProcessEnv, logger: Logger): Promise<Ser
         checked.push({ account_id: account.account_id, imap_status: 'unreachable', error: message.slice(0, 200) });
       } finally {
         if (healthProvider !== undefined) {
-          await Promise.race([
-            registry.closeProviderIfSame(account.account_id, healthProvider).catch(() => undefined),
-            new Promise<void>((r) => setTimeout(r, 2_500)),
-          ]);
+          let closeTimer: NodeJS.Timeout | undefined;
+          try {
+            await Promise.race([
+              registry.closeProviderIfSame(account.account_id, healthProvider).catch(() => undefined),
+              new Promise<void>((r) => { closeTimer = setTimeout(r, 3_500); }),
+            ]);
+          } finally {
+            if (closeTimer !== undefined) clearTimeout(closeTimer);
+          }
         }
       }
     }

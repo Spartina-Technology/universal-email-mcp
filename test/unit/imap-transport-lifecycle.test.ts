@@ -116,4 +116,17 @@ describe('ImapFlowTransport lifecycle hardening', () => {
     await expect(transport.listMailboxes()).rejects.toThrow(/closed/i);
     expect(createdClients).toHaveLength(0);
   });
+
+  it('calls client.close() when client.logout() rejects during transport close', async () => {
+    const transport = new ImapFlowTransport({
+      host: '93.184.216.34', port: 993, secure: true, requireTls: true,
+      username: 'sales@example.com', password: 'redacted', allowPrivateHosts: false,
+    });
+    await transport.listMailboxes();
+    const client = createdClients[0]!;
+    client.logout = async () => { throw new Error('socket dropped'); };
+    await transport.close();
+    expect(client.closeCalls).toBeGreaterThanOrEqual(1);
+    expect(client.usable).toBe(false);
+  });
 });

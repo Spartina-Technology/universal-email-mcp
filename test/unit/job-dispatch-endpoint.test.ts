@@ -127,10 +127,7 @@ describe('POST /api/v1/jobs/:id/dispatch EGM edge cases', () => {
     const noHandler = await handleApiRoute(stubCore, '/api/v1/jobs/job_1/dispatch', 'POST', new URLSearchParams(), {});
     expect(noHandler.status).toBe(501);
 
-    await expect(
-      handleApiRoute(stubCore, '/api/v1/jobs/%E0%A4%A/dispatch', 'POST', new URLSearchParams(), {}, {
-        dispatchJob: async () => false,
-      }),
-    ).rejects.toThrow(/INVALID_ARGUMENT/);
+    const badEnc = await handleApiRoute(stubCore, '/api/v1/jobs/%E0%A4%A/dispatch', 'POST', new URLSearchParams(), {}, { dispatchJob: async () => false });
+    expect(badEnc.status).toBe(400);
   });
 });

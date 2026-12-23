@@ -460,35 +460,37 @@ export class AccountRegistry {
   }
 
   private readonly closingProviders = new WeakMap<EmailProvider, Promise<void>>();
-  private readonly closingByAccount = new Map<string, Promise<void>>();
+  private readonly inflightCloses = new Set<Promise<void>>();
+
+  private startClose(provider: EmailProvider): Promise<void> {
+    let closePromise = this.closingProviders.get(provider);
+    if (closePromise === undefined) {
+      closePromise = Promise.resolve()
+        .then(() => provider.close())
+        .then(() => undefined, () => undefined);
+      this.closingProviders.set(provider, closePromise);
+      this.inflightCloses.add(closePromise);
+      const tracked = closePromise;
+      void tracked.finally(() => this.inflightCloses.delete(tracked));
+    }
+    return closePromise;
+  }
 
   /** Close only if the cached provider is still the exact instance obtained by caller. */
   async closeProviderIfSame(accountId: string, expected?: EmailProvider): Promise<void> {
     const current = this.providers.get(accountId);
     if (current === undefined) {
-      const inflight = this.closingByAccount.get(accountId);
-      if (inflight !== undefined) await inflight;
+      if (expected !== undefined) {
+        const prev = this.closingProviders.get(expected);
+        if (prev !== undefined) await prev;
+      }
       return;
     }
     if (expected !== undefined && current !== expected) {
       return;
     }
     this.providers.delete(accountId);
-    let closePromise = this.closingProviders.get(current);
-    if (closePromise === undefined) {
-      closePromise = current.close().then(
-        () => undefined,
-        () => undefined,
-      );
-      this.closingProviders.set(current, closePromise);
-      this.closingByAccount.set(accountId, closePromise);
-      void closePromise.finally(() => {
-        if (this.closingByAccount.get(accountId) === closePromise) {
-          this.closingByAccount.delete(accountId);
-        }
-      });
-    }
-    await closePromise;
+    await this.startClose(current);
   }
 
   async closeProvider(accountId: string): Promise<void> {
@@ -498,7 +500,6 @@ export class AccountRegistry {
   async closeAll(): Promise<void> {
     const active = [...this.providers.values()];
     this.providers.clear();
-    const pending = [...this.closingByAccount.values()];
-    await Promise.allSettled([...active.map((provider) => provider.close()), ...pending]);
+    await Promise.allSettled([...active.map((provider) => this.startClose(provider)), ...this.inflightCloses]);
   }
 }

@@ -447,29 +447,32 @@ export class ImapFlowTransport implements ImapTransport {
 
   async close(): Promise<void> {
     this.closed = true;
-    const bounded = async (promise: Promise<unknown>, ms: number): Promise<boolean> => {
+    const bounded = async (start: () => Promise<unknown>, ms: number): Promise<boolean> => {
       let timer: NodeJS.Timeout | undefined;
       try {
+        const promise = start();
         return await Promise.race([
-          promise.then(() => true, () => true),
+          promise.then(() => true, () => false),
           new Promise<boolean>((resolve) => {
             timer = setTimeout(() => resolve(false), ms);
           }),
         ]);
+      } catch {
+        return false;
       } finally {
         if (timer !== undefined) clearTimeout(timer);
       }
     };
     const pending = this.connectPromise;
     if (pending !== null) {
-      await bounded(pending, 2_000);
+      await bounded(() => pending, 1_500);
     }
     const client = this.client;
     this.client = null;
     if (client === null) {
       return;
     }
-    const loggedOut = await bounded(client.logout(), 2_000);
+    const loggedOut = await bounded(() => client.logout(), 1_500);
     if (!loggedOut) {
       try { client.close(); } catch { /* already closed */ }
     }

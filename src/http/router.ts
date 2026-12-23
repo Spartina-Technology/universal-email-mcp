@@ -171,7 +171,7 @@ export async function handleApiRoute(
     try {
       jobId = decodeURIComponent(jobDispatchMatch[1] ?? '');
     } catch {
-      throw new Error('INVALID_ARGUMENT: malformed job id encoding');
+      return { status: 400, json: { error: { code: 'INVALID_ARGUMENT', message: 'malformed job id encoding' } } };
     }
     if (options?.dispatchJob === undefined) {
       return {
