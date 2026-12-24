@@ -134,6 +134,15 @@ describe('deploy workflow: hardening (V0.4.1 P0-04)', () => {
     expect(previewJob).toContain("github.event_name == 'pull_request'");
   });
 
+  it('binds smoke to the current preview and keeps responses out of shared temp files', () => {
+    expect(previewJob).toContain("state.get('projectId')");
+    expect(previewJob).toContain('EMAIL_PREVIEW_ORIGIN=https://{final_url}');
+    expect(previewJob).toContain('await checkPreviewHealth(process.env.EMAIL_PREVIEW_ORIGIN)');
+    expect(previewJob).toContain('mktemp -d "$RUNNER_TEMP/');
+    expect(previewJob).not.toMatch(/\/tmp\/(?:preview-url|h[.]|sys[.]|init[.]|tools[.])/);
+    expect(previewJob).toContain('node scripts/mcp-client-validate.mjs');
+  });
+
   it('deep smoke test asserts DB isolation, send-disabled, MCP initialize and exactly 27 tools', () => {
     expect(previewJob).toContain('email_engine_preview');
     expect(previewJob).toContain('.database | split("@")[0] == "email_engine_preview"');

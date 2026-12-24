@@ -229,7 +229,7 @@ jobs:
           fi
           export TEAM_QUERY
           python3 <<'PY'
-          import json, os, pathlib, time, urllib.request
+          import json, os, pathlib, re, time, urllib.request
 
           token = os.environ['VERCEL_TOKEN']
           project = os.environ['PROJECT_NAME']
@@ -290,7 +290,13 @@ jobs:
                   raise SystemExit('::error::Deployment must belong to the expected project and have Preview target (null)')
               if ready == 'READY':
                   final_url = state.get('url') or url
-                  open('/tmp/preview-url.txt', 'w').write(f'https://{final_url}')
+                  if not re.fullmatch(r'[A-Za-z0-9-]+[.]vercel[.]app', final_url):
+                      raise SystemExit('::error::Expected a Vercel Preview deployment hostname')
+                  # Keep the validated target local to this job on persistent runners.
+                  with open(os.environ['GITHUB_ENV'], 'a') as env:
+                      print(f'EMAIL_PREVIEW_ORIGIN=https://{final_url}', file=env)
+                  with open(os.environ['GITHUB_STEP_SUMMARY'], 'a') as summary:
+                      print(f'PREVIEW_URL=https://{final_url}', file=summary)
                   print(f'PREVIEW_URL=https://{final_url}')
                   raise SystemExit(0)
               if ready in ('ERROR', 'CANCELED'):
@@ -300,46 +306,38 @@ jobs:
           print('::error::deployment 轮询超时（8 分钟）')
           raise SystemExit(1)
           PY
-          echo "PREVIEW_URL=$(cat /tmp/preview-url.txt)" >> "$GITHUB_STEP_SUMMARY"
 
       - name: Deep smoke test (preview)
         env:
           API_TOKEN: ${{ secrets.EMAIL_ENGINE_API_TOKEN }}
         run: |
           set -euo pipefail
-          url=$(cat /tmp/preview-url.txt)
-          # 0) boot diagnostic（模块加载 + 环境变量接线，无敏感值）
-          echo "0) boot: $(curl -s --max-time 30 "${url}/api/v1/boot" | head -c 400)"
-          # 1) liveness
-          ok=''
-          for i in $(seq 1 12); do
-            code=$(curl -s -D /tmp/h.headers -o /tmp/h.json -w '%{http_code}' --max-time 30 "${url}/api/v1/health") || true
-            [[ "$code" == "200" ]] && { ok=1; break; }
-            echo "attempt $i: HTTP ${code}"; grep -iE '^(x-vercel-error|location)' /tmp/h.headers 2>/dev/null | head -2 || true
-            [ -s /tmp/h.json ] && head -c 300 /tmp/h.json && echo
-            sleep 10
-          done
-          [[ -n "$ok" ]] || { echo "::error::preview /api/v1/health 未通过"; exit 1; }
-          echo "1) health OK"
+          url="${EMAIL_PREVIEW_ORIGIN:?Missing validated preview origin}"
+          scratch=$(mktemp -d "$RUNNER_TEMP/email-preview.XXXXXXXX")
+          # Check the same origin with the Node transport used by the MCP client.
+          node --import tsx --input-type=module <<'JS'
+          import { checkPreviewHealth } from './scripts/preview-health.ts';
+          await checkPreviewHealth(process.env.EMAIL_PREVIEW_ORIGIN);
+          JS
           # 2) system/health：数据库隔离 + 禁发证据
-          code=$(curl -s -o /tmp/sys.json -w '%{http_code}' --max-time 60 \
+          code=$(curl -s -o "$scratch/sys.json" -w '%{http_code}' --max-time 60 \
             -H "Authorization: Bearer ${API_TOKEN}" "${url}/api/v1/system/health")
-          [[ "$code" == "200" ]] || { echo "::error::system/health HTTP ${code}"; head -c 400 /tmp/sys.json; exit 1; }
-          jq -e '.database | split("@")[0] == "email_engine_preview"' /tmp/sys.json > /dev/null \
-            || { echo "::error::隔离证据失败：preview 未使用 email_engine_preview"; cat /tmp/sys.json; exit 1; }
-          jq -e '.policy.global_send_enabled == false' /tmp/sys.json > /dev/null \
-            || { echo "::error::禁发证据失败：preview global_send_enabled != false"; cat /tmp/sys.json; exit 1; }
-          echo "2) DB isolation OK ($(jq -r .database /tmp/sys.json)), send disabled OK"
+          [[ "$code" == "200" ]] || { echo "::error::system/health HTTP ${code}"; exit 1; }
+          jq -e '.database | split("@")[0] == "email_engine_preview"' "$scratch/sys.json" > /dev/null \
+            || { echo "::error::隔离证据失败：preview 未使用 email_engine_preview"; exit 1; }
+          jq -e '.policy.global_send_enabled == false' "$scratch/sys.json" > /dev/null \
+            || { echo "::error::禁发证据失败：preview global_send_enabled != false"; exit 1; }
+          echo "2) DB isolation OK, send disabled OK"
           # 3) MCP initialize
           code=$(curl -s --max-time 60 -w '%{http_code}' -X POST "${url}/mcp" \
             -H "Authorization: Bearer ${API_TOKEN}" \
             -H 'content-type: application/json' \
             -H 'accept: application/json, text/event-stream' \
             -d '{"jsonrpc":"2.0","id":1,"method":"initialize","params":{"protocolVersion":"2025-03-26","capabilities":{},"clientInfo":{"name":"deploy-smoke","version":"0.0.0"}}}' \
-            -o /tmp/init.json)
+            -o "$scratch/init.json")
           [[ "$code" == "200" ]] || { echo "::error::MCP initialize HTTP ${code}"; exit 1; }
-          jq -e '.result.serverInfo.name == "universal-email-mcp"' /tmp/init.json > /dev/null \
-            || { echo "::error::MCP initialize 失败"; cat /tmp/init.json; exit 1; }
+          jq -e '.result.serverInfo.name == "universal-email-mcp"' "$scratch/init.json" > /dev/null \
+            || { echo "::error::MCP initialize 失败"; exit 1; }
           echo "3) MCP initialize OK"
           # 4) tools/list 必须返回全部 27 个真实注册工具
           code=$(curl -s --max-time 60 -w '%{http_code}' -X POST "${url}/mcp" \
@@ -347,11 +345,11 @@ jobs:
             -H 'content-type: application/json' \
             -H 'accept: application/json, text/event-stream' \
             -d '{"jsonrpc":"2.0","id":2,"method":"tools/list"}' \
-            -o /tmp/tools.json)
+            -o "$scratch/tools.json")
           [[ "$code" == "200" ]] || { echo "::error::MCP tools/list HTTP ${code}"; exit 1; }
-          count=$(jq '.result.tools | length' /tmp/tools.json)
-          [[ "$count" == "27" ]] || { echo "::error::tools/list 返回 ${count} 个工具（应为 27）"; cat /tmp/tools.json; exit 1; }
-          jq -r '.result.tools[].name' /tmp/tools.json | sed 's/^/   - /'
+          count=$(jq '.result.tools | length' "$scratch/tools.json")
+          [[ "$count" == "27" ]] || { echo "::error::tools/list 返回 ${count} 个工具（应为 27）"; exit 1; }
+          jq -r '.result.tools[].name' "$scratch/tools.json" | sed 's/^/   - /'
           echo "4) MCP tools/list OK (27 tools)"
           # 5) 真实 MCP 客户端会话（@modelcontextprotocol/sdk）：完整握手 + 工具调用
           MCP_URL="${url}/mcp" node scripts/mcp-client-validate.mjs
