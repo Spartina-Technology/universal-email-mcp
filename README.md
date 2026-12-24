@@ -119,7 +119,7 @@ The [local server](src/tools/register.ts) registers nine tools. The [HTTP server
 
 | Operation | Authorization | What success establishes |
 | --- | --- | --- |
-| Local `email_send_draft` | A single-use approval for the saved draft, plus the applicable send policy. | The configured provider accepted the submission. |
+| Local `email_send_draft` | A single-use approval for the saved draft, plus the applicable send policy. | The [provider returned a receipt](src/tools/handlers.ts). Check `accepted`, `rejected` and `partial` for individual recipients. |
 | Cloud `email_send` | The engine verifies an approval token bound to the account, saved draft and content. | The engine queued a job for a worker. |
 | Cloud `email_job_create` | An active `auto_send` grant must cover the account, mail type and recipients within its daily cap. | The engine queued an inline job. The worker checks grant coverage again when it claims the job. |
 
