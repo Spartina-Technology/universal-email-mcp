@@ -187,7 +187,7 @@ describe('claimNext Head-of-Line fix', () => {
     expect(result).toBeNull();
     expect(queries).toHaveLength(1);
     expect(queries[0]?.sql.replace(/\s+/g, ' ').trim()).toBe(
-      "SELECT * FROM jobs WHERE status IN ('APPROVED','QUEUED') AND next_attempt_at <= ? ORDER BY created_at ASC LIMIT 50 FOR UPDATE SKIP LOCKED",
+      "SELECT * FROM jobs WHERE status IN ('APPROVED','QUEUED','DEFERRED') AND attempts < max_attempts AND next_attempt_at <= ? ORDER BY created_at ASC LIMIT 50 FOR UPDATE SKIP LOCKED",
     );
   });
 });

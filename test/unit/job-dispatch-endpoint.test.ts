@@ -107,6 +107,84 @@ describe('POST /api/v1/jobs/:id/dispatch (targeted immediate dispatch)', () => {
       .toBe((dispatched.json as { provider_message_id: string }).provider_message_id);
   });
 
+  it('recovers a due DEFERRED job while keeping future and exhausted DEFERRED jobs parked', async () => {
+    const due = await runtime.core.jobCreate({
+      account_id: 'sales-a',
+      project_id: 'jinhong',
+      mail_type: 'outreach',
+      subject: 'Deferred due',
+      to: ['due@buyer.example'],
+      text: 'Hello\n\nReply STOP to unsubscribe.',
+    });
+    const future = await runtime.core.jobCreate({
+      account_id: 'sales-a',
+      project_id: 'jinhong',
+      mail_type: 'outreach',
+      subject: 'Deferred future',
+      to: ['future@buyer.example'],
+      text: 'Hello\n\nReply STOP to unsubscribe.',
+    });
+    const exhausted = await runtime.core.jobCreate({
+      account_id: 'sales-a',
+      project_id: 'jinhong',
+      mail_type: 'outreach',
+      subject: 'Deferred exhausted',
+      to: ['exhausted@buyer.example'],
+      text: 'Hello\n\nReply STOP to unsubscribe.',
+    });
+    const pastIso = new Date(Date.now() - 5_000).toISOString();
+    const futureIso = new Date(Date.now() + 600_000).toISOString();
+    await runtime.db.run(
+      `UPDATE jobs SET status = 'DEFERRED', attempts = 1, max_attempts = 5, next_attempt_at = ? WHERE job_id = ?`,
+      pastIso,
+      due.job_id,
+    );
+    await runtime.db.run(
+      `UPDATE jobs SET status = 'DEFERRED', attempts = 1, max_attempts = 5, next_attempt_at = ? WHERE job_id = ?`,
+      futureIso,
+      future.job_id,
+    );
+    await runtime.db.run(
+      `UPDATE jobs SET status = 'DEFERRED', attempts = 5, max_attempts = 5, next_attempt_at = ? WHERE job_id = ?`,
+      pastIso,
+      exhausted.job_id,
+    );
+
+    const resDue = await handleApiRoute(
+      runtime.core,
+      `/api/v1/jobs/${due.job_id}/dispatch`,
+      'POST',
+      new URLSearchParams(),
+      {},
+      { dispatchJob: (id) => runtime.worker.dispatchJob(id) },
+    );
+    expect(resDue.status).toBe(200);
+    expect((resDue.json as { status: string; dispatched: boolean }).dispatched).toBe(true);
+    expect((resDue.json as { status: string }).status).toBe('SENT');
+
+    const resFuture = await handleApiRoute(
+      runtime.core,
+      `/api/v1/jobs/${future.job_id}/dispatch`,
+      'POST',
+      new URLSearchParams(),
+      {},
+      { dispatchJob: (id) => runtime.worker.dispatchJob(id) },
+    );
+    expect((resFuture.json as { status: string; dispatched: boolean }).dispatched).toBe(false);
+    expect((resFuture.json as { status: string }).status).toBe('DEFERRED');
+
+    const resExhausted = await handleApiRoute(
+      runtime.core,
+      `/api/v1/jobs/${exhausted.job_id}/dispatch`,
+      'POST',
+      new URLSearchParams(),
+      {},
+      { dispatchJob: (id) => runtime.worker.dispatchJob(id) },
+    );
+    expect((resExhausted.json as { status: string; dispatched: boolean }).dispatched).toBe(false);
+    expect((resExhausted.json as { status: string }).status).toBe('DEFERRED');
+  });
+
   it('returns 404 for unknown job IDs', async () => {
     await expect(
       handleApiRoute(

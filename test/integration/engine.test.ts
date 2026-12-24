@@ -273,6 +273,8 @@ describe('job queue and worker', () => {
     const still = await core.jobStatus(job.job_id);
     expect(still.status).toBe('DEFERRED');
     expect(still.attempts).toBe(1);
+    // Cancel so later shared-DB tests invoking a single worker.tick() are isolated.
+    await jobs.cancel(job.job_id, 'test cleanup');
   });
 
   it('marks stale SENDING jobs UNKNOWN — never auto-resends uncertain deliveries', async () => {

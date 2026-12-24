@@ -251,9 +251,11 @@ export class JobQueue {
     const rowLock = this.db.supportsRowLock ? ' FOR UPDATE SKIP LOCKED' : '';
     return this.db.transaction(async () => {
       // Fetch up to CLAIM_SCAN_LIMIT due jobs in claimable states.
+      // Include DEFERRED once next_attempt_at arrives and attempts < max_attempts
+      // so cooldown/retryable deferrals recover instead of dead-lettering forever.
       const rows = await this.db.all(
         `SELECT * FROM jobs
-         WHERE status IN ('APPROVED','QUEUED') AND next_attempt_at <= ?
+         WHERE status IN ('APPROVED','QUEUED','DEFERRED') AND attempts < max_attempts AND next_attempt_at <= ?
          ORDER BY created_at ASC LIMIT ${CLAIM_SCAN_LIMIT}${rowLock}`,
         nowIsoStr,
       );
@@ -278,7 +280,7 @@ export class JobQueue {
     return this.db.transaction(async () => {
       const row = await this.db.get(
         `SELECT * FROM jobs
-         WHERE job_id = ? AND status IN ('APPROVED','QUEUED') AND next_attempt_at <= ?${rowLock}`,
+         WHERE job_id = ? AND status IN ('APPROVED','QUEUED','DEFERRED') AND attempts < max_attempts AND next_attempt_at <= ?${rowLock}`,
         jobId,
         nowIsoStr,
       );
