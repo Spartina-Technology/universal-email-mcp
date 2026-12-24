@@ -1,6 +1,6 @@
 # universal-email-mcp
 
-一个供应商无关、支持多账号的 [Model Context Protocol (MCP)](https://modelcontextprotocol.io) 邮件服务器与云端邮件引擎，面向 AI Agent 提供邮件读取、搜索、会话还原、分类整理与本地草稿能力，并将所有外发动作严格置于策略开关与人工一次性审批令牌之后。同一套 TypeScript 核心（`Node >= 22.5`）同时驱动 **9 工具本地 stdio 模式** 与 **27 工具云端 Streamable HTTP 引擎**，默认关闭外发并内置完全离线的 Mock 邮箱测试套件。
+这个 [Model Context Protocol (MCP)](https://modelcontextprotocol.io) 邮件服务支持跨账号搜索、阅读会话和准备回复。系统默认关闭外发。本地草稿需要一次性审批，云端还可以接收有效的 `auto_send` 授权范围内的任务。两种模式共用 TypeScript 核心，运行环境为 Node 22.5 及以上版本，均提供本地模拟邮箱测试。
 
 [系统总览](#1-系统总览) · [离线快速体验](#2-离线全流程实操本地-stdio) · [9 工具 vs 27 工具](#3-本地-stdio-9-工具与云端-http-27-工具对比) · [审批与安全边界](#4-邮件生命周期与默认拒绝安全模型) · [云端部署与隔离](#5-云端部署oauth-21-与-vercel-隔离) · [配置与邮箱预设](#6-配置项与邮箱服务商预设) · [English README](README.md) · [架构深度指南](docs/ARCHITECTURE-BLOG.md)
 
@@ -104,16 +104,28 @@ npm test
 
 ## 4. 邮件生命周期与默认拒绝安全模型
 
+### 调用方批准了哪一步？
+
+[本地服务](src/tools/register.ts)注册了 9 个工具。[HTTP 服务](src/tools/register-all.ts)将 12 个邮箱工具与 [15 个引擎工具](src/tools/engine-tools.ts)组合起来。下表列出三种外发操作及各自能确认的结果。
+
+| 操作 | 授权条件 | 成功后能确认什么 |
+| --- | --- | --- |
+| 本地 `email_send_draft` | 已保存的草稿需要一次性审批，还要通过发送策略检查。 | 配置的邮件服务商接受了提交。 |
+| 云端 `email_send` | 引擎核对审批令牌绑定的账号、草稿和内容。 | 任务已入队，等待后台处理。 |
+| 云端 `email_job_create` | 有效的 `auto_send` 授权必须覆盖账号、邮件类型和收件人，且未超过每日上限。 | 任务已入队。后台领取任务时会再次核对授权范围。 |
+
+在[模拟 HTTP 测试](test/integration/http-api.test.ts)中，发往授权范围内地址的确认邮件返回 HTTP 202，查询任务状态得到 `QUEUED`。将收件人换成范围外的地址后，接口返回 HTTP 403。两次结果都不能证明邮件已送达。实现细节见[提交检查](src/engine/core.ts)、[授权规则](src/engine/grants.ts)和[任务领取](src/engine/jobs.ts)。
+
 ![Email Lifecycle and Approval Gate](docs/figures/02-email-lifecycle-and-approval-gate.svg)
 
-*图 2 — 从外部不受信任邮件净化到一次性令牌核销与审计发件的状态流转（[可编辑 `.drawio` 源文件](docs/figures/02-email-lifecycle-and-approval-gate.drawio)）。*
+*图 2 展示草稿审批流程。按授权范围入队的任务另有检查，见上表。[编辑图源](docs/figures/02-email-lifecycle-and-approval-gate.drawio)。*
 
 ### 放行、默认拒绝与安全边界对照表
 
 | 场景 | 前置条件 | 运行结果 | 安全保障 |
 | :--- | :--- | :--- | :--- |
-| **合规审批发件（放行）** | `EMAIL_ENABLE_SEND=true`、账号 `send.enabled=true`、收件人命中 `EMAIL_RECIPIENT_ALLOWLIST`、令牌与草稿 SHA-256 匹配。 | 在发起 SMTP 连接**之前**先核销令牌；经 TLS 465 发送并返回 `providerMessageId` 与脱敏审计记录。 | 先核销后连接，避免网络重试导致重复外发。 |
-| **默认配置拦截（默认拒绝）** | 未开启 `EMAIL_ENABLE_SEND` 或账号级 `send.enabled=false`。 | 直接返回 `SEND_DISABLED`，不会打开任何 SMTP 套接字。 | 双重显式开关防止误触发真实外发。 |
+| **本地草稿审批通过** | 发件开关和收件人策略允许，且有效令牌与草稿匹配。 | 本地服务先核销令牌，再尝试提交给 SMTP 服务。 | 同一份审批不能再次使用。若回执丢失，送达情况仍需核对。 |
+| **本地草稿外发关闭** | 未启用 `EMAIL_ENABLE_SEND`，或账号级外发开关关闭。 | 本地服务在连接 SMTP 之前返回 `SEND_DISABLED`。 | 创建草稿不会自动开启外发。 |
 | **草稿篡改或令牌重放（默认拒绝）** | 草稿内容在审批后被修改、令牌超过有效期（默认 15 分钟 / 上限 1 小时）或被重复提交。 | 直接返回 `APPROVAL_INVALID`；本地台账仅存储令牌哈希（`0600`）。 | SHA-256 内容绑定确保人工批准的收件人与正文不可被静默篡改。 |
 | **授权窗口过期或超额（默认拒绝）** | 超过 `EMAIL_SEND_AUTHORIZATION_EXPIRES_AT` 或达到当前窗口 `EMAIL_SEND_SUBMISSION_LIMIT` 上限。 | 提交接口与后台 Worker 同时拒绝（`SEND_AUTHORIZATION_EXPIRED` / 预算超限）。 | 数据库持久化计数器跨 Serverless 实例生效，杜绝重试刷量。 |
 | **注入 / SSRF / 头注入（安全边界）** | 邮件含恶意脚本、目标主机为内网/回环地址或邮件头含 `
