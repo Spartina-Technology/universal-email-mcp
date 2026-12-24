@@ -1,9 +1,14 @@
 import { mkdtemp, readFile, rm, stat, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { afterEach, beforeEach, describe, expect, it } from 'vitest';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { DraftStore, computeDraftHash } from '../../src/core/draft-store.js';
 import { EmailMcpError } from '../../src/core/errors.js';
+
+vi.mock('node:fs/promises', async (importOriginal) => {
+  const fs = await importOriginal<typeof import('node:fs/promises')>();
+  return { ...fs, writeFile: vi.fn(fs.writeFile) };
+});
 
 async function expectRejects(promise: Promise<unknown>, code: string): Promise<void> {
   try {
@@ -45,14 +50,18 @@ describe('DraftStore', () => {
   });
 
   it('creates drafts with a content hash and restrictive permissions', async () => {
+    vi.mocked(writeFile).mockClear();
     const draft = await store.create(draftInput());
+    expect(writeFile).toHaveBeenCalledWith(expect.any(String), expect.stringContaining(draft.id), { mode: 0o600 });
     expect(draft.id).toMatch(/^drft_[a-f0-9]{24}$/);
     expect(draft.status).toBe('draft');
     expect(draft.contentHash).toBe(computeDraftHash(draft));
 
     const path = join(dataDir, 'drafts', 'demo-a', `${draft.id}.json`);
     const info = await stat(path);
-    expect(info.mode & 0o777).toBe(0o600);
+    expect(info.isFile()).toBe(true);
+    // Windows stat cannot report the POSIX permission bits or verify NTFS ACLs.
+    if (process.platform !== 'win32') expect(info.mode & 0o777).toBe(0o600);
 
     const loaded = await store.get('demo-a', draft.id);
     expect(loaded.subject).toBe('Draft subject');

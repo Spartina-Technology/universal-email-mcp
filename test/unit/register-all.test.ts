@@ -2,7 +2,7 @@ import { mkdtempSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 
-import { afterAll, beforeAll, describe, expect, it } from 'vitest';
+import { afterAll, afterEach, beforeAll, describe, expect, it } from 'vitest';
 import { Client } from '@modelcontextprotocol/sdk/client/index.js';
 import { McpServer } from '@modelcontextprotocol/sdk/server/mcp.js';
 import { InMemoryTransport } from '@modelcontextprotocol/sdk/inMemory.js';
@@ -29,6 +29,14 @@ import { registerAllTools } from '../../src/tools/register-all.js';
  */
 
 let dataDir: string;
+const stores = new Set<EmailStore>();
+
+afterEach(() => {
+  for (const db of stores) {
+    db.close();
+    stores.delete(db);
+  }
+});
 
 beforeAll(() => {
   dataDir = mkdtempSync(join(tmpdir(), 'email-register-all-test-'));
@@ -79,6 +87,7 @@ interface Fixture {
 async function makeCore(name: string, draftsDir?: string): Promise<Fixture> {
   const db = await createEngineDatabase({ url: join(dataDir, `${name}.db`), logger: silentLogger() });
   const logger = silentLogger();
+  stores.add(db);
   const storeDir = draftsDir ?? join(dataDir, name);
   const registry = new AccountRegistry(db, logger);
   registry.setProviderOptions({ mockSeeds: { 'register-all-fixture': SEED } });
@@ -150,7 +159,7 @@ describe('registerAllTools over MCP protocol', () => {
   });
 
   it('tools/call email_folders_list reaches the live provider', async () => {
-    const { core, db } = await makeCore('mcp-call.db');
+    const { core } = await makeCore('mcp-call.db');
     const server = new McpServer({ name: 'test', version: '0.0.0' });
     registerAllTools(server, core, silentLogger());
     const [serverTransport, clientTransport] = InMemoryTransport.createLinkedPair();
@@ -174,13 +183,12 @@ describe('registerAllTools over MCP protocol', () => {
     expect(listPayload.messages[0]!.message_id).toMatch(/^mock1\./);
     await client.close();
     await server.close();
-    db.close();
   });
 });
 
 describe('provider-direct mailbox operations (core level)', () => {
   it('folders, list, search, read with headers and html gating', async () => {
-    const { core, db } = await makeCore('read.db');
+    const { core } = await makeCore('read.db');
 
     const folders = await core.mailboxFolders('t1');
     expect(folders.account_id).toBe('t1');
@@ -204,11 +212,10 @@ describe('provider-direct mailbox operations (core level)', () => {
     expect((readHeaders.message as Record<string, unknown>).headers).toContain('Message-ID');
 
     await expect(core.mailboxRead('other', { message_id: messageId })).rejects.toThrow();
-    db.close();
   });
 
   it('flag set, move to archive, attachment fetch verified against provider state', async () => {
-    const { core, db } = await makeCore('ops.db');
+    const { core } = await makeCore('ops.db');
 
     const list = await core.mailboxList('t1', { folder: 'INBOX', unread_only: true });
     const messageId = String((list.messages as Array<Record<string, unknown>>)[0]!.message_id);
@@ -238,11 +245,10 @@ describe('provider-direct mailbox operations (core level)', () => {
     await expect(core.mailboxAttachment('t1', { message_id: movedRef, index: 5 })).rejects.toMatchObject({
       code: 'ATTACHMENT_NOT_FOUND',
     });
-    db.close();
   });
 
   it('reply draft: Re: headers, reply_all cc, references', async () => {
-    const { core, db } = await makeCore('reply.db');
+    const { core } = await makeCore('reply.db');
     const list = await core.mailboxList('t1', { folder: 'INBOX' });
     const messages = list.messages as Array<{ message_id: string; subject: string }>;
     const target = messages.find((message) => message.subject.includes('previous catalog'))!;
@@ -260,11 +266,10 @@ describe('provider-direct mailbox operations (core level)', () => {
     await expect(core.mailboxReplyDraft('t1', { message_id: target.message_id })).rejects.toMatchObject({
       code: 'INVALID_ARGUMENT',
     });
-    db.close();
   });
 
   it('forward draft with include_attachments carries attachment content', async () => {
-    const { core, db } = await makeCore('forward.db');
+    const { core } = await makeCore('forward.db');
     const list = await core.mailboxList('t1', { folder: 'INBOX' });
     const messages = list.messages as Array<{ message_id: string; subject: string }>;
     const quote = messages.find((message) => message.subject.includes('Quote request'))!;
@@ -282,7 +287,6 @@ describe('provider-direct mailbox operations (core level)', () => {
     expect(draft.to[0]!.address).toBe('colleague@example.com');
     expect(draft.attachments).toHaveLength(1);
     expect(draft.attachments[0]!.filename).toBe('spec.pdf');
-    db.close();
   });
 
   it('draft update recomputes hash; drafts_list lists by status; cross-instance visibility', async () => {
@@ -304,21 +308,18 @@ describe('provider-direct mailbox operations (core level)', () => {
     const listed = await b.core.draftsList('t1', { status: 'draft' });
     expect(listed.returned).toBe(1);
 
-    a.db.close();
-    b.db.close();
   });
 
   it('unknown account and unknown message fail cleanly', async () => {
-    const { core, db } = await makeCore('errors.db');
+    const { core } = await makeCore('errors.db');
     await expect(core.mailboxFolders('nope')).rejects.toThrow(/ACCOUNT_NOT_FOUND/);
     await expect(core.mailboxRead('t1', { message_id: 'imap1.aGVsbG8.1.99' })).rejects.toMatchObject({
       code: 'INVALID_ARGUMENT',
     });
-    db.close();
   });
 
   it('job rows persist draft_id so the worker can load drafts (regression)', async () => {
-    const { core, db } = await makeCore('jobs-draft-id.db');
+    const { core } = await makeCore('jobs-draft-id.db');
     const list = await core.mailboxList('t1', { folder: 'INBOX' });
     const reply = await core.mailboxReplyDraft('t1', {
       message_id: String((list.messages as Array<{ message_id: string }>)[0]!.message_id),
@@ -348,6 +349,5 @@ describe('provider-direct mailbox operations (core level)', () => {
       delete process.env.APPROVAL_TOKEN_SECRET;
       enabledCore.policy.globalSendEnabled = false;
     }
-    db.close();
   });
 });

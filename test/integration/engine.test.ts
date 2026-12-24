@@ -2,7 +2,7 @@ import { mkdtempSync, readFileSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 
-import { afterAll, beforeAll, describe, expect, it } from 'vitest';
+import { afterAll, beforeAll, describe, expect, it, vi } from 'vitest';
 
 import { EngineDatabase } from '../../src/engine/db.js';
 import { AccountRegistry } from '../../src/engine/registry.js';
@@ -263,18 +263,36 @@ describe('job queue and worker', () => {
       subject: 'retry me', to: ['x@partner.example'], text: 'hi',
       idempotency_key: 'retry-1',
     });
-    await drain();
-    const deferred = await core.jobStatus(job.job_id);
-    expect(deferred.status).toBe('DEFERRED');
-    expect(deferred.attempts).toBe(1);
-    expect(deferred.next_attempt_at !== null).toBe(true);
-    // immediate tick must NOT retry (backoff in the future)
-    expect(await worker.tick()).toBe(0);
-    const still = await core.jobStatus(job.job_id);
-    expect(still.status).toBe('DEFERRED');
-    expect(still.attempts).toBe(1);
-    // Cancel so later shared-DB tests invoking a single worker.tick() are isolated.
-    await jobs.cancel(job.job_id, 'test cleanup');
+    // Only control Date. SQLite, grant checks, claims, the worker and mock provider run normally.
+    const start = Date.now();
+    vi.useFakeTimers({ toFake: ['Date'], now: start });
+    try {
+      expect(await drain()).toBe(1);
+      const due = start + 20; // backoffBaseMs (10) * 2^1
+      expect(await core.jobStatus(job.job_id)).toMatchObject({
+        status: 'DEFERRED', attempts: 1, next_attempt_at: new Date(due).toISOString(),
+      });
+      expect(await worker.tick()).toBe(0);
+      vi.setSystemTime(due - 1);
+      expect(await worker.tick()).toBe(0);
+      expect(await core.jobStatus(job.job_id)).toMatchObject({ status: 'DEFERRED', attempts: 1 });
+
+      vi.setSystemTime(due);
+      expect(await worker.tick()).toBe(1);
+      expect(await core.jobStatus(job.job_id)).toMatchObject({
+        status: 'DEFERRED', attempts: 2, next_attempt_at: new Date(due + 40).toISOString(),
+      });
+      expect(await worker.tick()).toBe(0);
+      expect(await db.all('SELECT * FROM messages WHERE dedupe_hash = ?', `outbound:${job.job_id}`)).toHaveLength(0);
+    } finally {
+      vi.useRealTimers();
+      registry.setProviderOptions({ env: {}, mockSeeds: { inbox: seed } });
+      // An assertion failure must not leave due work for the next shared-DB test.
+      const current = await core.jobStatus(job.job_id);
+      if (['QUEUED', 'APPROVED', 'DEFERRED'].includes(current.status)) {
+        await jobs.cancel(job.job_id, 'test cleanup');
+      }
+    }
   });
 
   it('marks stale SENDING jobs UNKNOWN — never auto-resends uncertain deliveries', async () => {
