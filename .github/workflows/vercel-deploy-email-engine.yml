@@ -314,8 +314,9 @@ jobs:
           set -euo pipefail
           url="${EMAIL_PREVIEW_ORIGIN:?Missing validated preview origin}"
           scratch=$(mktemp -d "$RUNNER_TEMP/email-preview.XXXXXXXX")
+          # Honor the same runner proxy environment as curl for these two Node probes only.
           # Check the same origin with the Node transport used by the MCP client.
-          node --import tsx --input-type=module <<'JS'
+          NODE_USE_ENV_PROXY=1 node --import tsx --input-type=module <<'JS'
           import { checkPreviewHealth } from './scripts/preview-health.ts';
           await checkPreviewHealth(process.env.EMAIL_PREVIEW_ORIGIN);
           JS
@@ -352,7 +353,7 @@ jobs:
           jq -r '.result.tools[].name' "$scratch/tools.json" | sed 's/^/   - /'
           echo "4) MCP tools/list OK (27 tools)"
           # 5) 真实 MCP 客户端会话（@modelcontextprotocol/sdk）：完整握手 + 工具调用
-          MCP_URL="${url}/mcp" node scripts/mcp-client-validate.mjs
+          MCP_URL="${url}/mcp" NODE_USE_ENV_PROXY=1 node scripts/mcp-client-validate.mjs
           echo "5) real MCP client session OK"
 
   # ------------------------------------------------------------- production
