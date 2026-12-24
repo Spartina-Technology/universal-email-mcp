@@ -1,6 +1,6 @@
 # universal-email-mcp
 
-A provider-agnostic, multi-account [Model Context Protocol (MCP)](https://modelcontextprotocol.io) server and cloud email engine that lets AI agents read, search, thread, triage, and draft email—while gating every outbound send behind explicit policy switches and human-minted single-use approvals. Both the **9-tool local stdio server** and the **27-tool Streamable HTTP cloud engine** share one TypeScript core (`Node >= 22.5`), run completely offline against deterministic mock mailboxes, and keep sending disabled by default.
+This [Model Context Protocol (MCP)](https://modelcontextprotocol.io) server lets agents search mailboxes, read threads and prepare replies. Sending is disabled by default. A local draft needs a single-use approval. The cloud engine also accepts jobs covered by an active, scoped `auto_send` grant. Both modes share a TypeScript core (Node 22.5 or later) and include mock mailboxes for local tests.
 
 [Overview](#1-system-overview) · [Local Quickstart](#2-run-the-offline-worked-trace-local-stdio) · [9 vs 27 Tools](#3-local-stdio-9-tools-vs-cloud-http-27-tools) · [Approval Lifecycle](#4-email-lifecycle-and-fail-closed-safety) · [Cloud & Vercel Isolation](#5-cloud-deployment-oauth-21-and-vercel-isolation) · [Providers & Env](#6-configuration-and-provider-presets) · [中文文档](README.zh-CN.md) · [Architecture Guide](docs/ARCHITECTURE-BLOG.md)
 
@@ -113,16 +113,28 @@ All tools accept and return structured JSON with a stable error envelope (`error
 
 ## 4. Email Lifecycle and Fail-Closed Safety
 
+### Which action did the caller authorize?
+
+The [local server](src/tools/register.ts) registers nine tools. The [HTTP server](src/tools/register-all.ts) combines 12 mailbox tools with [15 engine tools](src/tools/engine-tools.ts). Their send operations differ.
+
+| Operation | Authorization | What success establishes |
+| --- | --- | --- |
+| Local `email_send_draft` | A single-use approval for the saved draft, plus the applicable send policy. | The [provider returned a receipt](src/tools/handlers.ts). Check `accepted`, `rejected` and `partial` for individual recipients. |
+| Cloud `email_send` | The engine verifies an approval token bound to the account, saved draft and content. | The engine queued a job for a worker. |
+| Cloud `email_job_create` | An active `auto_send` grant must cover the account, mail type and recipients within its daily cap. | The engine queued an inline job. The worker checks grant coverage again when it claims the job. |
+
+In the [mock HTTP test](test/integration/http-api.test.ts), a confirmation inside the grant’s scope returns HTTP 202 and the job reads `QUEUED`. Changing the recipient to an address outside the scope returns HTTP 403. Neither result confirms delivery. See the [submission checks](src/engine/core.ts), [grant rules](src/engine/grants.ts) and [worker claim](src/engine/jobs.ts).
+
 ![Email Lifecycle and Approval Gate](docs/figures/02-email-lifecycle-and-approval-gate.svg)
 
-*Figure 2 — Stage-by-stage state transitions from untrusted inbound mail to single-use approved SMTP submission ([editable `.drawio`](docs/figures/02-email-lifecycle-and-approval-gate.drawio)).*
+*Figure 2 shows the draft approval path. A grant-based job follows the separate checks described above. [Edit the diagram](docs/figures/02-email-lifecycle-and-approval-gate.drawio).*
 
 ### Pass, Fail-Closed, and Boundary Matrix
 
 | Scenario | Preconditions | Expected Outcome | Mechanism Verified |
 | :--- | :--- | :--- | :--- |
-| **Approved Send (Pass)** | `EMAIL_ENABLE_SEND=true`, `account.send.enabled=true`, recipient in `EMAIL_RECIPIENT_ALLOWLIST`, fresh single-use token matching draft SHA-256. | Token is burned *before* SMTP dial; TLS 465 delivery returns `providerMessageId` + redacted audit entry. | Single-use burn prevents duplicate sends on network retry. |
-| **Default Config (Fail-Closed)** | `EMAIL_ENABLE_SEND` unset or `false` (or per-account `send.enabled=false`). | Refused immediately with `SEND_DISABLED`; zero SMTP sockets opened. | Dual opt-in switch required before any outbound path activates. |
+| **Local draft approved** | The send switches and recipient policy allow the message. A fresh token matches the draft. | The local server consumes the token before attempting SMTP submission. | The same approval cannot be reused. A lost reply can still leave delivery uncertain. |
+| **Local draft sending disabled** | `EMAIL_ENABLE_SEND` is unset or false, or the account has sending disabled. | The local server returns `SEND_DISABLED` before contacting SMTP. | Creating a draft does not enable sending. |
 | **Draft Tampered or Replayed (Fail-Closed)** | Draft edited after approval, token expired (`>15m` default / `>1h` max), or token reused. | Refused with `APPROVAL_INVALID`; token ledger stores hashes only (`0600`). | SHA-256 binding prevents silent recipient or body modification. |
 | **Authorization Window Expired (Fail-Closed)** | `EMAIL_SEND_AUTHORIZATION_EXPIRES_AT` passed or `EMAIL_SEND_SUBMISSION_LIMIT` reached in current `EMAIL_SEND_WINDOW_KEY`. | Both submission API and background worker refuse (`SEND_AUTHORIZATION_EXPIRED` / budget cap). | Durable DB counter stops runaway retries across serverless instances. |
 | **Prompt Injection / SSRF / CRLF (Boundary)** | Malicious HTML/script in body, private/loopback IMAP host, or `\r\n` header injection. | HTML sanitized & tagged `untrusted-external`; private host & CRLF rejected pre-connect. | Model cannot self-mint tokens or pivot into internal networks. |
