@@ -50,7 +50,9 @@ interface Rule {
 }
 
 const AUTO_REPLY_PATTERNS: RegExp[] = [
-  /auto-?reply|autoresponder|自动回复|out of office|out of the office|fuera de la oficina|vacation reply|on annual leave|away from (the )?office|automatic reply/i,
+  /auto-?reply|autoresponder|自动回复|out of office|out of the office|fuera de la oficina|vacation reply|on annual leave|away from (the )?office|automatic reply|automatic response/i,
+  /risposta automatica|automatische antwort|respuesta autom[áa]tica|resposta autom[áa]tica|r[ée]ponse automatique/i,
+  /ditt meddelande har tagits emot|solicitud recibida|\[ticket\s*#\d+\]|bearbeitungsnummer\s*#?\d+|please type your reply above this line/i,
   /^auto:|^\[auto/i,
 ];
 
@@ -61,6 +63,30 @@ const BOUNCE_PATTERNS: RegExp[] = [
 const OPT_OUT_PATTERNS: RegExp[] = [
   /unsubscribe|d unsubscribe|remove me|do not contact|no (me )?contactar|retírame|退订|不要再联系|停止邮件|opt[- ]out/i,
 ];
+
+const EXPLICIT_TOP_OPTOUT_RE =
+  /^\s*(?:stop|unsubscribe|opt[- ]?out|remove me|do not contact|darme de baja|cancelar suscripci[óo]n|退订)\b/i;
+
+const QUOTE_BOUNDARY_PATTERNS: RegExp[] = [
+  /^-{2,}\s*Original Message\s*-{2,}/im,
+  /^On .{5,120} wrote:\s*$/im,
+  /^From:\s.+$/im,
+  /^De:\s.+$/im,
+  /^\*{2,}\s*INFORMATIVA SULLA PRIVACY\s*\*{2,}/im,
+  /^Jinhong\.sales\d*\s+[A-Z][a-z]{2}\s+\d{1,2}\b/im,
+  /^>+/m,
+];
+
+function stripQuotedOriginal(text: string): string {
+  let cut = text.length;
+  for (const pattern of QUOTE_BOUNDARY_PATTERNS) {
+    const match = pattern.exec(text);
+    if (match !== null && match.index < cut) {
+      cut = match.index;
+    }
+  }
+  return text.slice(0, cut).trim();
+}
 
 const HIGH_RISK_PATTERNS: RegExp[] = [
   /price list| quotation|quote for|best price|fob|cif|ex[- ]?works|payment|pi |proforma|invoice|contract|delivery time|lead time|支付|合同|发票|交期|precio|pago|contrato|plazo/i,
@@ -79,33 +105,38 @@ const RULES: Rule[] = [
 export function classifyReply(input: { subject: string; text: string; fromPostmaster?: boolean }): ClassificationResult {
   const subject = input.subject ?? '';
   const text = input.text ?? '';
+  const unquotedText = stripQuotedOriginal(text);
   const haystack = `${subject}\n${text}`;
+  const unquotedHaystack = `${subject}\n${unquotedText}`;
 
   if (input.fromPostmaster === true || BOUNCE_PATTERNS.some((pattern) => pattern.test(haystack))) {
     return { category: 'bounce', confidence: 0.95, language: detectLanguage(haystack), requiresHuman: true, reason: 'delivery-status/postmaster pattern' };
   }
-  if (OPT_OUT_PATTERNS.some((pattern) => pattern.test(haystack))) {
-    return { category: 'opt_out', confidence: 0.9, language: detectLanguage(haystack), requiresHuman: true, reason: 'opt-out keyword' };
+  const hasExplicitTopOptOut = EXPLICIT_TOP_OPTOUT_RE.test(unquotedText);
+  const subjectAutoReply = AUTO_REPLY_PATTERNS.some((pattern) => pattern.test(subject));
+  const bodyAutoReply = AUTO_REPLY_PATTERNS.some((pattern) => pattern.test(unquotedText)) && unquotedText.length < 1800;
+  if (!hasExplicitTopOptOut && (subjectAutoReply || bodyAutoReply)) {
+    return { category: 'auto_reply', confidence: 0.85, language: detectLanguage(unquotedHaystack), requiresHuman: false, reason: 'auto-reply pattern' };
   }
-  if (AUTO_REPLY_PATTERNS.some((pattern) => pattern.test(haystack)) && text.length < 1200) {
-    return { category: 'auto_reply', confidence: 0.85, language: detectLanguage(haystack), requiresHuman: false, reason: 'auto-reply pattern' };
+  if (OPT_OUT_PATTERNS.some((pattern) => pattern.test(unquotedHaystack))) {
+    return { category: 'opt_out', confidence: 0.9, language: detectLanguage(unquotedHaystack), requiresHuman: true, reason: 'opt-out keyword' };
   }
 
   let best: { rule: Rule; hits: number } | null = null;
   for (const rule of RULES) {
-    const matches = haystack.match(new RegExp(rule.keywords.source, 'gi'));
+    const matches = unquotedHaystack.match(new RegExp(rule.keywords.source, 'gi'));
     const hits = matches?.length ?? 0;
     if (hits > 0 && (best === null || hits * rule.weight > best.hits * best.rule.weight)) {
       best = { rule, hits };
     }
   }
 
-  const requiresHuman = HIGH_RISK_PATTERNS.some((pattern) => pattern.test(haystack));
+  const requiresHuman = HIGH_RISK_PATTERNS.some((pattern) => pattern.test(unquotedHaystack));
   if (best === null) {
     return {
       category: 'other',
       confidence: 0.4,
-      language: detectLanguage(haystack),
+      language: detectLanguage(unquotedHaystack),
       requiresHuman,
       reason: requiresHuman ? 'no category matched but risk keywords present' : 'no category matched',
     };
@@ -114,7 +145,7 @@ export function classifyReply(input: { subject: string; text: string; fromPostma
   return {
     category: best.rule.category,
     confidence,
-    language: detectLanguage(haystack),
+    language: detectLanguage(unquotedHaystack),
     requiresHuman,
     reason: `matched "${best.rule.category}" rules (${best.hits} hit(s))${requiresHuman ? ' + risk keywords' : ''}`,
   };

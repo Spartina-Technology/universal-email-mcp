@@ -78,10 +78,22 @@ const ACCOUNT_ID_RE = /^[a-z0-9][a-z0-9_-]{0,63}$/;
  * account refuses (single-account fault isolation without blocking others).
  */
 const PROVIDER_RESTRICTED_RE = /DT:SPM|MI:STC|MI:SFQ/i;
+const PROVIDER_DAILY_CAP_RE = /MI:STC/i;
+const PROVIDER_RATE_LIMIT_RE = /MI:SFQ/i;
+const PROVIDER_CONTENT_FILTER_RE = /DT:SPM/i;
+
+function envCooldownMinutes(): number | null {
+  const raw = Number(process.env.EMAIL_ACCOUNT_COOLDOWN_MINUTES);
+  return Number.isFinite(raw) && raw > 0 ? raw : null;
+}
 
 function cooldownMinutes(): number {
-  const raw = Number(process.env.EMAIL_ACCOUNT_COOLDOWN_MINUTES);
-  return Number.isFinite(raw) && raw > 0 ? raw : 60;
+  return envCooldownMinutes() ?? 60;
+}
+
+function bounceMinSentSample(): number {
+  const raw = Number(process.env.EMAIL_BOUNCE_MIN_SAMPLE);
+  return Number.isSafeInteger(raw) && raw >= 1 ? raw : 20;
 }
 
 export class AccountRegistry {
@@ -295,13 +307,33 @@ export class AccountRegistry {
   async recordSendFailure(accountId: string, errorCode: string, message: string): Promise<void> {
     const now = nowIso();
     const smtpStatus = errorCode === 'AUTH_FAILED' ? 'auth_failed' : errorCode === 'CONNECTION_FAILED' || errorCode === 'TIMEOUT' ? 'unreachable' : 'error';
-    // V0.6: track consecutive failures per account. A provider risk-control
-    // rejection (DT:SPM / MI:STC / MI:SFQ) — or 3 consecutive failures — puts
-    // the account into cooldown; other accounts keep sending independently.
-    const restricted = PROVIDER_RESTRICTED_RE.test(message) || PROVIDER_RESTRICTED_RE.test(errorCode);
-    const cooldownUntil = restricted
-      ? new Date(Date.now() + cooldownMinutes() * 60_000).toISOString()
-      : null;
+    // V0.6 / V18.0: tiered per-account cooldown isolation.
+    //   - 554 MI:STC (account daily cap / risk control) or repeated consecutive
+    //     provider rejections (>=2nd failure): full 60m cooldown (or env override).
+    //   - Isolated first 451 MI:SFQ (per-minute rate limit): 20m breather.
+    //   - Isolated first 550 DT:SPM (per-message content reject): 15m breather.
+    const combined = `${errorCode} ${message}`;
+    const restricted = PROVIDER_RESTRICTED_RE.test(combined);
+    let cooldownUntil: string | null = null;
+    if (restricted) {
+      const override = envCooldownMinutes();
+      let mins = override ?? 60;
+      if (override === null && !PROVIDER_DAILY_CAP_RE.test(combined)) {
+        const prev = await this.db.get(
+          'SELECT consecutive_failures FROM accounts WHERE account_id = ?',
+          accountId,
+        );
+        const priorConsecutive = Number(prev?.consecutive_failures ?? 0);
+        if (priorConsecutive === 0) {
+          if (PROVIDER_CONTENT_FILTER_RE.test(combined)) {
+            mins = 15;
+          } else if (PROVIDER_RATE_LIMIT_RE.test(combined)) {
+            mins = 20;
+          }
+        }
+      }
+      cooldownUntil = new Date(Date.now() + mins * 60_000).toISOString();
+    }
     await this.db.run(
       `UPDATE accounts SET smtp_status = ?, last_error = ?,
          consecutive_failures = consecutive_failures + 1,
@@ -313,19 +345,28 @@ export class AccountRegistry {
     );
   }
 
-  /** Auto-cooldown one account when rolling-hour bounce rate exceeds threshold (default 5%). */
+  /**
+   * Auto-cooldown one account when rolling-hour bounce rate exceeds threshold
+   * (default >5% over >=20 sends, or >=3 bounces absolute emergency trip).
+   */
   async recordBounceRateCooldown(
     accountId: string,
     bounces1h: number,
     sent1h: number,
     rateThreshold = 0.05,
+    minSentSample = bounceMinSentSample(),
   ): Promise<boolean> {
-    if (sent1h <= 0 || bounces1h / sent1h <= rateThreshold) {
+    if (bounces1h <= 0) {
+      return false;
+    }
+    const emergencyTrip = bounces1h >= 3;
+    const rateTrip = sent1h >= minSentSample && bounces1h / sent1h > rateThreshold;
+    if (!emergencyTrip && !rateTrip) {
       return false;
     }
     const now = nowIso();
     const cooldownUntil = new Date(Date.now() + cooldownMinutes() * 60_000).toISOString();
-    const pct = ((bounces1h / sent1h) * 100).toFixed(1);
+    const pct = sent1h > 0 ? ((bounces1h / sent1h) * 100).toFixed(1) : '100.0';
     await this.db.run(
       `UPDATE accounts SET smtp_status = 'error', last_error = ?, cooldown_until = ?, updated_at = ?
        WHERE account_id = ?`,

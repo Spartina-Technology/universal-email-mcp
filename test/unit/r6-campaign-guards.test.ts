@@ -285,7 +285,9 @@ describe('R6 outreach guards: suppressions, sha256 holds, unsubscribe line, boun
       validFrom: new Date(Date.now() - 1000).toISOString(),
       validUntil: new Date(Date.now() + 24 * 3600_000).toISOString(),
     });
-    // Record 1 sent job within last hour on jinhong-sales-02, then sync NDR -> 1/1 = 100% > 5%
+    // Record 1 sent job within last hour on jinhong-sales-02, then sync 1 NDR.
+    // V18.0: 1/1 is below minSentSample=20 and <3 bounces, so it suppresses the
+    // bounced address without falsely locking out the entire mailbox for 60m.
     const sent = await h.core.jobCreate({
       account_id: 'jinhong-sales-02',
       mail_type: 'outreach',
@@ -301,8 +303,19 @@ describe('R6 outreach guards: suppressions, sha256 holds, unsubscribe line, boun
     const syncResults = await h.core.inboxSync('jinhong');
     expect(syncResults.map((r) => r.accountId).sort()).toEqual(['jinhong-sales-01', 'jinhong-sales-02']);
 
+    // Still sendable after 1 isolated bounce in a tiny 1h sample (1/1 < minSentSample=20)
+    await expect(h.registry.assertSendable('jinhong-sales-02')).resolves.toBeUndefined();
+    await expect(h.registry.assertSendable('jinhong-sales-01')).resolves.toBeUndefined();
+
+    // Emergency trip (>=3 bounces in 1h) OR rate trip (>5% with >=20 sent) locks ONLY jinhong-sales-02
+    expect(await h.registry.recordBounceRateCooldown('jinhong-sales-02', 1, 3)).toBe(false);
+    expect(await h.registry.recordBounceRateCooldown('jinhong-sales-02', 2, 20)).toBe(true);
     await expect(h.registry.assertSendable('jinhong-sales-02')).rejects.toMatchObject({ code: 'ACCOUNT_COOLDOWN' });
     await expect(h.registry.assertSendable('jinhong-sales-01')).resolves.toBeUndefined();
+
+    // Emergency trip at 3 bounces even when sent1h < 20
+    expect(await h.registry.recordBounceRateCooldown('jinhong-sales-01', 3, 5)).toBe(true);
+    await expect(h.registry.assertSendable('jinhong-sales-01')).rejects.toMatchObject({ code: 'ACCOUNT_COOLDOWN' });
     await expect(
       h.core.jobCreate({
         account_id: 'jinhong-sales-01',
@@ -313,6 +326,58 @@ describe('R6 outreach guards: suppressions, sha256 holds, unsubscribe line, boun
         idempotency_key: 'blocked-bounced',
       }),
     ).rejects.toMatchObject({ code: 'RECIPIENT_SUPPRESSED' });
+    h.db.close();
+  });
+
+  it('applies tiered cooldown (15m first DT:SPM -> 60m repeated, 20m first MI:SFQ, 60m MI:STC) and strips quoted footers in classifier', async () => {
+    const h = await makeHarness('tiered-cooldown');
+    await h.registry.upsert({
+      accountId: 'jinhong-sales-05',
+      projectId: 'jinhong',
+      provider: 'mock',
+      email: 'jinhong.sales05@spartina.tech',
+      mockFixture: 'fixture',
+      dailyLimit: 100,
+    });
+    const prevEnv = process.env.EMAIL_ACCOUNT_COOLDOWN_MINUTES;
+    delete process.env.EMAIL_ACCOUNT_COOLDOWN_MINUTES;
+    try {
+      const t0 = Date.now();
+      await h.registry.recordSendFailure('jinhong-sales-05', 'SMTP_SEND_FAILED', '550 5.7.0 DT:SPM');
+      const v1 = await h.registry.get('jinhong-sales-05');
+      const mins1 = (Date.parse(v1.cooldown_until!) - t0) / 60_000;
+      expect(mins1).toBeGreaterThan(13);
+      expect(mins1).toBeLessThan(17);
+
+      const t1 = Date.now();
+      await h.registry.recordSendFailure('jinhong-sales-05', 'SMTP_SEND_FAILED', '550 5.7.0 DT:SPM');
+      const v2 = await h.registry.get('jinhong-sales-05');
+      const mins2 = (Date.parse(v2.cooldown_until!) - t1) / 60_000;
+      expect(mins2).toBeGreaterThan(58);
+      expect(mins2).toBeLessThan(62);
+    } finally {
+      if (prevEnv !== undefined) process.env.EMAIL_ACCOUNT_COOLDOWN_MINUTES = prevEnv;
+    }
+
+    const { classifyReply } = await import('../../src/engine/classifier.js');
+    expect(
+      classifyReply({
+        subject: 'Fir Italia: risposta automatica / automatic reply / Automatische Antwort',
+        text: 'We thank you for contacting us.\n***INFORMATIVA SULLA PRIVACY***\nTo unsubscribe from marketing...',
+      }).category,
+    ).toBe('auto_reply');
+    expect(
+      classifyReply({
+        subject: '[#36477] Flexible water connection hoses — Jinhong introduction',
+        text: '##- Please type your reply above this line -##\nDitt meddelande har tagits emot.\n\nJinhong.sales04 Dec 26, 14:32\nShould this not be relevant, reply "opt out".',
+      }).category,
+    ).toBe('auto_reply');
+    expect(
+      classifyReply({
+        subject: 'Re: Flexible hoses',
+        text: 'Please unsubscribe me from your list.',
+      }).category,
+    ).toBe('opt_out');
     h.db.close();
   });
 });
