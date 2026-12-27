@@ -1,4 +1,5 @@
 import { setTimeout as delay } from 'node:timers/promises';
+import { createVercelEdgeFetch } from './vercel-edge-fetch.mjs';
 
 type ProbeOptions = {
   request?: typeof fetch;
@@ -11,12 +12,14 @@ function failureCode(error: unknown): string {
   if (error instanceof Error && error.name === 'TimeoutError') return 'TIMEOUT';
   if (error instanceof SyntaxError) return 'INVALID_JSON';
   const cause = error instanceof Error ? error.cause : undefined;
-  const code = cause && typeof cause === 'object' && 'code' in cause ? cause.code : undefined;
+  const causeCode = cause && typeof cause === 'object' && 'code' in cause ? cause.code : undefined;
+  const directCode = error && typeof error === 'object' && 'code' in error ? error.code : undefined;
+  const code = typeof causeCode === 'string' ? causeCode : directCode;
   return typeof code === 'string' && /^(?:E[A-Z]+|UND_ERR_[A-Z_]+)$/.test(code) ? code : 'REQUEST_FAILED';
 }
 
 export async function checkPreviewHealth(origin: string, options: ProbeOptions = {}): Promise<void> {
-  const { request = fetch, pause = delay, report = console.error } = options;
+  const { request = createVercelEdgeFetch(), pause = delay, report = console.error } = options;
   if (!/^https:\/\/[a-z0-9-]+\.vercel\.app$/i.test(origin)) {
     throw new Error('Expected an HTTPS Vercel preview origin');
   }
