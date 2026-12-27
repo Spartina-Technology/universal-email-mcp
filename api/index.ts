@@ -7,6 +7,7 @@ import {
   type ServerlessRuntime,
 } from '../src/runtime/serverless.js';
 import { handleApiRoute, mapHttpError } from '../src/http/router.js';
+import { receiptAccess, receiptPath, studioReceipts } from '../src/http/studio-receipts.js';
 import { renderConsolePage, handleConsoleAction } from '../src/http/console.js';
 import { handleListOptOut, unsubscribePath } from '../src/http/one-click.js';
 import { renderDocPage } from '../src/http/docs.js';
@@ -422,6 +423,22 @@ export default async function handler(request: Request): Promise<Response> {
     // Admin console
     if (path === '/' || path.startsWith('/console')) {
       return await handleConsole(request, runtimeInstance, path);
+    }
+
+    if (path === receiptPath || path.startsWith(receiptPath + '/')) {
+      const headers = { 'cache-control': 'no-store' };
+      if (!receiptAccess(bearerToken(request), process.env.EMAIL_STUDIO_ORDER_TOKEN, process.env.EMAIL_ENGINE_API_TOKEN ?? '')) {
+        return jsonResponse({ error: { code: 'UNAUTHORIZED' } }, 401, headers);
+      }
+      const raw = method === 'POST' ? await request.text() : '';
+      if (raw.length > 262144) return jsonResponse({ error: { code: 'TOO_LARGE' } }, 413, headers);
+      let body: unknown;
+      try { body = raw ? JSON.parse(raw) : null; } catch {
+        return jsonResponse({ error: { code: 'INVALID_RECEIPT' } }, 400, headers);
+      }
+      const result = await studioReceipts(runtimeInstance.core, method, path, body,
+        id => runtimeInstance.worker.dispatchJob(id));
+      return jsonResponse(result.json, result.status, headers);
     }
 
     // REST API
