@@ -10,6 +10,12 @@ This is an opt-in extension to inline, grant-authorized `outreach` jobs. A proje
 4. Inspect the *received* original at that controlled mailbox. Both MIME alternatives and the HTTPS List-Unsubscribe value must match. Confirm List-Unsubscribe-Post is `List-Unsubscribe=One-Click` and a passing DKIM signature covers **both** fields. Rendering a message does not prove delivery or DKIM. See [RFC 8058, section 3.1](https://www.rfc-editor.org/rfc/rfc8058.html#section-3.1).
 5. GET and HEAD must not alter preferences. Submit one URL-encoded or multipart POST with only `List-Unsubscribe=One-Click`. Repeat it, verify one persisted hold and prove a later job for that list cannot send. Confirm another project is unaffected. Verify opt-out replies, bounced and unknown deliveries separately. Only then consider adding a reviewed production list. A business operator's send permission is not evidence of permission to contact each recipient.
 
+## Sender and queue checks
+
+Deploy suppression-aware workers before granting any list. All active workers and the API must use the same project and origin settings, including during a rollback. The REST and MCP job-create paths support an optional `expected_sender` assertion with `account_id`, `project_id` and `address`. A caller requiring this protection must check support on the actual server and send all three fields. Do not drop the assertion on an error. The option is gated by `EMAIL_SENDER_IDENTITY_BINDING_ENABLED`; it does not select a From address, bypass a hold or grant permission to send.
+
+An unbound project, mismatched account, absent grant or invalid one-click template must be corrected before enqueue. The worker repeats the checks for queued jobs. Permanent template failures (for example `INVALID_ARGUMENT`) and an unavailable link store (`UNSUBSCRIBE_UNAVAILABLE`) are different: neither is an SMTP submission. Inspect the job before any retry. A static contact URL and two header names alone do not implement one-click.
+
 ## Data and rollback
 
 The opaque token has 32 random bytes. The existing engine metadata table stores only a token digest mapped to a project/recipient digest, and a hold keyed by the latter with its first timestamp. Digests are pseudonymous, not anonymous. The same database and stable route must outlive messages and job pruning. Deleting these rows or rotating the host would break old links. No URL is created on an unsupported job. Individual retries may generate more than one valid link to the same hold.

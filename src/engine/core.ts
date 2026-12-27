@@ -6,6 +6,7 @@ import type { JobQueue, JobView, JobPayload } from './jobs.js';
 import { hashToken } from './jobs.js';
 import { nowIso } from './ids.js';
 import { assertOutreachUnsubscribe, isRecipientSuppressed } from './safety.js';
+import { preflightOptOut } from './one-click.js';
 import type { EventService } from './events.js';
 import type { InboxSyncService, SyncPassResult } from './sync.js';
 import type { ReportService, SnapshotStats } from './reports.js';
@@ -48,6 +49,7 @@ export interface EngineCoreDeps {
   approvals: ApprovalService;
   policy: SendPolicy;
   budget?: SendBudget | null;
+  env?: NodeJS.ProcessEnv;
   logger: Logger;
 }
 
@@ -82,6 +84,7 @@ export class EngineCore {
   readonly approvals: ApprovalService;
   readonly policy: SendPolicy;
   readonly budget: SendBudget | null;
+  private readonly env: NodeJS.ProcessEnv;
   readonly logger: Logger;
 
   constructor(deps: EngineCoreDeps) {
@@ -96,6 +99,7 @@ export class EngineCore {
     this.approvals = deps.approvals;
     this.policy = deps.policy;
     this.budget = deps.budget ?? null;
+    this.env = deps.env ?? process.env;
     this.logger = deps.logger;
   }
 
@@ -184,6 +188,9 @@ export class EngineCore {
     }
     assertOutreachUnsubscribe(request.mail_type, request.text, request.html);
     const projectScope = request.project_id ?? account.project_id;
+    if (projectScope !== account.project_id) {
+      throw new EmailMcpError('SENDER_IDENTITY_MISMATCH', 'Account does not belong to this project');
+    }
     if (request.expected_sender !== undefined && !senderIdentityBindingEnabled()) {
       throw new EmailMcpError('CAPABILITY_UNSUPPORTED', 'Sender identity binding is not enabled');
     }
@@ -214,6 +221,7 @@ export class EngineCore {
     };
     // Honest pre-flight authorization check so the caller gets immediate
     // feedback; final enforcement happens at claim time in the worker.
+    let inlineGrant = false;
     if (request.approval_token === undefined && request.draft_id === undefined) {
       const check = await this.grants.checkAuthorization({
         accountId: request.account_id,
@@ -224,9 +232,11 @@ export class EngineCore {
       if (!check.ok) {
         throw new Error(`JOB_NOT_AUTHORIZED:${check.reason}`);
       }
+      inlineGrant = !!check.grantId;
     }
+    preflightOptOut(payload, { projectId: projectScope, mailType: payload.mail_type, inlineGrant }, this.env);
     return await this.jobs.create({
-      projectId: request.project_id ?? account.project_id,
+      projectId: projectScope,
       accountId: request.account_id,
       jobType: 'send',
       payload,
@@ -285,12 +295,18 @@ export class EngineCore {
     this.policy.assertRecipients(draftRecipients);
     const draftAccount = await this.registry.get(input.account_id);
     const draftProject = input.project_id ?? draftAccount.project_id;
+    if (draftProject !== draftAccount.project_id) {
+      throw new EmailMcpError('SENDER_IDENTITY_MISMATCH', 'Account does not belong to this project');
+    }
     for (const addr of draftRecipients) {
       const heldReason = await isRecipientSuppressed(this.db, draftProject, addr);
       if (heldReason !== null) {
         throw new EmailMcpError('RECIPIENT_SUPPRESSED', `Recipient is on suppression hold (${heldReason})`);
       }
     }
+    preflightOptOut(draft, {
+      projectId: draftProject, mailType: input.mail_type ?? 'manual', inlineGrant: false,
+    }, this.env);
     // Gate 2: the token must be a stateless HMAC minted by the human approve
     // CLI over (account, draft, content-hash, expiry). The engine has no
     // shared filesystem, so tokens are verified cryptographically instead of
@@ -333,7 +349,7 @@ export class EngineCore {
       throw error;
     }
     return await this.jobs.create({
-      projectId: input.project_id ?? (await this.registry.get(input.account_id)).project_id,
+      projectId: draftProject,
       accountId: input.account_id,
       jobType: 'send',
       payload: {

@@ -152,6 +152,7 @@ async function buildRuntime(env: NodeJS.ProcessEnv, logger: Logger): Promise<Ser
     approvals,
     policy,
     budget,
+    env,
     logger,
   });
 

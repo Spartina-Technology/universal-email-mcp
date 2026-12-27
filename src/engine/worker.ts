@@ -375,7 +375,11 @@ export class EngineWorker {
     }
     try {
       outgoing = await personalizeOptOut(this.db, job, outgoing, this.env);
-    } catch {
+    } catch (error) {
+      if (isEmailMcpError(error) && (error.code === 'INVALID_ARGUMENT'
+        || error.code === 'SIZE_LIMIT_EXCEEDED' || error.code === 'HEADER_INJECTION_BLOCKED')) {
+        return { kind: 'failed', errorCode: error.code, message: error.message };
+      }
       return { kind: 'failed', errorCode: 'UNSUBSCRIBE_UNAVAILABLE', message: 'Could not bind the list preference link before submission' };
     }
     this.policy.consumeRateLimit(job.accountId);

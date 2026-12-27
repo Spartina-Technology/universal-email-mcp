@@ -65,6 +65,25 @@ async function seedSixAccounts(registry: AccountRegistry): Promise<void> {
 }
 
 describe('V0.6 account registry — six-account production', () => {
+  it('preserves the bound project across seeding and updates unless explicitly transferred', async () => {
+    const db = await makeDb('projects.db');
+    const registry = new AccountRegistry(db, silentLogger());
+    const account = { accountId: 'fixture', provider: 'mock', email: 'sender@example.invalid' } as const;
+    try {
+      await registry.upsert(account);
+      expect((await registry.get(account.accountId)).project_id).toBe('default');
+      const config = await registry.resolvedConfigFor(account.accountId);
+      await registry.seedFromResolved([{ ...config, id: 'seeded', projectId: 'list' }]);
+      expect((await registry.get('seeded')).project_id).toBe('list');
+      await registry.upsert({ ...account, accountId: 'seeded', dailyLimit: 8 });
+      expect((await registry.get('seeded')).project_id).toBe('list');
+      await registry.upsert({ ...account, accountId: 'seeded', projectId: 'other' });
+      expect((await registry.get('seeded')).project_id).toBe('other');
+    } finally {
+      await db.close();
+    }
+  });
+
   it('registers six accounts with per-account endpoints, project and credentials', async () => {
     const db = await makeDb('six.db');
     const registry = new AccountRegistry(db, silentLogger());

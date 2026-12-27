@@ -123,6 +123,7 @@ export class AccountRegistry {
       }
       await this.upsert({
         accountId: config.id,
+        ...(config.projectId === undefined ? {} : { projectId: config.projectId }),
         provider: config.provider,
         preset: config.preset,
         email: config.email,
@@ -175,11 +176,11 @@ export class AccountRegistry {
     );
     if (existing !== undefined) {
       await this.db.run(
-        `UPDATE accounts SET project_id = ?, provider = ?, preset = ?, email = ?, username = ?,
+        `UPDATE accounts SET project_id = COALESCE(?, project_id), provider = ?, preset = ?, email = ?, username = ?,
            credential_ref = ?, imap_endpoint = ?, smtp_endpoint = ?, mock_fixture = ?,
            daily_limit = ?, display_name = ?, sending_enabled = ?, updated_at = ?
          WHERE account_id = ?`,
-        input.projectId ?? 'default',
+        input.projectId ?? null,
         input.provider,
         input.preset ?? null,
         input.email,

@@ -86,6 +86,7 @@ export async function startEngine(options: {
     approvals: services.approvals,
     policy: services.policy,
     budget,
+    env,
     events,
     logger,
     options: {
@@ -130,6 +131,7 @@ export async function startEngine(options: {
     approvals: services.approvals,
     policy: services.policy,
     budget,
+    env,
     logger,
   });
 
