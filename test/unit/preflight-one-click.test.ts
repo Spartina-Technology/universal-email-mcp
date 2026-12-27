@@ -4,6 +4,7 @@ import { LIMITS } from '../../src/core/limits.js';
 import { silentLogger } from '../../src/core/logger.js';
 import { EngineCore, type EngineCoreDeps } from '../../src/engine/core.js';
 import type { ClaimedJob } from '../../src/engine/jobs.js';
+import { assertUnpersonalizedDraft } from '../../src/engine/one-click.js';
 import { EngineWorker } from '../../src/engine/worker.js';
 
 const template = {
@@ -12,6 +13,9 @@ const template = {
 };
 const request = { account_id: 'sender', ...template };
 const env = { EMAIL_ONE_CLICK_PROJECTS: 'list', EMAIL_UNSUBSCRIBE_ORIGIN: 'https://mail.example.org' };
+const priorToken = 'aB_-'.repeat(10) + '12Q';
+const priorLink = env.EMAIL_UNSUBSCRIBE_ORIGIN + '/unsubscribe/' + priorToken;
+const priorAnchor = '<a href="' + priorLink + '">Unsubscribe prior@example.invalid</a>';
 
 function harness() {
   const db = { get: vi.fn(), all: vi.fn().mockResolvedValue([]), run: vi.fn() };
@@ -39,7 +43,61 @@ function harness() {
   return { core, worker, send, ...deps };
 }
 
+describe('classic direct drafts', () => {
+  it('refuses unresolved markers and copied personal links in either body without an origin setting', () => {
+    for (const draft of [
+      { text: template.text }, { html: template.html },
+      { text: 'Unsubscribe: ' + priorLink + '.' }, { html: priorAnchor },
+    ]) {
+      expect(() => assertUnpersonalizedDraft(draft, {})).toThrow();
+    }
+  });
+
+  it('keeps manual opt-outs and unrelated endpoints usable', async () => {
+    const { core, jobs } = harness();
+    for (const link of [
+      'mailto:leave@example.invalid', env.EMAIL_UNSUBSCRIBE_ORIGIN + '/unsubscribe',
+      env.EMAIL_UNSUBSCRIBE_ORIGIN + '/unsubscribe/preferences', priorLink + 'X',
+      priorLink + '/settings', 'https://other.example.org/unsubscribe/' + priorToken,
+    ]) {
+      const body = { text: 'Unsubscribe: ' + link, html: '<a href="' + link + '">Unsubscribe</a>' };
+      expect(() => assertUnpersonalizedDraft(body, env)).not.toThrow();
+      await core.jobCreate({ ...request, mail_type: 'manual', ...body });
+      expect(jobs.create).toHaveBeenLastCalledWith(expect.objectContaining({ payload: expect.objectContaining(body) }));
+    }
+  });
+});
+
 describe('one-click preflight', () => {
+  it('refuses a prior recipient link even alongside a complete new template or outside the list', async () => {
+    const { core, jobs, db, env } = harness();
+    for (const change of [
+      { text: template.text + '\n' + priorLink },
+      { html: priorAnchor + template.html },
+      { subject: priorLink },
+    ]) {
+      await expect(core.jobCreate({ ...request, ...change })).rejects.toMatchObject({ code: 'INVALID_ARGUMENT' });
+    }
+    env.EMAIL_ONE_CLICK_PROJECTS = '';
+    await expect(core.jobCreate({ ...request, text: 'Unsubscribe: ' + priorLink, html: undefined }))
+      .rejects.toMatchObject({ code: 'INVALID_ARGUMENT' });
+    expect(jobs.create).not.toHaveBeenCalled();
+    expect(db.run).not.toHaveBeenCalled();
+  });
+
+  it('checks the stored manual draft for a copied link before recording its approval', async () => {
+    const { core, drafts, jobs, db } = harness();
+    drafts.get.mockResolvedValueOnce({
+      id: 'draft', status: 'draft', subject: template.subject, to: [{ address: 'reader@example.org' }],
+      cc: [], bcc: [], text: 'Message', html: priorAnchor,
+    });
+    await expect(core.jobSubmitDraft({
+      account_id: 'sender', draft_id: 'draft', approval_token: 'unused',
+    })).rejects.toMatchObject({ code: 'INVALID_ARGUMENT' });
+    expect(jobs.create).not.toHaveBeenCalled();
+    expect(db.run).not.toHaveBeenCalled();
+  });
+
   it('queues the original template without binding a token and preserves unconfigured clients', async () => {
     const { core, jobs, db, env } = harness();
     await core.jobCreate(request);
@@ -109,6 +167,18 @@ describe('one-click dispatch of already queued jobs', () => {
     jobId: 'job', jobType: 'send', accountId: 'sender', projectId: 'list', payload: template,
     draftId: null, grantId: 'grant', approvalTokenHash: null, attempts: 1, maxAttempts: 2,
   };
+
+  it('rejects a queued mixed template before binding or sending and redacts the failure', async () => {
+    const { worker, jobs, db, send, events, policy } = harness();
+    jobs.claimById.mockResolvedValue({ ...claimed, payload: { ...template, html: template.html + priorAnchor } });
+    await worker.dispatchJob(claimed.jobId);
+    expect(jobs.markFailed).toHaveBeenCalledWith(claimed.jobId, 'INVALID_ARGUMENT', expect.any(String));
+    const failures = JSON.stringify([jobs.markFailed.mock.calls, events.emit.mock.calls]);
+    for (const value of [priorToken, 'prior@example.invalid', template.to[0]!]) expect(failures).not.toContain(value);
+    expect(db.run.mock.calls.some(([sql]) => String(sql).includes('INSERT INTO engine_meta'))).toBe(false);
+    expect(policy.consumeRateLimit).not.toHaveBeenCalled();
+    expect(send).not.toHaveBeenCalled();
+  });
 
   it.each([
     { html: '<p>Unsubscribe</p>', code: 'INVALID_ARGUMENT' },

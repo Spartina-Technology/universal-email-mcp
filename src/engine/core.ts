@@ -12,7 +12,7 @@ import type { InboxSyncService, SyncPassResult } from './sync.js';
 import type { ReportService, SnapshotStats } from './reports.js';
 import { computeSnapshot } from './reports.js';
 import { EmailMcpError } from '../core/errors.js';
-import { readExpectedSender, sameSender, senderIdentityBindingEnabled } from '../core/sender-identity.js';
+import { projectSenderRequirement, readExpectedSender, sameSender, senderIdentityBindingEnabled } from '../core/sender-identity.js';
 import { LIMITS } from '../core/limits.js';
 import type { Draft } from '../core/draft-store.js';
 import type { DraftStore } from '../core/draft-store.js';
@@ -194,8 +194,9 @@ export class EngineCore {
     if (request.expected_sender !== undefined && !senderIdentityBindingEnabled()) {
       throw new EmailMcpError('CAPABILITY_UNSUPPORTED', 'Sender identity binding is not enabled');
     }
-    const expected = request.expected_sender === undefined ? undefined : readExpectedSender(request.expected_sender);
-    if (expected === null) throw new EmailMcpError('INVALID_ARGUMENT', 'Malformed expected sender identity');
+    const requested = request.expected_sender === undefined ? undefined : readExpectedSender(request.expected_sender);
+    if (requested === null) throw new EmailMcpError('INVALID_ARGUMENT', 'Malformed expected sender identity');
+    const expected = projectSenderRequirement(this.env, request.account_id, projectScope, requested);
     if (expected !== undefined && (expected.project_id !== projectScope
       || !sameSender(expected, { account_id: account.account_id, project_id: account.project_id, address: account.email }))) {
       throw new EmailMcpError('SENDER_IDENTITY_MISMATCH', 'Approved sender does not match the registered account');
@@ -298,6 +299,12 @@ export class EngineCore {
     if (draftProject !== draftAccount.project_id) {
       throw new EmailMcpError('SENDER_IDENTITY_MISMATCH', 'Account does not belong to this project');
     }
+    const expected = projectSenderRequirement(this.env, input.account_id, draftProject);
+    if (expected && !sameSender(expected, {
+      account_id: draftAccount.account_id, project_id: draftAccount.project_id, address: draftAccount.email,
+    })) {
+      throw new EmailMcpError('SENDER_IDENTITY_MISMATCH', 'Draft account does not match the project policy');
+    }
     for (const addr of draftRecipients) {
       const heldReason = await isRecipientSuppressed(this.db, draftProject, addr);
       if (heldReason !== null) {
@@ -354,6 +361,7 @@ export class EngineCore {
       jobType: 'send',
       payload: {
         mail_type: input.mail_type ?? 'manual',
+        ...(expected === undefined ? {} : { expected_sender: expected }),
         subject: draft.subject,
         to: draft.to.map((address: MailAddress) => address.address),
         cc: draft.cc.map((address: MailAddress) => address.address),

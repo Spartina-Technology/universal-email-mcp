@@ -234,19 +234,29 @@ export class GrantService {
    */
   async checkAuthorization(params: {
     accountId: string;
+    /** A queued job must still belong to the account's current project. */
+    projectId?: string;
     recipients: string[];
     mailType: string;
     requireAutoSend?: boolean;
   }): Promise<GrantCheckResult> {
     const now = nowIso();
+    // Keep a registered account's project stable during a PostgreSQL claim.
+    // Legacy grants without a registry row still have to match the job below.
+    const lock = params.projectId !== undefined && this.db.supportsRowLock ? ' FOR SHARE' : '';
     const candidates = await this.db.all(
-      `SELECT * FROM grants
-       WHERE account_id = ? AND status = 'active' AND valid_from <= ? AND valid_until > ?`,
+      `SELECT g.* FROM grants AS g
+       WHERE g.account_id = ? AND g.status = 'active' AND g.valid_from <= ? AND g.valid_until > ?
+         AND g.project_id = COALESCE(
+           (SELECT a.project_id FROM accounts AS a WHERE a.account_id = g.account_id${lock}),
+           g.project_id
+         )`,
       params.accountId,
       now,
       now,
     );
     for (const row of candidates) {
+      if (params.projectId !== undefined && row.project_id !== params.projectId) continue;
       const grant = await this.toView(row);
       if (params.requireAutoSend === true && !grant.auto_send) {
         continue;

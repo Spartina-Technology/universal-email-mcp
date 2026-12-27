@@ -6,6 +6,7 @@ import { DEFAULT_FOLDER, LIMITS } from '../core/limits.js';
 import type { Logger } from '../core/logger.js';
 import { decodeMessageRef } from '../core/message-ref.js';
 import type { SendPolicy } from '../core/policy.js';
+import { projectSenderRequirement, sameSender } from '../core/sender-identity.js';
 import type { MailAddress, OutgoingMessage } from '../core/types.js';
 import {
   dedupeAddresses,
@@ -21,6 +22,7 @@ import {
   validateReferences,
   validateSubject,
 } from '../core/validate.js';
+import { assertUnpersonalizedDraft } from '../engine/one-click.js';
 
 export interface ToolDependencies {
   accounts: AccountManager;
@@ -28,6 +30,7 @@ export interface ToolDependencies {
   approvals: ApprovalService;
   policy: SendPolicy;
   logger: Logger;
+  env?: NodeJS.ProcessEnv;
 }
 
 export interface ListMessagesArgs {
@@ -123,6 +126,7 @@ export class EmailTools {
   private readonly approvals: ApprovalService;
   private readonly policy: SendPolicy;
   private readonly logger: Logger;
+  private readonly env: NodeJS.ProcessEnv;
 
   constructor(dependencies: ToolDependencies) {
     this.accounts = dependencies.accounts;
@@ -130,6 +134,7 @@ export class EmailTools {
     this.approvals = dependencies.approvals;
     this.policy = dependencies.policy;
     this.logger = dependencies.logger;
+    this.env = dependencies.env ?? process.env;
   }
 
   async listAccounts(): Promise<Record<string, unknown>> {
@@ -307,6 +312,18 @@ export class EmailTools {
     this.policy.assertRecipients(recipients);
     if (typeof args.approval_token !== 'string' || args.approval_token.trim().length === 0) {
       throw new EmailMcpError('APPROVAL_REQUIRED', 'A human approval token is required to send');
+    }
+    const projectId = entry.config.projectId ?? 'default';
+    const expected = projectSenderRequirement(this.env, args.account_id, projectId);
+    if (expected && (!sameSender(expected, {
+      account_id: entry.config.id, project_id: projectId, address: entry.config.email,
+    }) || !sameSender(expected, entry.provider.getSenderIdentity?.()))) {
+      throw new EmailMcpError('SENDER_IDENTITY_MISMATCH', 'Draft sender does not match the project policy');
+    }
+    assertUnpersonalizedDraft(draft, this.env);
+    // Classic drafts have no trusted campaign type or engine suppression store.
+    if (this.env.EMAIL_ONE_CLICK_PROJECTS?.split(',').some(project => project.trim() === projectId)) {
+      throw new EmailMcpError('CAPABILITY_UNSUPPORTED', 'One-click projects must send through the engine');
     }
     await this.approvals.consume({
       token: args.approval_token,

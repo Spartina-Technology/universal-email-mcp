@@ -16,6 +16,10 @@ Deploy suppression-aware workers before granting any list. All active workers an
 
 An unbound project, mismatched account, absent grant or invalid one-click template must be corrected before enqueue. The worker repeats the checks for queued jobs. Permanent template failures (for example `INVALID_ARGUMENT`) and an unavailable link store (`UNSUBSCRIBE_UNAVAILABLE`) are different: neither is an SMTP submission. Inspect the job before any retry. A static contact URL and two header names alone do not implement one-click.
 
+To require a sender even if the caller omits the assertion, set `EMAIL_REQUIRED_PROJECT_SENDERS` to a JSON object such as `{"studio":"partners@example.org","spartina_b2b":"b2b@example.org"}` on the API and **every worker**. Replace the example addresses with verified sender mailboxes. Leave the variable unset for legacy behavior. Invalid JSON or invalid entries hold all engine sends. Unlisted projects keep their existing checks. The caller assertion switch and this operator rule are independent.
+
+Roll out to workers first, with the affected queues paused. Check existing pending jobs and the current registry, provider and grant before resuming. The engine binds new jobs (including approved drafts) and checks the current rule again at dispatch, including for older unbound jobs. A changed rule never rewrites a job's approved identity. This does not provision a mailbox or authorize a campaign.
+
 ## Data and rollback
 
 The opaque token has 32 random bytes. The existing engine metadata table stores only a token digest mapped to a project/recipient digest, and a hold keyed by the latter with its first timestamp. Digests are pseudonymous, not anonymous. The same database and stable route must outlive messages and job pruning. Deleting these rows or rotating the host would break old links. No URL is created on an unsupported job. Individual retries may generate more than one valid link to the same hold.

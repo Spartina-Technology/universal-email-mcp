@@ -304,6 +304,7 @@ export class JobQueue {
     } else {
       const check = await this.grants.checkAuthorization({
         accountId: String(row.account_id),
+        projectId: String(row.project_id),
         recipients,
         mailType: payload.mail_type,
         requireAutoSend: true,
@@ -318,7 +319,8 @@ export class JobQueue {
       return null;
     }
 
-    if (String(row.status) === 'QUEUED') {
+    // Retried jobs must charge the grant that actually authorized this claim.
+    if (String(row.status) === 'QUEUED' || (row.approval_token_hash === null && row.grant_id !== grantId)) {
       await this.db.run(
         `UPDATE jobs SET status = 'APPROVED', grant_id = ?, updated_at = ? WHERE job_id = ?`,
         grantId,

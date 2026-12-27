@@ -29,6 +29,29 @@ function reject(): never {
 type TemplateFields = 'text' | 'html' | 'subject' | 'to' | 'cc' | 'bcc';
 type Template = Pick<JobPayload, TemplateFields> | Pick<OutgoingMessage, TemplateFields>;
 type ListContext = { projectId: string; mailType: string; inlineGrant: boolean };
+type DraftParts = Partial<Pick<OutgoingMessage, 'text' | 'html' | 'subject'>>;
+const hasMarker = (part: string | null | undefined) => part?.includes(OPT_OUT_MARKER) === true;
+
+// A classic sender may not have an origin configured. Match only the engine's
+// absolute link format, and restrict it to the configured origin when known.
+const engineLink = /\b(https:\/\/[a-z0-9-]+(?:\.[a-z0-9-]+)+)\/unsubscribe\/[a-z0-9_-]{43}(?![a-z0-9_/-]|\.[a-z0-9])/gi;
+
+function assertNoPersonalizedLink({ text, html, subject }: DraftParts, env: NodeJS.ProcessEnv): void {
+  const origin = env.EMAIL_UNSUBSCRIBE_ORIGIN?.toLowerCase();
+  for (const part of [text, html, subject]) {
+    if (!part) continue;
+    for (const match of part.matchAll(engineLink)) {
+      if (!origin || match[1]?.toLowerCase() === origin) {
+        throw new EmailMcpError('INVALID_ARGUMENT', 'Remove the personalized unsubscribe link before sending');
+      }
+    }
+  }
+}
+
+export function assertUnpersonalizedDraft(draft: DraftParts, env: NodeJS.ProcessEnv = process.env): void {
+  assertNoPersonalizedLink(draft, env);
+  if (hasMarker(draft.text) || hasMarker(draft.html) || hasMarker(draft.subject)) reject();
+}
 
 function prepareOptOut(
   message: Template,
@@ -37,7 +60,7 @@ function prepareOptOut(
   makeToken: () => string,
 ) {
   const { text, html, subject, to, cc, bcc } = message;
-  const hasMarker = (part: string | null | undefined) => part?.includes(OPT_OUT_MARKER) === true;
+  assertNoPersonalizedLink(message, env);
   const projects = (env.EMAIL_ONE_CLICK_PROJECTS ?? '').split(',').map((s) => s.trim()).filter(Boolean);
   const enabled = projects.includes(context.projectId) && context.mailType === 'outreach';
   if (!hasMarker(text) && !hasMarker(html) && !hasMarker(subject) && !enabled) return null;

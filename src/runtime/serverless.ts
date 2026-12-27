@@ -116,6 +116,7 @@ async function buildRuntime(env: NodeJS.ProcessEnv, logger: Logger): Promise<Ser
     registry,
     grants,
     events,
+    env,
     logger,
     options: { maxMessagesPerPass: 50, maxBodyChars: 20_000, maxPagesPerPass: 2 },
     catalogUrl: env.EMAIL_CATALOG_URL ?? null,

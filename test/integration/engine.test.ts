@@ -165,12 +165,16 @@ describe('grant authorization', () => {
 
   it('authorizes only inside scope and enforces daily cap + revocation', async () => {
     const grant = await grants.create({
-      projectId: 'p1', accountId: 'sales', name: 'catalog replies', mailTypes: ['auto_reply'],
+      projectId: 'default', accountId: 'sales', name: 'catalog replies', mailTypes: ['auto_reply'],
       recipientExact: ['stephen@example.co.nz'], recipientDomains: ['@example.com.ar'],
       dailyCap: 1, autoSend: true,
       validFrom: new Date(Date.now() - 1000).toISOString(),
       validUntil: new Date(Date.now() + 86_400_000).toISOString(),
     });
+    expect((await grants.checkAuthorization({
+      accountId: 'sales', projectId: 'p1', recipients: ['stephen@example.co.nz'],
+      mailType: 'auto_reply', requireAutoSend: true,
+    })).ok).toBe(false);
     expect((await grants.checkAuthorization({ accountId: 'sales', recipients: ['stephen@example.co.nz'], mailType: 'auto_reply', requireAutoSend: true })).ok).toBe(true);
     expect((await grants.checkAuthorization({ accountId: 'sales', recipients: ['other@example.org'], mailType: 'auto_reply', requireAutoSend: true })).ok).toBe(false);
     expect((await grants.checkAuthorization({ accountId: 'sales', recipients: ['stephen@example.co.nz'], mailType: 'pricing', requireAutoSend: true })).ok).toBe(false);

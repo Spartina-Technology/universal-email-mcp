@@ -10,6 +10,7 @@ import {
   isRecipientSuppressed,
 } from './safety.js';
 import type { Logger } from '../core/logger.js';
+import { projectSenderRequirement, sameSender } from '../core/sender-identity.js';
 import type { MessageDetail } from '../core/types.js';
 
 /**
@@ -58,6 +59,7 @@ export class InboxSyncService {
   private readonly logger: Logger;
   private readonly options: SyncOptions;
   private readonly catalogUrl: string | null;
+  private readonly env: NodeJS.ProcessEnv;
   private readonly running = new Set<string>();
 
   constructor(deps: {
@@ -68,6 +70,7 @@ export class InboxSyncService {
     logger: Logger;
     options: SyncOptions;
     catalogUrl: string | null;
+    env?: NodeJS.ProcessEnv;
   }) {
     this.db = deps.db;
     this.registry = deps.registry;
@@ -76,6 +79,7 @@ export class InboxSyncService {
     this.logger = deps.logger;
     this.options = deps.options;
     this.catalogUrl = deps.catalogUrl;
+    this.env = deps.env ?? process.env;
   }
 
   async heartbeat(): Promise<void> {
@@ -334,11 +338,20 @@ export class InboxSyncService {
     }
     const check = await this.grants.checkAuthorization({
       accountId: account.account_id,
+      projectId: account.project_id,
       recipients: [inbound.fromAddr],
       mailType: 'auto_reply',
       requireAutoSend: true,
     });
     if (!check.ok) {
+      return 'none';
+    }
+    // This queue producer bypasses EngineCore.jobCreate. Bind the sender at enqueue time.
+    const expected = projectSenderRequirement(this.env, account.account_id, account.project_id);
+    if (expected && !sameSender(expected, {
+      account_id: account.account_id, project_id: account.project_id, address: account.email,
+    })) {
+      this.logger.warn('auto_reply_sender_mismatch', { account_id: account.account_id });
       return 'none';
     }
     const { subject, text } = this.buildAutoReplyText(inbound);
@@ -356,6 +369,7 @@ export class InboxSyncService {
       account.account_id,
       JSON.stringify({
         mail_type: 'auto_reply',
+        ...(expected === undefined ? {} : { expected_sender: expected }),
         subject,
         to: [inbound.fromAddr],
         text,

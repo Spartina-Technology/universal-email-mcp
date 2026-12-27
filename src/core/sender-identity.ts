@@ -1,3 +1,5 @@
+import { EmailMcpError } from './errors.js';
+
 /** Optional envelope assertion; never used to override a transport's From. */
 export interface ExpectedSender {
   account_id: string;
@@ -29,4 +31,35 @@ export function sameSender(expected: unknown, actual: unknown): boolean {
   const a = readExpectedSender(expected);
   const b = readExpectedSender(actual);
   return a !== null && b !== null && a.account_id === b.account_id && a.project_id === b.project_id && a.address === b.address;
+}
+
+/** A server rule constrains the registered transport; it never sets From. */
+export function projectSenderRequirement(
+  env: NodeJS.ProcessEnv,
+  accountId: string,
+  projectId: string,
+  requested?: ExpectedSender,
+): ExpectedSender | undefined {
+  const raw = env.EMAIL_REQUIRED_PROJECT_SENDERS;
+  if (raw === undefined) return requested;
+  function invalid(): never {
+    throw new EmailMcpError('SENDER_IDENTITY_MISMATCH', 'Invalid project sender configuration');
+  }
+  let mapping: unknown;
+  try {
+    mapping = JSON.parse(raw);
+  } catch {
+    invalid();
+  }
+  if (!mapping || typeof mapping !== 'object' || Array.isArray(mapping)) invalid();
+  let required: ExpectedSender | undefined;
+  for (const [project, address] of Object.entries(mapping)) {
+    const entry = readExpectedSender({ account_id: 'mapping', project_id: project, address });
+    if (!entry) invalid();
+    if (project === projectId) required = { ...entry, account_id: accountId };
+  }
+  if (required && requested !== undefined && !sameSender(required, requested)) {
+    throw new EmailMcpError('SENDER_IDENTITY_MISMATCH', 'Sender does not match the project policy');
+  }
+  return required ?? requested;
 }

@@ -102,6 +102,7 @@ export async function startEngine(options: {
     registry,
     grants,
     events,
+    env,
     logger,
     options: { maxMessagesPerPass: 50, maxBodyChars: 20_000 },
     catalogUrl: engineOptions.catalogUrl,
