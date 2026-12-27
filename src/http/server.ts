@@ -7,6 +7,7 @@ import { renderConsolePage } from './console.js';
 import { openApiDocument } from './openapi.js';
 import { createStreamableMcpEndpoint } from './mcp-http.js';
 import { handleApiRoute, mapHttpError } from './router.js';
+import { receiptAccess, receiptPath, studioReceipts } from './studio-receipts.js';
 import { formLimit, handleListOptOut, unsubscribePath } from './one-click.js';
 
 /**
@@ -157,6 +158,23 @@ export function createHttpServer(options: HttpServerOptions): HttpServerHandle {
       // Health probe without auth (loopback only) for process supervisors
       if (path === '/api/v1/health' && method === 'GET') {
         sendJson(response, 200, { status: 'ok', ts: nowIso(), pid: process.pid });
+        return;
+      }
+
+      if (path === receiptPath || path.startsWith(receiptPath + '/')) {
+        response.setHeader('cache-control', 'no-store');
+        if (!request.headers.authorization?.startsWith('Bearer ') ||
+            !receiptAccess(request.headers.authorization.slice(7), process.env.EMAIL_STUDIO_ORDER_TOKEN, apiToken ?? '')) {
+          sendJson(response, 401, { error: { code: 'UNAUTHORIZED' } });
+          return;
+        }
+        let body: unknown;
+        try { body = method === 'POST' ? JSON.parse(await readBody(request, 262144)) : null; } catch {
+          sendJson(response, 400, { error: { code: 'INVALID_RECEIPT' } });
+          return;
+        }
+        const result = await studioReceipts(core, method, path, body);
+        sendJson(response, result.status, result.json);
         return;
       }
 

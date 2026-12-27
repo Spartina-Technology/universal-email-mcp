@@ -59,6 +59,13 @@ Additional guardrails:
 - Maximum recipient count (`EMAIL_SEND_MAX_RECIPIENTS`).
 - Every send attempt is serialized per account.
 
+### Optional storefront receipt boundary
+
+- Disabled by default. Provision a distinct, random, server-only `EMAIL_STUDIO_ORDER_TOKEN` (32 random bytes, unpadded base64url). Never give the shop an engine-wide administrator, cron, console or provider credential. Only the Authorization bearer header is accepted at this boundary. Do not reuse secrets between roles.
+- The scoped caller is a **trusted order renderer**, not a browser. It is responsible for authenticating purchases, rendering safe first-party templates, validating the stored buyer and enforcing one submission per event. The service cannot verify a purchase or customer consent from a template. Template checks are guardrails, not HTML sanitization. Never accept arbitrary customer HTML or expose this route as a public composer.
+- Only the pinned account, project, configured sender, single-recipient transactional type and existing recipient grants are available. No other methods or general registry access are granted. Job keys identify an event; they are not credentials. Status never returns message bodies, recipients, error text or download links. Reconciliation is read-only and must not reissue an uncertain send. The message itself contains private order links and remains sensitive in the existing job store.
+- A leaked scoped token could submit forged receipts to recipients covered by a live grant. Disable the grant and revoke the token, inspect the queue before resuming, and check previously accepted jobs separately. Removing a secret does not cancel a queued job. Use a short-lived exact-recipient grant for initial acceptance.
+
 ### Secrets
 
 - Use `passwordEnv` rather than inline passwords.

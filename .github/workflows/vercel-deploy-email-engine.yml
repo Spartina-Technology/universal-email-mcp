@@ -314,13 +314,28 @@ jobs:
           set -euo pipefail
           url="${EMAIL_PREVIEW_ORIGIN:?Missing validated preview origin}"
           scratch=$(mktemp -d "$RUNNER_TEMP/email-preview.XXXXXXXX")
+          preview_host="${url#https://}"
+          preview_host="${preview_host%%/*}"
+          curl_resolve_args=()
+          if ! curl -4 -sS -o /dev/null --connect-timeout 5 --max-time 10 "${url}/api/v1/health" 2>/dev/null; then
+            for edge_host in cname.vercel-dns.com vercel-dns.com; do
+              for ip in $(getent ahostsv4 "$edge_host" 2>/dev/null | awk '{print $1}' | sort -u); do
+                if curl -4 -sS --resolve "${preview_host}:443:${ip}" -o /dev/null --connect-timeout 5 --max-time 10 "${url}/api/v1/health" 2>/dev/null; then
+                  curl_resolve_args=(--resolve "${preview_host}:443:${ip}")
+                  export VERCEL_PREVIEW_EDGE_IPV4="$ip"
+                  echo "Preview HTTPS transport routed via ${edge_host} IPv4 edge"
+                  break 2
+                fi
+              done
+            done
+          fi
           # Check the same origin with the Node transport used by the MCP client.
           node --import tsx --input-type=module <<'JS'
           import { checkPreviewHealth } from './scripts/preview-health.ts';
           await checkPreviewHealth(process.env.EMAIL_PREVIEW_ORIGIN);
           JS
           # 2) system/health：数据库隔离 + 禁发证据
-          code=$(curl -s -o "$scratch/sys.json" -w '%{http_code}' --max-time 60 \
+          code=$(curl -s ${curl_resolve_args[@]+"${curl_resolve_args[@]}"} -o "$scratch/sys.json" -w '%{http_code}' --max-time 60 \
             -H "Authorization: Bearer ${API_TOKEN}" "${url}/api/v1/system/health")
           [[ "$code" == "200" ]] || { echo "::error::system/health HTTP ${code}"; exit 1; }
           jq -e '.database | split("@")[0] == "email_engine_preview"' "$scratch/sys.json" > /dev/null \
@@ -329,7 +344,7 @@ jobs:
             || { echo "::error::禁发证据失败：preview global_send_enabled != false"; exit 1; }
           echo "2) DB isolation OK, send disabled OK"
           # 3) MCP initialize
-          code=$(curl -s --max-time 60 -w '%{http_code}' -X POST "${url}/mcp" \
+          code=$(curl -s ${curl_resolve_args[@]+"${curl_resolve_args[@]}"} --max-time 60 -w '%{http_code}' -X POST "${url}/mcp" \
             -H "Authorization: Bearer ${API_TOKEN}" \
             -H 'content-type: application/json' \
             -H 'accept: application/json, text/event-stream' \
@@ -340,7 +355,7 @@ jobs:
             || { echo "::error::MCP initialize 失败"; exit 1; }
           echo "3) MCP initialize OK"
           # 4) tools/list 必须返回全部 27 个真实注册工具
-          code=$(curl -s --max-time 60 -w '%{http_code}' -X POST "${url}/mcp" \
+          code=$(curl -s ${curl_resolve_args[@]+"${curl_resolve_args[@]}"} --max-time 60 -w '%{http_code}' -X POST "${url}/mcp" \
             -H "Authorization: Bearer ${API_TOKEN}" \
             -H 'content-type: application/json' \
             -H 'accept: application/json, text/event-stream' \
@@ -649,10 +664,24 @@ jobs:
         run: |
           set -euo pipefail
           url=$(cat /tmp/prod-url.txt)
-          echo "0) boot: $(curl -s --max-time 30 "${url}/api/v1/boot" | head -c 400)"
+          prod_host="${url#https://}"
+          prod_host="${prod_host%%/*}"
+          curl_resolve_args=()
+          if [[ "$prod_host" == *.vercel.app ]] && ! curl -4 -sS -o /dev/null --connect-timeout 5 --max-time 10 "${url}/api/v1/health" 2>/dev/null; then
+            for edge_host in cname.vercel-dns.com vercel-dns.com; do
+              for ip in $(getent ahostsv4 "$edge_host" 2>/dev/null | awk '{print $1}' | sort -u); do
+                if curl -4 -sS --resolve "${prod_host}:443:${ip}" -o /dev/null --connect-timeout 5 --max-time 10 "${url}/api/v1/health" 2>/dev/null; then
+                  curl_resolve_args=(--resolve "${prod_host}:443:${ip}")
+                  echo "Production HTTPS transport routed via ${edge_host} IPv4 edge"
+                  break 2
+                fi
+              done
+            done
+          fi
+          echo "0) boot: $(curl -s ${curl_resolve_args[@]+"${curl_resolve_args[@]}"} --max-time 30 "${url}/api/v1/boot" | head -c 400)"
           ok=''
           for i in $(seq 1 12); do
-            code=$(curl -s -D /tmp/h.headers -o /tmp/h.json -w '%{http_code}' --max-time 30 "${url}/api/v1/health") || true
+            code=$(curl -s ${curl_resolve_args[@]+"${curl_resolve_args[@]}"} -D /tmp/h.headers -o /tmp/h.json -w '%{http_code}' --max-time 30 "${url}/api/v1/health") || true
             [[ "$code" == "200" ]] && { ok=1; break; }
             echo "attempt $i: HTTP ${code}"; grep -iE '^(x-vercel-error|location)' /tmp/h.headers 2>/dev/null | head -2 || true
             [ -s /tmp/h.json ] && head -c 300 /tmp/h.json && echo
@@ -660,7 +689,7 @@ jobs:
           done
           [[ -n "$ok" ]] || { echo "::error::production /api/v1/health 未通过"; exit 1; }
           echo "1) health OK"
-          code=$(curl -s -o /tmp/sys.json -w '%{http_code}' --max-time 60 \
+          code=$(curl -s ${curl_resolve_args[@]+"${curl_resolve_args[@]}"} -o /tmp/sys.json -w '%{http_code}' --max-time 60 \
             -H "Authorization: Bearer ${API_TOKEN}" "${url}/api/v1/system/health")
           [[ "$code" == "200" ]] || { echo "::error::system/health HTTP ${code}"; head -c 400 /tmp/sys.json; exit 1; }
           jq -e '.database | startswith("email_engine")' /tmp/sys.json > /dev/null \
@@ -668,7 +697,7 @@ jobs:
           echo "   database = $(jq -r .database /tmp/sys.json)"
           echo "   global_send_enabled = $(jq -r .policy.global_send_enabled /tmp/sys.json)"
           echo "2) system/health OK"
-          curl -s --max-time 60 -X POST "${url}/mcp" \
+          curl -s ${curl_resolve_args[@]+"${curl_resolve_args[@]}"} --max-time 60 -X POST "${url}/mcp" \
             -H "Authorization: Bearer ${API_TOKEN}" \
             -H 'content-type: application/json' \
             -H 'accept: application/json, text/event-stream' \
@@ -677,7 +706,7 @@ jobs:
           jq -e '.result.serverInfo.name == "universal-email-mcp"' /tmp/init.json > /dev/null \
             || { echo "::error::MCP initialize 失败"; cat /tmp/init.json; exit 1; }
           echo "3) MCP initialize OK"
-          curl -s --max-time 60 -X POST "${url}/mcp" \
+          curl -s ${curl_resolve_args[@]+"${curl_resolve_args[@]}"} --max-time 60 -X POST "${url}/mcp" \
             -H "Authorization: Bearer ${API_TOKEN}" \
             -H 'content-type: application/json' \
             -H 'accept: application/json, text/event-stream' \
