@@ -52,6 +52,9 @@ jobs:
         if: ${{ hashFiles('package.json') != '' }}
         run: npm test
 
+      - name: Check MCP preview responses offline
+        run: node --test scripts/preview-result.test.mjs
+
       - name: Build
         if: ${{ hashFiles('package.json') != '' }}
         run: npm run build
