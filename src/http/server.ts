@@ -7,6 +7,7 @@ import { renderConsolePage } from './console.js';
 import { openApiDocument } from './openapi.js';
 import { createStreamableMcpEndpoint } from './mcp-http.js';
 import { handleApiRoute, mapHttpError } from './router.js';
+import { formLimit, handleListOptOut, unsubscribePath } from './one-click.js';
 
 /**
  * REST API + admin console + remote MCP endpoint for the email engine.
@@ -110,6 +111,23 @@ export function createHttpServer(options: HttpServerOptions): HttpServerHandle {
     };
 
     try {
+      if (unsubscribePath.test(path)) {
+        try {
+          const body = method === 'POST' ? await readBody(request, formLimit) : undefined;
+          const result = await handleListOptOut(core.db, new Request('https://localhost' + path + url.search, {
+            method, body, headers: { 'content-type': request.headers['content-type'] ?? '' },
+          }));
+          result.headers.forEach((value, key) => response.setHeader(key, value));
+          response.statusCode = result.status;
+          response.end(await result.text());
+        } catch {
+          // The route contains a private token. Keep it out of normal error logs.
+          if (!response.headersSent) response.writeHead(400);
+          response.end();
+        }
+        return;
+      }
+
       // MCP streamable endpoint (remote agents; token required when set)
       if (path === '/mcp') {
         if (!remoteLoopback && apiToken !== null && providedToken() !== apiToken) {

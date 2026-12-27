@@ -125,6 +125,8 @@ export interface OutgoingMessage {
   html: string | null;
   inReplyTo: string | null;
   references: string[];
+  /** Engine-generated only; never read from a caller's headers. */
+  listUnsubscribeUrl?: string;
   /** Optional attachments (forward-with-attachments, file sends). */
   attachments?: OutgoingAttachment[];
 }

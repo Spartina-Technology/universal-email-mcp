@@ -2,7 +2,9 @@ import { mkdirSync, mkdtempSync, readFileSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 
-import { afterAll, beforeAll, describe, expect, it } from 'vitest';
+import { afterAll, beforeAll, describe, expect, it, vi } from 'vitest';
+import { once } from 'node:events';
+import { createHttpServer } from '../../src/http/server.js';
 
 import { createEngineDatabase } from '../../src/engine/store-factory.js';
 import { AccountRegistry } from '../../src/engine/registry.js';
@@ -17,6 +19,7 @@ import {
   addSuppressionHashes,
   extractBounceRecipients,
   sha256Hex24,
+  isRecipientSuppressed,
 } from '../../src/engine/safety.js';
 import type { EmailStore } from '../../src/engine/db.js';
 import { ApprovalService } from '../../src/core/approval.js';
@@ -225,6 +228,72 @@ describe('R6 outreach guards: suppressions, sha256 holds, unsubscribe line, boun
     expect(await h.worker.tick()).toBe(1);
     expect((await h.core.jobStatus(okJob.job_id)).status).toBe('SENT');
     h.db.close();
+  });
+
+  it('renders one opaque link, ignores previews, and blocks queued and future jobs only on that list', async () => {
+    const h = await makeHarness('list', { folders: ['INBOX', 'Sent'], messages: [] });
+    const { server } = createHttpServer({ core: h.core, logger: silentLogger(), apiToken: 'test-only', host: '127.0.0.1', port: 0 });
+    try {
+      await once(server, 'listening');
+      const binding = server.address();
+      if (!binding || typeof binding === 'string') throw new Error('Missing test port');
+      const base = 'http://127.0.0.1:' + binding.port;
+      vi.stubEnv('EMAIL_ONE_CLICK_PROJECTS', 'list');
+      vi.stubEnv('EMAIL_UNSUBSCRIBE_ORIGIN', 'https://email.example.org');
+      await h.registry.upsert({ accountId: 'list-01', projectId: 'list', provider: 'mock',
+        email: 'list@example.org', mockFixture: 'fixture', dailyLimit: 10 });
+      await h.grants.create({ accountId: 'list-01', projectId: 'list', name: 'list',
+        mailTypes: ['outreach'], recipientScope: 'campaign_outreach', dailyCap: 10, autoSend: true,
+        validFrom: new Date(Date.now() - 1000).toISOString(),
+        validUntil: new Date(Date.now() + 86_400_000).toISOString() });
+      const capture = vi.spyOn(await h.registry.providerFor('list-01'), 'send');
+      const msg = { account_id: 'list-01', mail_type: 'outreach', subject: 'Sample',
+        to: ['One@buyer.example'], text: 'Unsubscribe: {{unsubscribe_url}}',
+        html: '<p><a href="{{unsubscribe_url}}">Unsubscribe</a></p>' };
+      const first = await h.core.jobCreate({ ...msg, idempotency_key: 'first' });
+      await h.worker.tick();
+      expect((await h.core.jobStatus(first.job_id)).status).toBe('SENT');
+      const sent = capture.mock.calls[0]?.[0];
+      const link = sent?.listUnsubscribeUrl ?? '';
+      expect(link).toMatch(/^https:\/\/email\.example\.org\/unsubscribe\/[A-Za-z0-9_-]{43}$/);
+      expect(sent?.text).toBe('Unsubscribe: ' + link);
+      expect(sent?.html).toContain('href="' + link + '"');
+      const saved = await h.db.all("SELECT * FROM engine_meta WHERE key LIKE 'list_link:%'");
+      expect(saved).toHaveLength(1);
+      expect(JSON.stringify(saved)).not.toContain(link.split('/').at(-1));
+      expect(JSON.stringify(saved)).not.toContain('buyer.example');
+      const target = base + new URL(link).pathname;
+      const post = { method: 'POST', body: new URLSearchParams({ 'List-Unsubscribe': 'One-Click' }), redirect: 'manual' as const };
+      const get = await fetch(target);
+      expect(get.status).toBe(200);
+      expect(get.headers.get('cache-control')).toBe('no-store');
+      expect(await get.text()).not.toContain('buyer.example');
+      expect((await fetch(target, { method: 'HEAD' })).status).toBe(200);
+      expect((await fetch(target, { ...post, body: 'List-Unsubscribe=One-Click' })).status).toBe(400);
+      expect((await fetch(target, { ...post, body: new URLSearchParams('List-Unsubscribe=One-Click&address=a') })).status).toBe(400);
+      expect((await fetch(base + '/unsubscribe/' + 'z'.repeat(43), post)).status).toBe(404);
+      expect((await fetch(target + '?address=other', post)).status).toBe(404);
+      expect((await fetch(base + '/api/v1/jobs', post)).status).toBe(401);
+      expect(await isRecipientSuppressed(h.db, 'list', msg.to[0]!)).toBeNull();
+
+      const queued = await h.core.jobCreate({ ...msg, idempotency_key: 'second' });
+      const form = new FormData();
+      form.set('List-Unsubscribe', 'One-Click');
+      expect((await fetch(target, { ...post, body: form })).status).toBe(200);
+      expect(await isRecipientSuppressed(h.db, 'list', 'Buyer <one@buyer.example>')).toBe('list_unsubscribe');
+      expect((await fetch(target, post)).status).toBe(200);
+      expect(await h.db.all("SELECT * FROM engine_meta WHERE key LIKE 'list_hold:%'")).toHaveLength(1);
+      expect(await isRecipientSuppressed(h.db, 'other', msg.to[0]!)).toBeNull();
+      expect(await isRecipientSuppressed(h.db, 'list', 'two@buyer.example')).toBeNull();
+      await h.worker.tick();
+      expect((await h.core.jobStatus(queued.job_id)).error_code).toBe('RECIPIENT_SUPPRESSED');
+      expect(capture).toHaveBeenCalledOnce();
+      await expect(h.core.jobCreate({ ...msg, idempotency_key: 'third' })).rejects.toMatchObject({ code: 'RECIPIENT_SUPPRESSED' });
+    } finally {
+      vi.unstubAllEnvs();
+      await new Promise<void>((resolve) => server.close(() => resolve()));
+      h.db.close();
+    }
   });
 
   it('extracts bounced recipients from NDR and trips >5% rolling-hour cooldown on one account only', async () => {

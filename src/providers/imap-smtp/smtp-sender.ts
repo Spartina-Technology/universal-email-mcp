@@ -37,6 +37,7 @@ export class SmtpSender {
       inReplyTo: validated.inReplyTo,
       references: validated.references,
       attachments: validated.attachments,
+      ...(message.listUnsubscribeUrl ? { listUnsubscribeUrl: message.listUnsubscribeUrl } : {}),
     };
 
     const result = await this.transport.send(envelope);

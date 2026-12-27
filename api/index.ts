@@ -8,6 +8,7 @@ import {
 } from '../src/runtime/serverless.js';
 import { handleApiRoute, mapHttpError } from '../src/http/router.js';
 import { renderConsolePage, handleConsoleAction } from '../src/http/console.js';
+import { handleListOptOut, unsubscribePath } from '../src/http/one-click.js';
 import { renderDocPage } from '../src/http/docs.js';
 import { openApiDocument } from '../src/http/openapi.js';
 import {
@@ -313,6 +314,7 @@ export default async function handler(request: Request): Promise<Response> {
   }
 
   try {
+    if (unsubscribePath.test(path)) return await handleListOptOut(runtimeInstance.core.db, request);
     // Liveness probe (no secrets in response)
     if (path === '/api/v1/health' && method === 'GET') {
       const revision = process.env.VERCEL_GIT_COMMIT_SHA;

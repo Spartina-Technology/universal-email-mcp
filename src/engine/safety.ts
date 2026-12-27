@@ -3,6 +3,8 @@ import { createHash } from 'node:crypto';
 import type { EmailStore } from './db.js';
 import { nowIso } from './ids.js';
 import { EmailMcpError } from '../core/errors.js';
+import { parseMailbox } from '../core/validate.js';
+import { listHoldKey, listIdentity } from './one-click.js';
 
 /**
  * Outbound safety guards: suppression checks (opt-out / bounce / SHA-256 holds),
@@ -130,7 +132,7 @@ export async function isRecipientSuppressed(
   projectId: string,
   address: string,
 ): Promise<string | null> {
-  const norm = normalizeRecipientAddress(address);
+  const norm = normalizeRecipientAddress(address.includes('<') ? parseMailbox(address).address : address);
   if (!norm) {
     return null;
   }
@@ -144,11 +146,13 @@ export async function isRecipientSuppressed(
   }
   const hash24 = sha256Hex24(norm);
   const metaRows = await db.all(
-    `SELECT key, value FROM engine_meta WHERE key IN (?, ?)`,
+    `SELECT key, value FROM engine_meta WHERE key IN (?, ?, ?)`,
     `suppression:${norm}`,
     `suppression_sha256:${hash24}`,
+    listHoldKey(listIdentity(projectId, norm)),
   );
   if (metaRows.length > 0) {
+    if (metaRows.some((record) => String(record.key).startsWith('list_hold:'))) return 'list_unsubscribe';
     return String(metaRows[0]?.key ?? 'suppressed');
   }
   const inbound = await db.get(

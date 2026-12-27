@@ -5,6 +5,7 @@ import type { JobQueue, ClaimedJob } from './jobs.js';
 import { RETRYABLE_ERROR_CODES } from './jobs.js';
 import { nowIso } from './ids.js';
 import { assertOutreachUnsubscribe, isRecipientSuppressed } from './safety.js';
+import { personalizeOptOut } from './one-click.js';
 import type { ApprovalService } from '../core/approval.js';
 import type { DraftStore } from '../core/draft-store.js';
 import { isEmailMcpError } from '../core/errors.js';
@@ -51,6 +52,7 @@ export class EngineWorker {
   private readonly approvals: ApprovalService;
   private readonly policy: SendPolicy;
   private readonly budget: SendBudget | null;
+  private readonly env: NodeJS.ProcessEnv;
   private readonly events: EventService;
   private readonly logger: Logger;
   private readonly options: WorkerOptions;
@@ -66,6 +68,7 @@ export class EngineWorker {
     approvals: ApprovalService;
     policy: SendPolicy;
     budget?: SendBudget | null;
+    env?: NodeJS.ProcessEnv;
     events: EventService;
     logger: Logger;
     options: WorkerOptions;
@@ -77,6 +80,7 @@ export class EngineWorker {
     this.approvals = deps.approvals;
     this.policy = deps.policy;
     this.budget = deps.budget ?? null;
+    this.env = deps.env ?? process.env;
     this.events = deps.events;
     this.logger = deps.logger;
     this.options = deps.options;
@@ -279,7 +283,11 @@ export class EngineWorker {
     // Policy gates still apply (global EMAIL_ENABLE_SEND, recipient allowlist).
     // V0.4.4 P1-02: the temporary authorization expiry is a hard gate on the
     // SMTP boundary too — a lapsed test window can never dispatch a job.
-    this.policy.assertSendEnabled(senderConfig ?? await this.registry.resolvedConfigFor(job.accountId));
+    senderConfig ??= await this.registry.resolvedConfigFor(job.accountId);
+    this.policy.assertSendEnabled(senderConfig);
+    if (senderConfig.projectId !== undefined && senderConfig.projectId !== job.projectId) {
+      return { kind: 'failed', errorCode: 'SENDER_IDENTITY_MISMATCH', message: 'Account no longer belongs to this project' };
+    }
     this.budget?.assertWithinAuthorizationWindow();
     // V0.4.4 P1-01: the allowlist check must cover EVERY envelope recipient —
     // cc and bcc included — not just the primary To list.
@@ -364,6 +372,11 @@ export class EngineWorker {
           message: `Recipient is on suppression hold (${heldReason})`,
         };
       }
+    }
+    try {
+      outgoing = await personalizeOptOut(this.db, job, outgoing, this.env);
+    } catch {
+      return { kind: 'failed', errorCode: 'UNSUBSCRIBE_UNAVAILABLE', message: 'Could not bind the list preference link before submission' };
     }
     this.policy.consumeRateLimit(job.accountId);
     // V0.4.4 P1-02: atomically consume the durable submission budget BEFORE
