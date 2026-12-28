@@ -33,6 +33,9 @@ const V6_ACCOUNT_COLUMNS: Array<{ name: string; ddl: string }> = [
   { name: 'last_smtp_success_at', ddl: 'ALTER TABLE accounts ADD COLUMN last_smtp_success_at TEXT' },
   { name: 'consecutive_failures', ddl: 'ALTER TABLE accounts ADD COLUMN consecutive_failures INTEGER NOT NULL DEFAULT 0' },
   { name: 'cooldown_until', ddl: 'ALTER TABLE accounts ADD COLUMN cooldown_until TEXT' },
+  { name: 'weekly_limit', ddl: 'ALTER TABLE accounts ADD COLUMN weekly_limit INTEGER' },
+  { name: 'sent_week', ddl: 'ALTER TABLE accounts ADD COLUMN sent_week INTEGER NOT NULL DEFAULT 0' },
+  { name: 'sent_week_start', ddl: 'ALTER TABLE accounts ADD COLUMN sent_week_start TEXT' },
 ];
 
 const V6_GRANT_COLUMNS: Array<{ name: string; ddl: string }> = [
@@ -73,7 +76,10 @@ CREATE TABLE IF NOT EXISTS accounts (
   last_imap_success_at TEXT,
   last_smtp_success_at TEXT,
   consecutive_failures INTEGER NOT NULL DEFAULT 0,
-  cooldown_until TEXT
+  cooldown_until TEXT,
+  weekly_limit INTEGER,
+  sent_week INTEGER NOT NULL DEFAULT 0,
+  sent_week_start TEXT
 );
 
 CREATE TABLE IF NOT EXISTS grants (

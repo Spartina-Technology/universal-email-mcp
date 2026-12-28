@@ -258,6 +258,12 @@ export class EngineWorker {
     if (!provider.capabilities().send) {
       return { kind: 'failed', errorCode: 'CAPABILITY_UNSUPPORTED', message: 'account provider cannot send' };
     }
+    const weeklyRemaining = typeof this.registry.remainingWeeklyQuota === 'function'
+      ? await this.registry.remainingWeeklyQuota(job.accountId)
+      : null;
+    if (weeklyRemaining !== null && weeklyRemaining <= 0) {
+      return this.defer(job, 'WEEKLY_LIMIT_REACHED', 'account rolling 7-day send limit reached');
+    }
     const remaining = await this.registry.remainingQuota(job.accountId);
     if (remaining <= 0) {
       return this.defer(job, 'DAILY_LIMIT_REACHED', 'account daily send limit reached');

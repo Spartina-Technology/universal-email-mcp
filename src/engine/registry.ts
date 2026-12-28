@@ -28,6 +28,8 @@ export interface RegistryAccountInput {
   smtp?: { host: string; port: number; secure: boolean } | null;
   mockFixture?: string | null;
   dailyLimit?: number;
+  /** Rolling 7-day send ceiling (null/omitted = unset for backward compatibility). */
+  weeklyLimit?: number | null;
   /** V0.6: human-readable display name (P2 registry field). */
   displayName?: string | null;
   /**
@@ -50,6 +52,10 @@ export interface RegistryAccountView {
   imap_status: string;
   daily_limit: number;
   sent_today: number;
+  weekly_limit: number | null;
+  sent_week: number;
+  sent_week_start: string | null;
+  weekly_quota_remaining: number | null;
   last_success_at: string | null;
   last_imap_success_at: string | null;
   last_smtp_success_at: string | null;
@@ -78,9 +84,24 @@ const ACCOUNT_ID_RE = /^[a-z0-9][a-z0-9_-]{0,63}$/;
  * account refuses (single-account fault isolation without blocking others).
  */
 const PROVIDER_RESTRICTED_RE = /DT:SPM|MI:STC|MI:SFQ/i;
+const PROVIDER_WEEKLY_CAP_RE = /weekly|7.?day|week(?:ly)?\s*(?:send\s*)?limit|exceed.*limit.*week|周.*限|本周/i;
 const PROVIDER_DAILY_CAP_RE = /MI:STC/i;
 const PROVIDER_RATE_LIMIT_RE = /MI:SFQ/i;
 const PROVIDER_CONTENT_FILTER_RE = /DT:SPM/i;
+const WEEKLY_WINDOW_MS = 7 * 24 * 60 * 60_000;
+const WEEKLY_CAP_COOLDOWN_MINUTES = 24 * 60;
+
+function activeSentWeekCount(row: Record<string, unknown>, nowMs = Date.now()): number {
+  const rawStart = row.sent_week_start;
+  if (rawStart === null || rawStart === undefined || String(rawStart).trim() === '') {
+    return 0;
+  }
+  const startMs = Date.parse(`${String(rawStart).slice(0, 10)}T00:00:00Z`);
+  if (!Number.isFinite(startMs) || nowMs - startMs >= WEEKLY_WINDOW_MS) {
+    return 0;
+  }
+  return Math.max(0, Number(row.sent_week ?? 0));
+}
 
 function envCooldownMinutes(): number | null {
   const raw = Number(process.env.EMAIL_ACCOUNT_COOLDOWN_MINUTES);
@@ -169,16 +190,25 @@ export class AccountRegistry {
     if (input.email.trim().length === 0) {
       throw new Error('email is required');
     }
+    if (input.weeklyLimit !== undefined && input.weeklyLimit !== null && (!Number.isSafeInteger(input.weeklyLimit) || input.weeklyLimit < 1)) {
+      throw new Error('INVALID_ARGUMENT: weekly_limit must be a positive integer or null');
+    }
     const now = nowIso();
     const existing = await this.db.get(
-      'SELECT account_id, sent_today, sent_today_date, display_name, sending_enabled FROM accounts WHERE account_id = ?',
+      'SELECT account_id, sent_today, sent_today_date, display_name, sending_enabled, weekly_limit FROM accounts WHERE account_id = ?',
       input.accountId,
     );
     if (existing !== undefined) {
+      const nextWeeklyLimit =
+        input.weeklyLimit !== undefined
+          ? input.weeklyLimit
+          : existing.weekly_limit === null || existing.weekly_limit === undefined
+            ? null
+            : Number(existing.weekly_limit);
       await this.db.run(
         `UPDATE accounts SET project_id = COALESCE(?, project_id), provider = ?, preset = ?, email = ?, username = ?,
            credential_ref = ?, imap_endpoint = ?, smtp_endpoint = ?, mock_fixture = ?,
-           daily_limit = ?, display_name = ?, sending_enabled = ?, updated_at = ?
+           daily_limit = ?, weekly_limit = ?, display_name = ?, sending_enabled = ?, updated_at = ?
          WHERE account_id = ?`,
         input.projectId ?? null,
         input.provider,
@@ -190,6 +220,7 @@ export class AccountRegistry {
         this.endpointToJson(input.smtp),
         input.mockFixture ?? null,
         input.dailyLimit ?? 10,
+        nextWeeklyLimit,
         // Preserve stored values when the caller does not manage these fields.
         input.displayName !== undefined ? input.displayName : (existing.display_name === null ? null : String(existing.display_name)),
         input.sendingEnabled !== undefined
@@ -199,13 +230,15 @@ export class AccountRegistry {
         input.accountId,
       );
     } else {
+      const initialSendingEnabled = input.sendingEnabled === false ? 0 : 1;
       await this.db.run(
         `INSERT INTO accounts (account_id, project_id, provider, preset, email, username,
            credential_ref, imap_endpoint, smtp_endpoint, mock_fixture, account_status,
            smtp_status, imap_status, daily_limit, sent_today, sent_today_date,
+           weekly_limit, sent_week, sent_week_start,
            display_name, sending_enabled, consecutive_failures,
            created_at, updated_at)
-         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'active', 'unknown', 'unknown', ?, 0, ?, ?, 1, 0, ?, ?)`,
+         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'active', 'unknown', 'unknown', ?, 0, ?, ?, 0, NULL, ?, ?, 0, ?, ?)`,
         input.accountId,
         input.projectId ?? 'default',
         input.provider,
@@ -218,7 +251,9 @@ export class AccountRegistry {
         input.mockFixture ?? null,
         input.dailyLimit ?? 10,
         now.slice(0, 10),
+        input.weeklyLimit ?? null,
         input.displayName ?? null,
+        initialSendingEnabled,
         now,
         now,
       );
@@ -261,6 +296,13 @@ export class AccountRegistry {
       imap_status: String(row.imap_status),
       daily_limit: Number(row.daily_limit),
       sent_today: Number(row.sent_today),
+      weekly_limit: row.weekly_limit === null || row.weekly_limit === undefined ? null : Number(row.weekly_limit),
+      sent_week: activeSentWeekCount(row),
+      sent_week_start: row.sent_week_start === null || row.sent_week_start === undefined ? null : String(row.sent_week_start),
+      weekly_quota_remaining:
+        row.weekly_limit === null || row.weekly_limit === undefined || Number(row.weekly_limit) <= 0
+          ? null
+          : Math.max(0, Number(row.weekly_limit) - activeSentWeekCount(row)),
       last_success_at: row.last_success_at === null ? null : String(row.last_success_at),
       last_imap_success_at: row.last_imap_success_at === null || row.last_imap_success_at === undefined ? null : String(row.last_imap_success_at),
       last_smtp_success_at: row.last_smtp_success_at === null || row.last_smtp_success_at === undefined ? null : String(row.last_smtp_success_at),
@@ -291,13 +333,30 @@ export class AccountRegistry {
 
   async recordSendSuccess(accountId: string): Promise<void> {
     const now = nowIso();
+    const today = now.slice(0, 10);
+    const row = await this.db.get(
+      'SELECT sent_week, sent_week_start FROM accounts WHERE account_id = ?',
+      accountId,
+    );
+    const nowMs = Date.parse(now);
+    const prevStartRaw = row?.sent_week_start;
+    const prevStartMs =
+      prevStartRaw === null || prevStartRaw === undefined || String(prevStartRaw).trim() === ''
+        ? Number.NaN
+        : Date.parse(`${String(prevStartRaw).slice(0, 10)}T00:00:00Z`);
+    const rollWindow = !Number.isFinite(prevStartMs) || nowMs - prevStartMs >= WEEKLY_WINDOW_MS;
+    const nextSentWeek = rollWindow ? 1 : Math.max(0, Number(row?.sent_week ?? 0)) + 1;
+    const nextWeekStart = rollWindow ? today : String(prevStartRaw).slice(0, 10);
     await this.db.run(
       `UPDATE accounts SET sent_today = sent_today + 1, sent_today_date = ?,
+         sent_week = ?, sent_week_start = ?,
          last_success_at = ?, last_smtp_success_at = ?,
          smtp_status = 'ok', last_error = NULL, consecutive_failures = 0,
          cooldown_until = NULL, updated_at = ?
        WHERE account_id = ?`,
-      now.slice(0, 10),
+      today,
+      nextSentWeek,
+      nextWeekStart,
       now,
       now,
       now,
@@ -314,12 +373,13 @@ export class AccountRegistry {
     //   - Isolated first 451 MI:SFQ (per-minute rate limit): 20m breather.
     //   - Isolated first 550 DT:SPM (per-message content reject): 15m breather.
     const combined = `${errorCode} ${message}`;
-    const restricted = PROVIDER_RESTRICTED_RE.test(combined);
+    const weeklyCapped = PROVIDER_WEEKLY_CAP_RE.test(combined);
+    const restricted = PROVIDER_RESTRICTED_RE.test(combined) || weeklyCapped;
     let cooldownUntil: string | null = null;
     if (restricted) {
       const override = envCooldownMinutes();
-      let mins = override ?? 60;
-      if (override === null && !PROVIDER_DAILY_CAP_RE.test(combined)) {
+      let mins = override ?? (weeklyCapped ? WEEKLY_CAP_COOLDOWN_MINUTES : 60);
+      if (override === null && !weeklyCapped && !PROVIDER_DAILY_CAP_RE.test(combined)) {
         const prev = await this.db.get(
           'SELECT consecutive_failures FROM accounts WHERE account_id = ?',
           accountId,
@@ -396,7 +456,7 @@ export class AccountRegistry {
    */
   async assertSendable(accountId: string): Promise<void> {
     const row = await this.db.get(
-      'SELECT account_status, sending_enabled, cooldown_until, account_id FROM accounts WHERE account_id = ?',
+      'SELECT account_status, sending_enabled, cooldown_until, weekly_limit, sent_week, sent_week_start, account_id FROM accounts WHERE account_id = ?',
       accountId,
     );
     if (row === undefined) {
@@ -415,6 +475,16 @@ export class AccountRegistry {
         `account ${accountId} is in cooldown until ${cooldown} (provider restriction or repeated failures)`,
       );
     }
+    const weeklyLimit = row.weekly_limit === null || row.weekly_limit === undefined ? null : Number(row.weekly_limit);
+    if (weeklyLimit !== null && weeklyLimit > 0) {
+      const sentWeek = activeSentWeekCount(row);
+      if (sentWeek >= weeklyLimit) {
+        throw new EmailMcpError(
+          'WEEKLY_LIMIT_REACHED',
+          `account ${accountId} reached rolling 7-day send limit (${sentWeek}/${weeklyLimit})`,
+        );
+      }
+    }
   }
 
   /** Roll the sent_today counter when the calendar day changes. */
@@ -427,12 +497,35 @@ export class AccountRegistry {
     );
   }
 
+  async remainingWeeklyQuota(accountId: string): Promise<number | null> {
+    const row = await this.db.get(
+      'SELECT weekly_limit, sent_week, sent_week_start FROM accounts WHERE account_id = ?',
+      accountId,
+    );
+    if (row === undefined || row.weekly_limit === null || row.weekly_limit === undefined) {
+      return null;
+    }
+    const weeklyLimit = Number(row.weekly_limit);
+    if (!Number.isFinite(weeklyLimit) || weeklyLimit <= 0) {
+      return null;
+    }
+    return Math.max(0, weeklyLimit - activeSentWeekCount(row));
+  }
+
   async remainingQuota(accountId: string): Promise<number> {
-    const row = await this.db.get('SELECT daily_limit, sent_today FROM accounts WHERE account_id = ?', accountId);
+    const row = await this.db.get(
+      'SELECT daily_limit, sent_today, weekly_limit, sent_week, sent_week_start FROM accounts WHERE account_id = ?',
+      accountId,
+    );
     if (row === undefined) {
       return 0;
     }
-    return Math.max(0, Number(row.daily_limit) - Number(row.sent_today));
+    const dailyRemaining = Math.max(0, Number(row.daily_limit) - Number(row.sent_today));
+    if (row.weekly_limit === null || row.weekly_limit === undefined || Number(row.weekly_limit) <= 0) {
+      return dailyRemaining;
+    }
+    const weeklyRemaining = Math.max(0, Number(row.weekly_limit) - activeSentWeekCount(row));
+    return Math.min(dailyRemaining, weeklyRemaining);
   }
 
   /** Build (and cache) a live provider for a registry account. */

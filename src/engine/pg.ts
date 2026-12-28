@@ -69,7 +69,10 @@ export const PG_DDL_STATEMENTS: string[] = [
     last_imap_success_at TEXT,
     last_smtp_success_at TEXT,
     consecutive_failures INTEGER NOT NULL DEFAULT 0,
-    cooldown_until TEXT
+    cooldown_until TEXT,
+    weekly_limit INTEGER,
+    sent_week INTEGER NOT NULL DEFAULT 0,
+    sent_week_start TEXT
   )`,
   // V0.6 backward-compatible migration for pre-v6 production databases:
   // ADD COLUMN IF NOT EXISTS keeps every existing row and its data intact.
@@ -79,6 +82,9 @@ export const PG_DDL_STATEMENTS: string[] = [
   `ALTER TABLE accounts ADD COLUMN IF NOT EXISTS last_smtp_success_at TEXT`,
   `ALTER TABLE accounts ADD COLUMN IF NOT EXISTS consecutive_failures INTEGER NOT NULL DEFAULT 0`,
   `ALTER TABLE accounts ADD COLUMN IF NOT EXISTS cooldown_until TEXT`,
+  `ALTER TABLE accounts ADD COLUMN IF NOT EXISTS weekly_limit INTEGER`,
+  `ALTER TABLE accounts ADD COLUMN IF NOT EXISTS sent_week INTEGER NOT NULL DEFAULT 0`,
+  `ALTER TABLE accounts ADD COLUMN IF NOT EXISTS sent_week_start TEXT`,
   `CREATE TABLE IF NOT EXISTS grants (
     grant_id TEXT PRIMARY KEY,
     project_id TEXT NOT NULL,

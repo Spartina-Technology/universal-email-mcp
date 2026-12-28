@@ -132,6 +132,7 @@ export class EngineCore {
       }
     }
     health.quota_remaining = await this.registry.remainingQuota(accountId);
+    health.weekly_quota_remaining = await this.registry.remainingWeeklyQuota(accountId);
     return health;
   }
 
@@ -147,6 +148,7 @@ export class EngineCore {
     smtp?: { host: string; port: number; secure: boolean } | null;
     mock_fixture?: string | null;
     daily_limit?: number;
+    weekly_limit?: number | null;
     status?: 'active' | 'disabled';
     display_name?: string | null;
     sending_enabled?: boolean;
@@ -163,6 +165,7 @@ export class EngineCore {
       smtp: input.smtp ?? null,
       mockFixture: input.mock_fixture ?? null,
       dailyLimit: input.daily_limit,
+      weeklyLimit: input.weekly_limit,
       displayName: input.display_name,
       sendingEnabled: input.sending_enabled,
     });
