@@ -172,7 +172,7 @@ export async function isRecipientSuppressed(
 export async function listSuppressions(
   db: EmailStore,
   projectId?: string,
-): Promise<{ suppressions: Array<Record<string, unknown>>; sha256_holds: number }> {
+): Promise<{ suppressions: Array<Record<string, unknown>>; sha256_holds: number; one_click_holds: number }> {
   const rows =
     projectId === undefined
       ? await db.all(
@@ -187,9 +187,13 @@ export async function listSuppressions(
   const hashRow = await db.get(
     `SELECT COUNT(*) AS n FROM engine_meta WHERE key LIKE 'suppression_sha256:%'`,
   );
+  const oneClickRow = await db.get(
+    `SELECT COUNT(*) AS n FROM engine_meta WHERE key LIKE 'list_hold:%'`,
+  );
   return {
     suppressions: rows,
     sha256_holds: Number(hashRow?.n ?? 0),
+    one_click_holds: Number(oneClickRow?.n ?? 0),
   };
 }
 

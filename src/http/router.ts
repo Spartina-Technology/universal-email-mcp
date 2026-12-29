@@ -4,6 +4,7 @@ import { classifyReply } from '../engine/classifier.js';
 import { nowIso } from '../engine/ids.js';
 import { isEmailMcpError } from '../core/errors.js';
 import { senderIdentityBindingEnabled } from '../core/sender-identity.js';
+import { isValidUnsubscribeOrigin } from '../engine/one-click.js';
 import { addSuppression, addSuppressionHashes, listSuppressions } from '../engine/safety.js';
 
 /**
@@ -76,7 +77,14 @@ export async function handleApiRoute(
   }
 
   if (path === '/api/v1/system/capabilities' && method === 'GET') {
-    return { status: 200, json: { sender_identity_binding: senderIdentityBindingEnabled() ? 1 : null } };
+    return {
+      status: 200,
+      json: {
+        sender_identity_binding: senderIdentityBindingEnabled() ? 1 : null,
+        rfc8058_one_click: 1,
+        unsubscribe_origin_configured: isValidUnsubscribeOrigin(process.env.EMAIL_UNSUBSCRIBE_ORIGIN) ? 1 : 0,
+      },
+    };
   }
 
   // ---- accounts

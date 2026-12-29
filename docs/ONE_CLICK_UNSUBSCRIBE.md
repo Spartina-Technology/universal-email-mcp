@@ -2,6 +2,12 @@
 
 This is an opt-in extension to inline, grant-authorized `outreach` jobs. A project is one list. Do not enable it on a shared project that must keep sending order receipts to unsubscribed addresses. Use separate transactional and campaign projects. An opt-out is a project-wide hold, checked both before queueing and before submission. It does not cancel a submission already in progress.
 
+## Modes of operation
+
+- **Header-only outreach mode (default when `EMAIL_UNSUBSCRIBE_ORIGIN` is set):** Single-recipient, inline-grant `outreach` jobs that do not carry `{{unsubscribe_url}}` body markers (for example Dual-MIME or plain-text B2B outreach with reply opt-out copy) automatically bind an opaque 43-character token in `engine_meta` (`list_link:<sha256>`) and emit both RFC 8058 headers (`List-Unsubscribe: <https://.../unsubscribe/<token>>` and `List-Unsubscribe-Post: List-Unsubscribe=One-Click`) without mutating body bytes. Set `EMAIL_RFC8058_OUTREACH_HEADERS=false` to disable header-only outreach binding while keeping strict marker projects active.
+- **Strict body-and-header template mode (`EMAIL_ONE_CLICK_PROJECTS`):** Projects listed in `EMAIL_ONE_CLICK_PROJECTS` additionally require one standalone `{{unsubscribe_url}}` in `text` and one `<a href="{{unsubscribe_url}}">...</a>` anchor in `html` so the body link and RFC 8058 header share the exact per-message opaque token.
+- **Transactional isolation:** `transactional`, `reply`, and `manual` messages (including `/api/v1/studio/receipts` order receipts) never mint one-click tokens and never emit `List-Unsubscribe` or `List-Unsubscribe-Post` headers.
+
 ## Operator setup
 
 1. Deploy the HTTP/serverless route and worker from the same revision, using the same persistent database. Serve HTTPS directly; no redirect, cookie, login, or tracking hop on `/unsubscribe/<token>`. Redact the entire path after `/unsubscribe/` from proxy and platform logs. Do not paste a live link into tickets or logs.
