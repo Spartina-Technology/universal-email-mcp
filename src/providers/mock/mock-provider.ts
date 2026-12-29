@@ -27,6 +27,8 @@ import type {
   ThreadResult,
 } from '../../core/types.js';
 import { validateFolderPath, validateIsoDate, validateSearchQuery } from '../../core/validate.js';
+import { buildRfc8058Headers } from '../../engine/one-click.js';
+import { VERSION } from '../../version.js';
 
 export interface MockAttachmentSeed extends AttachmentMeta {
   /** In-memory attachment content (decoded bytes as a string). Optional. */
@@ -59,6 +61,8 @@ export interface MockAccountSeed {
 export interface MockOutboxEntry {
   from: string;
   envelope: ValidatedOutgoingMessage;
+  headers: Record<string, string>;
+  listUnsubscribeUrl?: string;
   providerMessageId: string;
   sentAt: string;
 }
@@ -531,6 +535,10 @@ export class MockEmailProvider implements EmailProvider {
     if (this.sendFailure === 'rejected') {
       throw new EmailMcpError('SMTP_SEND_FAILED', 'Mock SMTP server rejected the message');
     }
+    const rfc8058Headers =
+      message.listUnsubscribeUrl !== undefined
+        ? buildRfc8058Headers(message.listUnsubscribeUrl)
+        : undefined;
     const envelope = validateOutgoingMessage(message);
     this.sendCounter += 1;
     const sentAt = new Date().toISOString();
@@ -538,6 +546,13 @@ export class MockEmailProvider implements EmailProvider {
     this.outbox.push({
       from: this.config.email,
       envelope,
+      headers: {
+        'X-Mailer': `universal-email-mcp/${VERSION}`,
+        ...(rfc8058Headers ?? {}),
+      },
+      ...(message.listUnsubscribeUrl !== undefined
+        ? { listUnsubscribeUrl: message.listUnsubscribeUrl }
+        : {}),
       providerMessageId,
       sentAt,
     });
@@ -554,6 +569,7 @@ export class MockEmailProvider implements EmailProvider {
   getOutbox(): readonly MockOutboxEntry[] {
     return this.outbox.map((entry) => ({
       ...entry,
+      headers: { ...entry.headers },
       envelope: {
         ...entry.envelope,
         to: [...entry.envelope.to],

@@ -120,7 +120,7 @@ export function createHttpServer(options: HttpServerOptions): HttpServerHandle {
           }));
           result.headers.forEach((value, key) => response.setHeader(key, value));
           response.statusCode = result.status;
-          response.end(await result.text());
+          response.end(method === 'HEAD' ? undefined : await result.text());
         } catch {
           // The route contains a private token. Keep it out of normal error logs.
           if (!response.headersSent) response.writeHead(400);

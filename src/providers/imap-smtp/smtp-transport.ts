@@ -3,6 +3,7 @@ import type { Transporter } from 'nodemailer';
 import { EmailMcpError } from '../../core/errors.js';
 import { redactString, truncateForError } from '../../core/redact.js';
 import type { EndpointConfig, OutgoingAttachment } from '../../core/types.js';
+import { buildRfc8058Headers, DKIM_COVERED_HEADERS } from '../../engine/one-click.js';
 import { VERSION } from '../../version.js';
 
 export interface SmtpEnvelope {
@@ -31,6 +32,12 @@ export interface SmtpTransport {
   close(): Promise<void>;
 }
 
+export interface SmtpDkimOptions {
+  domainName: string;
+  keySelector: string;
+  privateKey: string;
+}
+
 export interface SmtpTransportOptions {
   endpoint: EndpointConfig;
   username: string;
@@ -38,6 +45,7 @@ export interface SmtpTransportOptions {
   connectionTimeoutMs?: number;
   greetingTimeoutMs?: number;
   socketTimeoutMs?: number;
+  dkim?: SmtpDkimOptions;
 }
 
 export function mapSmtpError(error: unknown): EmailMcpError {
@@ -106,14 +114,22 @@ export class NodemailerSmtpTransport implements SmtpTransport {
       debug: false,
       disableFileAccess: true,
       disableUrlAccess: true,
+      ...(options.dkim
+        ? {
+            dkim: {
+              domainName: options.dkim.domainName,
+              keySelector: options.dkim.keySelector,
+              privateKey: options.dkim.privateKey,
+              headerFieldNames: DKIM_COVERED_HEADERS.join(':'),
+            },
+          }
+        : {}),
     });
   }
 
   async send(envelope: SmtpEnvelope): Promise<SmtpResult> {
     const link = envelope.listUnsubscribeUrl;
-    if (link !== undefined && !/^https:\/\/[a-z0-9-]+(?:\.[a-z0-9-]+)+\/unsubscribe\/[A-Za-z0-9_-]{43}$/.test(link)) {
-      throw new EmailMcpError('INVALID_ARGUMENT', 'Invalid list preference URL');
-    }
+    const rfc8058Headers = link !== undefined ? buildRfc8058Headers(link) : undefined;
     try {
       const info = await this.transporter.sendMail({
         from: envelope.from,
@@ -139,10 +155,7 @@ export class NodemailerSmtpTransport implements SmtpTransport {
             : undefined,
         headers: {
           'X-Mailer': `universal-email-mcp/${VERSION}`,
-          ...(link ? {
-            'List-Unsubscribe': '<' + link + '>',
-            'List-Unsubscribe-Post': 'List-Unsubscribe=One-Click',
-          } : {}),
+          ...(rfc8058Headers ?? {}),
         },
       });
       const accepted = Array.isArray(info.accepted) ? info.accepted.map(String) : [];
