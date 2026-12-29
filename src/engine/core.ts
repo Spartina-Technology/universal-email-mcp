@@ -121,14 +121,18 @@ export class EngineCore {
       try {
         const provider = await this.registry.providerFor(accountId);
         const folders = await provider.listFolders();
-        health.imap_status = 'ok';
-        health.folders_seen = folders.length;
         await this.registry.recordImapSuccess(accountId);
+        Object.assign(health, await this.registry.get(accountId), {
+          imap_status: 'ok',
+          folders_seen: folders.length,
+        });
       } catch (error) {
         const message = error instanceof Error ? error.message : String(error);
+        const clipped = message.slice(0, 200);
         health.imap_status = 'unreachable';
-        health.imap_error = message.slice(0, 200);
-        await this.registry.setStatus(accountId, { imapStatus: 'unreachable', lastError: message.slice(0, 200) });
+        health.imap_error = clipped;
+        health.last_error = clipped;
+        await this.registry.setStatus(accountId, { imapStatus: 'unreachable', lastError: clipped });
       }
     }
     health.quota_remaining = await this.registry.remainingQuota(accountId);

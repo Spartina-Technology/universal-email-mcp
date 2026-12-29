@@ -88,8 +88,41 @@ const PROVIDER_WEEKLY_CAP_RE = /weekly|7.?day|week(?:ly)?\s*(?:send\s*)?limit|ex
 const PROVIDER_DAILY_CAP_RE = /MI:STC/i;
 const PROVIDER_RATE_LIMIT_RE = /MI:SFQ/i;
 const PROVIDER_CONTENT_FILTER_RE = /DT:SPM/i;
+const IMAP_ERROR_RE = /\bimap\b/i;
+const SMTP_ERROR_RE = /\bsmtp\b|BOUNCE_RATE_EXCEEDED|MI:STC|MI:SFQ|DT:SPM|WEEKLY_LIMIT_REACHED|DAILY_LIMIT_REACHED|RECIPIENT_REJECTED|RESULT_UNKNOWN/i;
 const WEEKLY_WINDOW_MS = 7 * 24 * 60 * 60_000;
 const WEEKLY_CAP_COOLDOWN_MINUTES = 24 * 60;
+
+function isImapOnlyErrorText(lastError: string): boolean {
+  return IMAP_ERROR_RE.test(lastError) && !SMTP_ERROR_RE.test(lastError);
+}
+
+function classifyImapSuccessErrorClear(
+  row: Record<string, unknown>,
+  nowMs = Date.now(),
+): 'none' | 'imap_error' | 'healthy_both' {
+  if (row.last_error === null || row.last_error === undefined) {
+    return 'none';
+  }
+  const lastError = String(row.last_error);
+  if (lastError.trim().length === 0) {
+    return 'imap_error';
+  }
+  if (isImapOnlyErrorText(lastError)) {
+    return 'imap_error';
+  }
+  const smtpStatus = String(row.smtp_status ?? 'unknown');
+  const consecutiveFailures = Number(row.consecutive_failures ?? 0);
+  const cooldownUntil =
+    row.cooldown_until === null || row.cooldown_until === undefined
+      ? null
+      : String(row.cooldown_until);
+  const inActiveCooldown = cooldownUntil !== null && Date.parse(cooldownUntil) > nowMs;
+  if (smtpStatus === 'ok' && consecutiveFailures === 0 && !inActiveCooldown) {
+    return 'healthy_both';
+  }
+  return 'none';
+}
 
 function activeSentWeekCount(row: Record<string, unknown>, nowMs = Date.now()): number {
   const rawStart = row.sent_week_start;
@@ -439,12 +472,53 @@ export class AccountRegistry {
     return true;
   }
 
-  /** V0.6: stamp the last successful IMAP touch (health surfaces, P10). */
+  /**
+   * V0.6 / V18.1: stamp the last successful IMAP touch (health surfaces, P10)
+   * and clear stale resolved IMAP errors without masking active SMTP faults.
+   */
   async recordImapSuccess(accountId: string): Promise<void> {
+    const now = nowIso();
+    const row = await this.db.get(
+      'SELECT smtp_status, consecutive_failures, cooldown_until, last_error FROM accounts WHERE account_id = ?',
+      accountId,
+    );
+    const clearMode = row === undefined ? 'none' : classifyImapSuccessErrorClear(row, Date.parse(now));
+    if (clearMode === 'imap_error') {
+      const prevError = String(row!.last_error);
+      await this.db.run(
+        `UPDATE accounts
+           SET imap_status = 'ok',
+               last_imap_success_at = ?,
+               last_error = CASE WHEN last_error = ? THEN NULL ELSE last_error END,
+               updated_at = ?
+         WHERE account_id = ?`,
+        now,
+        prevError,
+        now,
+        accountId,
+      );
+      return;
+    }
+    if (clearMode === 'healthy_both') {
+      const prevError = String(row!.last_error);
+      await this.db.run(
+        `UPDATE accounts
+           SET imap_status = 'ok',
+               last_imap_success_at = ?,
+               last_error = CASE WHEN last_error = ? AND smtp_status = 'ok' AND consecutive_failures = 0 THEN NULL ELSE last_error END,
+               updated_at = ?
+         WHERE account_id = ?`,
+        now,
+        prevError,
+        now,
+        accountId,
+      );
+      return;
+    }
     await this.db.run(
       `UPDATE accounts SET imap_status = 'ok', last_imap_success_at = ?, updated_at = ? WHERE account_id = ?`,
-      nowIso(),
-      nowIso(),
+      now,
+      now,
       accountId,
     );
   }
