@@ -12,14 +12,16 @@
 
 ![Universal Email MCP System Overview](docs/figures/01-system-overview.svg)
 
-*图 1 — 双运行形态总览：本地零端口 stdio MCP（`9` 工具）与独立 Vercel + Neon 云端引擎（`27` 工具）共享 `src/core/policy.ts` 与 `src/providers/imap-smtp/`（[可编辑 `.drawio` 源文件](docs/figures/01-system-overview.drawio)）。*
+*图 1：双运行形态总览：本地零端口 stdio MCP（`9` 工具）与独立 Vercel + Neon 云端引擎（`27` 工具）共享 `src/core/policy.ts` 与 `src/providers/imap-smtp/`（[可编辑 `.drawio` 源文件](docs/figures/01-system-overview.drawio)）。*
 
 ### 核心能力
 
 - **本地 stdio MCP（`dist/index.js`，9 个工具）**：无需开放监听端口，采用内置 `node:sqlite` 与 `0600` 本地草稿/审批台账，支持 Mock 邮箱零凭证演练，外发必须通过独立终端的 `dist/cli/approve.js` 签发审批令牌。
 - **云端邮件引擎（`api/serverless.cjs`，27 个工具）**：提供 Streamable HTTP `/mcp`、REST `/api/v1/*`、密码保护的管理控制台（`/console/login`）、持久化发件队列、邮件分类整理、定时任务同步以及 Neon Postgres 存储。
 - **通用 IMAP/SMTP 适配**：默认强制 TLS（`993`/`465`），内置网易企业邮、阿里企业邮、腾讯企业邮、QQ 邮箱、163、126 及自定义服务器预设。Gmail API 与 Microsoft Graph 预留了独立接口，当前返回 `PROVIDER_NOT_IMPLEMENTED`。
-- **完整离线测试保障**：`323` 项 Vitest 单元与集成测试全部运行于内存级 IMAP/SMTP 模拟桩与 Mock 邮箱之上，零外部网络请求即可验证策略门禁、OAuth 2.1 与 Vercel 打包约束。
+- **RFC 8058 一键退订与回执隔离（`d0675a0`）**：配置 `EMAIL_UNSUBSCRIBE_ORIGIN` 后，单收件人授权 `outreach` 邮件默认绑定不透明令牌并附加 `List-Unsubscribe` 与 `List-Unsubscribe-Post: List-Unsubscribe=One-Click` 头（`EMAIL_ONE_CLICK_PROJECTS` 另校验正文与邮件头模板一致）；交易类、回复类与手动邮件（含 `/api/v1/studio/receipts` 订单回执）严格隔离，绝不签发退订头或令牌（见 [`docs/ONE_CLICK_UNSUBSCRIBE.md`](docs/ONE_CLICK_UNSUBSCRIBE.md)）。
+- **IMAP 恢复清除旧错与周额度日报（`430848c`）**：IMAP 同步恢复后自动清除已恢复的纯 IMAP `last_error`（不掩盖活跃 SMTP 故障）并刷新 `EngineCore.accountHealth`，同时在 `email_daily_report` 中暴露滚动 7 天 `sent_week`、`weekly_limit` 与 `weekly_quota_remaining`。
+- **完整离线测试保障**：`480` 项 Vitest 单元与集成测试（`51` 个测试套件）全部运行于内存级 IMAP/SMTP 模拟桩与 Mock 邮箱之上，零外部网络请求即可验证策略门禁、RFC 8058、OAuth 2.1 与 Vercel 打包约束。
 
 ---
 
@@ -47,7 +49,7 @@ npx --yes @modelcontextprotocol/inspector --cli   env EMAIL_MCP_CONFIG="$EMAIL_M
 # 第 3 步：在独立终端由人工为本地草稿 drft_... 签发一次性审批令牌
 node dist/cli/approve.js   --account mock-work   --draft drft_0123456789abcdef01234567   --approved-by "Operator"
 
-# 第 4 步：运行全部 323 项离线单元与集成测试
+# 第 4 步：运行全部 480 项离线单元与集成测试
 npm test
 ```
 
@@ -79,7 +81,7 @@ npm test
 
 | 维度 | 本地 stdio 模式（`9` 工具） | 云端邮件引擎（`27` 工具） |
 | :--- | :--- | :--- |
-| **入口与协议** | `dist/index.js` — JSON-RPC 2.0 over stdio（零开放端口） | `api/serverless.cjs` — Streamable HTTP `/mcp`、REST `/api/v1/*`、Web 控制台 `/console/login` |
+| **入口与协议** | `dist/index.js`（JSON-RPC 2.0 over stdio，零开放端口） | `api/serverless.cjs`（Streamable HTTP `/mcp`、REST `/api/v1/*`、Web 控制台 `/console/login`） |
 | **身份鉴权** | 本机进程边界 + 独立终端 `approve.js` 令牌签发 | 静态 `Authorization: Bearer <EMAIL_ENGINE_API_TOKEN>` 与 OAuth 2.1（强制 `PKCE S256`） |
 | **持久化存储** | 本地 `node:sqlite` + `0600` 权限 JSON 台账 | Neon Postgres（生产库 `EMAIL_ENGINE_DB_URL` / 预览库 `EMAIL_PREVIEW_DB_URL`） |
 | **工具覆盖范围** | 账号列表、文件夹、列表/搜索/阅读/会话、草稿、回复草稿、审批发送 | 全量实时邮箱读写 + 附件读取、账号健康检查、智能分类、发件队列、任务调度、发送预算与日报 |
@@ -128,10 +130,9 @@ npm test
 | **本地草稿外发关闭** | 未启用 `EMAIL_ENABLE_SEND`，或账号级外发开关关闭。 | 本地服务在连接 SMTP 之前返回 `SEND_DISABLED`。 | 创建草稿不会自动开启外发。 |
 | **草稿篡改或令牌重放（默认拒绝）** | 草稿内容在审批后被修改、令牌超过有效期（默认 15 分钟 / 上限 1 小时）或被重复提交。 | 直接返回 `APPROVAL_INVALID`；本地台账仅存储令牌哈希（`0600`）。 | SHA-256 内容绑定确保人工批准的收件人与正文不可被静默篡改。 |
 | **授权窗口过期或超额（默认拒绝）** | 超过 `EMAIL_SEND_AUTHORIZATION_EXPIRES_AT` 或达到当前窗口 `EMAIL_SEND_SUBMISSION_LIMIT` 上限。 | 提交接口与后台 Worker 同时拒绝（`SEND_AUTHORIZATION_EXPIRED` / 预算超限）。 | 数据库持久化计数器跨 Serverless 实例生效，杜绝重试刷量。 |
-| **注入 / SSRF / 头注入（安全边界）** | 邮件含恶意脚本、目标主机为内网/回环地址或邮件头含 `
-`。 | HTML 净化并标记 `untrusted-external`；内网地址与 CRLF 在建连前即被拒绝。 | 阻止提示词注入自签令牌或借邮箱协议探测内网。 |
+| **注入 / SSRF / 头注入（安全边界）** | 邮件含恶意脚本、目标主机为内网/回环地址或邮件头含 `\r\n`。 | HTML 净化并标记 `untrusted-external`；内网地址与 CRLF 在建连前即被拒绝。 | 阻止提示词注入自签令牌或借邮箱协议探测内网。 |
 
-> **安全边界提示**：如果 AI Agent 能够在同一主机 Shell 环境中直接执行任意命令，则本机审批隔离即告失效——请务必在独立于 Agent 的人工终端运行 `approve.js`。完整威胁模型见 [`SECURITY.md`](SECURITY.md)。
+> **安全边界提示**：如果 AI Agent 能够在同一主机 Shell 环境中直接执行任意命令，则本机审批隔离即告失效，请务必在独立于 Agent 的人工终端运行 `approve.js`。完整威胁模型见 [`SECURITY.md`](SECURITY.md)。
 
 ---
 
@@ -139,7 +140,7 @@ npm test
 
 ![Isolated Vercel Deployment and Auth Boundaries](docs/figures/03-vercel-isolation-and-mcp-modes.svg)
 
-*图 3 — 独立 Vercel 项目隔离、Preview/Production 分库以及多客户端鉴权边界（[可编辑 `.drawio` 源文件](docs/figures/03-vercel-isolation-and-mcp-modes.drawio)）。*
+*图 3：独立 Vercel 项目隔离、Preview/Production 分库以及多客户端鉴权边界（[可编辑 `.drawio` 源文件](docs/figures/03-vercel-isolation-and-mcp-modes.drawio)）。*
 
 本仓库仅部署到专属隔离的 Vercel 项目（`universal-email-mcp`），与企业官网项目（`spartina.tech`）完全解耦，并通过 CI 单元测试与项目 ID 双重守卫锁定边界（详见 [`docs/ARCHITECTURE_ISOLATION.md`](docs/ARCHITECTURE_ISOLATION.md)）。
 
