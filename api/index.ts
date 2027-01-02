@@ -458,6 +458,7 @@ export default async function handler(request: Request): Promise<Response> {
       }
       const result = await handleApiRoute(runtimeInstance.core, path, method, url.searchParams, body, {
         dispatchJob: (jobId) => runtimeInstance.worker.dispatchJob(jobId),
+        drainJobs: (opts) => runtimeInstance.worker.drainDueJobs(opts),
       });
       return jsonResponse(result.json, result.status);
     }

@@ -143,7 +143,7 @@ export async function startEngine(options: {
   let syncTimer: NodeJS.Timeout | null = null;
   const runSyncPass = async (): Promise<void> => {
     try {
-      registry.rollDailyCountersIfNeeded();
+      await registry.rollDailyCountersIfNeeded();
       const accounts = (await registry.list()).filter((account) => account.account_status === 'active');
       for (const account of accounts) {
         const result = await sync.syncAccount(account);
@@ -180,6 +180,7 @@ export async function startEngine(options: {
   if (engineOptions.httpEnabled) {
     http = createHttpServer({
       core,
+      worker,
       host: engineOptions.httpHost,
       port: engineOptions.httpPort,
       apiToken: engineOptions.apiToken,

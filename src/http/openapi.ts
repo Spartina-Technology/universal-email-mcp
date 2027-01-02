@@ -33,6 +33,7 @@ export const openApiDocument = {
         responses: { '202': { description: 'queued' } },
       },
     },
+    '/api/v1/jobs/drain': { post: { summary: 'Expire stale/exhausted DEFERRED jobs and drain a bounded batch of due jobs', responses: { '200': { description: 'ok' } } } },
     '/api/v1/jobs/{id}': { get: { summary: 'Job status', responses: { '200': { description: 'ok' } } } },
     '/api/v1/jobs/{id}/dispatch': { post: { summary: 'Synchronously dispatch a specific authorized job if due', responses: { '200': { description: 'ok' }, '404': { description: 'not found' } } } },
     '/api/v1/jobs/{id}/cancel': { post: { summary: 'Cancel queued/deferred job', responses: { '200': { description: 'ok' } } } },

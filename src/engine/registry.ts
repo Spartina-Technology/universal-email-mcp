@@ -1,5 +1,10 @@
 import type { EmailStore } from './db.js';
 import { nowIso } from './ids.js';
+import {
+  currentLocalDateInTimeZone,
+  resolveAccountResetTimeZone,
+  resolveDailyQuotaWindow,
+} from './quotaWindow.js';
 import type { Logger } from '../core/logger.js';
 import { EmailMcpError } from '../core/errors.js';
 import { getPreset } from '../config/presets.js';
@@ -52,6 +57,8 @@ export interface RegistryAccountView {
   imap_status: string;
   daily_limit: number;
   sent_today: number;
+  daily_reset_timezone: string;
+  next_daily_reset_at: string;
   weekly_limit: number | null;
   sent_week: number;
   sent_week_start: string | null;
@@ -86,6 +93,7 @@ const ACCOUNT_ID_RE = /^[a-z0-9][a-z0-9_-]{0,63}$/;
 const PROVIDER_RESTRICTED_RE = /DT:SPM|MI:STC|MI:SFQ/i;
 const PROVIDER_WEEKLY_CAP_RE = /weekly|7.?day|week(?:ly)?\s*(?:send\s*)?limit|exceed.*limit.*week|周.*限|本周/i;
 const PROVIDER_DAILY_CAP_RE = /MI:STC/i;
+const NON_DAILY_CAP_RECOVERY_RE = /WEEKLY_LIMIT_REACHED|BOUNCE_RATE_EXCEEDED/i;
 const PROVIDER_RATE_LIMIT_RE = /MI:SFQ/i;
 const PROVIDER_CONTENT_FILTER_RE = /DT:SPM/i;
 const IMAP_ERROR_RE = /\bimap\b/i;
@@ -124,6 +132,54 @@ function classifyImapSuccessErrorClear(
   return 'none';
 }
 
+function activeSentTodayCount(row: Record<string, unknown>, localToday: string): number {
+  const rawDate = row.sent_today_date;
+  if (rawDate === null || rawDate === undefined) {
+    return 0;
+  }
+  const storedDate = String(rawDate).slice(0, 10);
+  if (storedDate.length < 10 || storedDate < localToday) {
+    return 0;
+  }
+  return Math.max(0, Number(row.sent_today ?? 0));
+}
+
+function isRecoverablePriorDayDailyCap(
+  row: Record<string, unknown>,
+  nowMs: number,
+  windowStartMs: number,
+  rolled: boolean,
+): boolean {
+  if (String(row.smtp_status ?? '') !== 'error') {
+    return false;
+  }
+  const lastError = row.last_error === null || row.last_error === undefined ? '' : String(row.last_error);
+  if (
+    !PROVIDER_DAILY_CAP_RE.test(lastError)
+    || PROVIDER_WEEKLY_CAP_RE.test(lastError)
+    || NON_DAILY_CAP_RECOVERY_RE.test(lastError)
+  ) {
+    return false;
+  }
+  const cooldownRaw = row.cooldown_until === null || row.cooldown_until === undefined ? null : String(row.cooldown_until);
+  const cooldownMs = cooldownRaw === null ? Number.NaN : Date.parse(cooldownRaw);
+  const cooldownExpired = cooldownRaw === null || !Number.isFinite(cooldownMs) || cooldownMs <= nowMs;
+  if (!cooldownExpired) {
+    return false;
+  }
+  if (rolled) {
+    return true;
+  }
+  // If a late-night MI:STC cooldown (e.g. 23:30 CST -> 00:30 CST) expired
+  // after midnight rolled sent_today to 0, recover once the cooldown lapses
+  // while never clearing a same-day MI:STC that occurred after windowStartMs.
+  if (Number(row.sent_today ?? 0) === 0 && Number.isFinite(cooldownMs)) {
+    const inferredFailureMs = cooldownMs - cooldownMinutes() * 60_000;
+    return inferredFailureMs < windowStartMs;
+  }
+  return false;
+}
+
 function activeSentWeekCount(row: Record<string, unknown>, nowMs = Date.now()): number {
   const rawStart = row.sent_week_start;
   if (rawStart === null || rawStart === undefined || String(rawStart).trim() === '') {
@@ -153,12 +209,14 @@ function bounceMinSentSample(): number {
 export class AccountRegistry {
   private readonly db: EmailStore;
   private readonly logger: Logger;
+  private readonly env: NodeJS.ProcessEnv;
   private readonly providers = new Map<string, EmailProvider>();
   private providerOptions: ProviderFactoryOptions = {};
 
-  constructor(db: EmailStore, logger: Logger) {
+  constructor(db: EmailStore, logger: Logger, env: NodeJS.ProcessEnv = process.env) {
     this.db = db;
     this.logger = logger;
+    this.env = env;
   }
 
   setProviderOptions(options: ProviderFactoryOptions): void {
@@ -264,6 +322,10 @@ export class AccountRegistry {
       );
     } else {
       const initialSendingEnabled = input.sendingEnabled === false ? 0 : 1;
+      const initialLocalDate = currentLocalDateInTimeZone(
+        resolveAccountResetTimeZone({ preset: input.preset ?? null, smtp: input.smtp ?? null }, this.env),
+        new Date(Date.parse(now)),
+      );
       await this.db.run(
         `INSERT INTO accounts (account_id, project_id, provider, preset, email, username,
            credential_ref, imap_endpoint, smtp_endpoint, mock_fixture, account_status,
@@ -283,7 +345,7 @@ export class AccountRegistry {
         this.endpointToJson(input.smtp),
         input.mockFixture ?? null,
         input.dailyLimit ?? 10,
-        now.slice(0, 10),
+        initialLocalDate,
         input.weeklyLimit ?? null,
         input.displayName ?? null,
         initialSendingEnabled,
@@ -315,7 +377,16 @@ export class AccountRegistry {
     return await this.list(projectId);
   }
 
-  private toView(row: Record<string, unknown>): RegistryAccountView {
+  private toView(row: Record<string, unknown>, now: Date = new Date()): RegistryAccountView {
+    const quotaWindow = resolveDailyQuotaWindow(
+      {
+        preset: row.preset === null || row.preset === undefined ? null : String(row.preset),
+        smtp_endpoint: row.smtp_endpoint === null || row.smtp_endpoint === undefined ? null : String(row.smtp_endpoint),
+      },
+      now,
+      this.env,
+    );
+    const nowMs = now.getTime();
     return {
       account_id: String(row.account_id),
       project_id: String(row.project_id),
@@ -328,14 +399,16 @@ export class AccountRegistry {
       smtp_status: String(row.smtp_status),
       imap_status: String(row.imap_status),
       daily_limit: Number(row.daily_limit),
-      sent_today: Number(row.sent_today),
+      sent_today: activeSentTodayCount(row, quotaWindow.localDate),
+      daily_reset_timezone: quotaWindow.timeZone,
+      next_daily_reset_at: quotaWindow.nextResetUtcIso,
       weekly_limit: row.weekly_limit === null || row.weekly_limit === undefined ? null : Number(row.weekly_limit),
-      sent_week: activeSentWeekCount(row),
+      sent_week: activeSentWeekCount(row, nowMs),
       sent_week_start: row.sent_week_start === null || row.sent_week_start === undefined ? null : String(row.sent_week_start),
       weekly_quota_remaining:
         row.weekly_limit === null || row.weekly_limit === undefined || Number(row.weekly_limit) <= 0
           ? null
-          : Math.max(0, Number(row.weekly_limit) - activeSentWeekCount(row)),
+          : Math.max(0, Number(row.weekly_limit) - activeSentWeekCount(row, nowMs)),
       last_success_at: row.last_success_at === null ? null : String(row.last_success_at),
       last_imap_success_at: row.last_imap_success_at === null || row.last_imap_success_at === undefined ? null : String(row.last_imap_success_at),
       last_smtp_success_at: row.last_smtp_success_at === null || row.last_smtp_success_at === undefined ? null : String(row.last_smtp_success_at),
@@ -366,12 +439,22 @@ export class AccountRegistry {
 
   async recordSendSuccess(accountId: string): Promise<void> {
     const now = nowIso();
-    const today = now.slice(0, 10);
+    const nowMs = Date.parse(now);
+    const nowDate = new Date(nowMs);
+    const utcToday = now.slice(0, 10);
     const row = await this.db.get(
-      'SELECT sent_week, sent_week_start FROM accounts WHERE account_id = ?',
+      'SELECT preset, smtp_endpoint, sent_today, sent_today_date, sent_week, sent_week_start FROM accounts WHERE account_id = ?',
       accountId,
     );
-    const nowMs = Date.parse(now);
+    const quotaTz = resolveAccountResetTimeZone(
+      {
+        preset: row?.preset === null || row?.preset === undefined ? null : String(row.preset),
+        smtp_endpoint: row?.smtp_endpoint === null || row?.smtp_endpoint === undefined ? null : String(row.smtp_endpoint),
+      },
+      this.env,
+    );
+    const localToday = currentLocalDateInTimeZone(quotaTz, nowDate);
+    const nextSentToday = activeSentTodayCount(row ?? {}, localToday) + 1;
     const prevStartRaw = row?.sent_week_start;
     const prevStartMs =
       prevStartRaw === null || prevStartRaw === undefined || String(prevStartRaw).trim() === ''
@@ -379,15 +462,16 @@ export class AccountRegistry {
         : Date.parse(`${String(prevStartRaw).slice(0, 10)}T00:00:00Z`);
     const rollWindow = !Number.isFinite(prevStartMs) || nowMs - prevStartMs >= WEEKLY_WINDOW_MS;
     const nextSentWeek = rollWindow ? 1 : Math.max(0, Number(row?.sent_week ?? 0)) + 1;
-    const nextWeekStart = rollWindow ? today : String(prevStartRaw).slice(0, 10);
+    const nextWeekStart = rollWindow ? utcToday : String(prevStartRaw).slice(0, 10);
     await this.db.run(
-      `UPDATE accounts SET sent_today = sent_today + 1, sent_today_date = ?,
+      `UPDATE accounts SET sent_today = ?, sent_today_date = ?,
          sent_week = ?, sent_week_start = ?,
          last_success_at = ?, last_smtp_success_at = ?,
          smtp_status = 'ok', last_error = NULL, consecutive_failures = 0,
          cooldown_until = NULL, updated_at = ?
        WHERE account_id = ?`,
-      today,
+      nextSentToday,
+      localToday,
       nextSentWeek,
       nextWeekStart,
       now,
@@ -561,14 +645,85 @@ export class AccountRegistry {
     }
   }
 
-  /** Roll the sent_today counter when the calendar day changes. */
-  async rollDailyCountersIfNeeded(): Promise<void> {
-    const today = nowIso().slice(0, 10);
-    await this.db.run(
-      `UPDATE accounts SET sent_today = 0, sent_today_date = ? WHERE sent_today_date IS NULL OR sent_today_date < ?`,
-      today,
-      today,
+  /**
+   * Roll each account's sent_today counter in its provider reset timezone
+   * (Asia/Shanghai for NetEase accounts -> 00:00 CST = 16:00 UTC; UTC for
+   * mock/generic accounts). On day rollover, automatically recover a prior-day
+   * MI:STC daily-cap error whose cooldown has expired without ever clearing
+   * auth_failed, unreachable, bounce-rate, or weekly-cap states.
+   */
+  async rollDailyCountersIfNeeded(now: Date = new Date()): Promise<void> {
+    const nowMs = now.getTime();
+    const nowStr = now.toISOString();
+    const rows = await this.db.all(
+      `SELECT account_id, preset, smtp_endpoint, sent_today, sent_today_date,
+              smtp_status, consecutive_failures, cooldown_until, last_error
+         FROM accounts`,
     );
+    for (const row of rows) {
+      const accountId = String(row.account_id);
+      const quotaWindow = resolveDailyQuotaWindow(
+        {
+          preset: row.preset === null || row.preset === undefined ? null : String(row.preset),
+          smtp_endpoint: row.smtp_endpoint === null || row.smtp_endpoint === undefined ? null : String(row.smtp_endpoint),
+        },
+        now,
+        this.env,
+      );
+      const prevDate =
+        row.sent_today_date === null || row.sent_today_date === undefined
+          ? null
+          : String(row.sent_today_date).slice(0, 10);
+      const rolled = prevDate === null || prevDate < quotaWindow.localDate;
+      const recoverCap = isRecoverablePriorDayDailyCap(
+        row,
+        nowMs,
+        Date.parse(quotaWindow.windowStartUtcIso),
+        rolled,
+      );
+      if (rolled && recoverCap) {
+        const prevError = String(row.last_error);
+        await this.db.run(
+          `UPDATE accounts
+              SET sent_today = 0,
+                  sent_today_date = ?,
+                  smtp_status = CASE WHEN smtp_status = 'error' AND last_error = ? THEN 'ok' ELSE smtp_status END,
+                  consecutive_failures = CASE WHEN smtp_status = 'error' AND last_error = ? THEN 0 ELSE consecutive_failures END,
+                  cooldown_until = CASE WHEN smtp_status = 'error' AND last_error = ? THEN NULL ELSE cooldown_until END,
+                  last_error = CASE WHEN smtp_status = 'error' AND last_error = ? THEN NULL ELSE last_error END,
+                  updated_at = ?
+            WHERE account_id = ?`,
+          quotaWindow.localDate,
+          prevError,
+          prevError,
+          prevError,
+          prevError,
+          nowStr,
+          accountId,
+        );
+      } else if (rolled) {
+        await this.db.run(
+          `UPDATE accounts SET sent_today = 0, sent_today_date = ?, updated_at = ? WHERE account_id = ?`,
+          quotaWindow.localDate,
+          nowStr,
+          accountId,
+        );
+      } else if (recoverCap) {
+        const prevError = String(row.last_error);
+        await this.db.run(
+          `UPDATE accounts
+              SET smtp_status = 'ok',
+                  consecutive_failures = 0,
+                  cooldown_until = NULL,
+                  last_error = NULL,
+                  updated_at = ?
+            WHERE account_id = ? AND smtp_status = 'error' AND last_error = ? AND sent_today = 0`,
+          nowStr,
+          accountId,
+          prevError,
+        );
+      }
+    }
   }
 
   async remainingWeeklyQuota(accountId: string): Promise<number | null> {
@@ -586,19 +741,27 @@ export class AccountRegistry {
     return Math.max(0, weeklyLimit - activeSentWeekCount(row));
   }
 
-  async remainingQuota(accountId: string): Promise<number> {
+  async remainingQuota(accountId: string, now: Date = new Date()): Promise<number> {
     const row = await this.db.get(
-      'SELECT daily_limit, sent_today, weekly_limit, sent_week, sent_week_start FROM accounts WHERE account_id = ?',
+      'SELECT preset, smtp_endpoint, daily_limit, sent_today, sent_today_date, weekly_limit, sent_week, sent_week_start FROM accounts WHERE account_id = ?',
       accountId,
     );
     if (row === undefined) {
       return 0;
     }
-    const dailyRemaining = Math.max(0, Number(row.daily_limit) - Number(row.sent_today));
+    const quotaTz = resolveAccountResetTimeZone(
+      {
+        preset: row.preset === null || row.preset === undefined ? null : String(row.preset),
+        smtp_endpoint: row.smtp_endpoint === null || row.smtp_endpoint === undefined ? null : String(row.smtp_endpoint),
+      },
+      this.env,
+    );
+    const localToday = currentLocalDateInTimeZone(quotaTz, now);
+    const dailyRemaining = Math.max(0, Number(row.daily_limit) - activeSentTodayCount(row, localToday));
     if (row.weekly_limit === null || row.weekly_limit === undefined || Number(row.weekly_limit) <= 0) {
       return dailyRemaining;
     }
-    const weeklyRemaining = Math.max(0, Number(row.weekly_limit) - activeSentWeekCount(row));
+    const weeklyRemaining = Math.max(0, Number(row.weekly_limit) - activeSentWeekCount(row, now.getTime()));
     return Math.min(dailyRemaining, weeklyRemaining);
   }
 

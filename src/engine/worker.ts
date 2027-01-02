@@ -2,7 +2,7 @@ import type { EmailStore } from './db.js';
 import type { EventService } from './events.js';
 import type { AccountRegistry } from './registry.js';
 import type { JobQueue, ClaimedJob } from './jobs.js';
-import { RETRYABLE_ERROR_CODES } from './jobs.js';
+import { RETRYABLE_ERROR_CODES, resolveStaleDeferredMs } from './jobs.js';
 import { nowIso } from './ids.js';
 import { assertOutreachUnsubscribe, isRecipientSuppressed } from './safety.js';
 import { personalizeOptOut } from './one-click.js';
@@ -34,6 +34,25 @@ export interface WorkerOptions {
   backoffBaseMs: number;
   backoffCapMs: number;
   staleSendingRecoveryMs: number;
+  staleDeferredAfterMs?: number;
+}
+
+export interface DrainJobsOptions {
+  limit?: number;
+  staleDeferredMs?: number;
+  expireOnly?: boolean;
+  deadlineMs?: number;
+  now?: Date;
+}
+
+export interface DrainJobsResult {
+  processed: number;
+  expired_deferred: number;
+  expired_job_ids: string[];
+  stale_sending_recovered: number;
+  remaining_deferred: number;
+  remaining_pending: number;
+  skipped_inflight?: boolean;
 }
 
 interface SendOutcome {
@@ -125,6 +144,10 @@ export class EngineWorker {
     );
   }
 
+  private staleDeferredAfterMs(): number {
+    return this.options.staleDeferredAfterMs ?? resolveStaleDeferredMs(this.env);
+  }
+
   async tick(): Promise<number> {
     // Check and reserve inflight synchronously before any await to prevent TOCTOU races.
     if (this.inflight) {
@@ -138,6 +161,18 @@ export class EngineWorker {
         this.logger.warn('stale_sending_recovered', { jobs: recovered });
         await this.events.emit('warn', 'stale_sending_recovered', null, `reset ${recovered} stale SENDING job(s)`);
       }
+      if (typeof this.jobs.expireStaleDeferred === 'function') {
+        const staleDeferred = await this.jobs.expireStaleDeferred(this.staleDeferredAfterMs());
+        if (staleDeferred.expired > 0) {
+          this.logger.warn('stale_deferred_expired', { jobs: staleDeferred.expired });
+          await this.events.emit(
+            'warn',
+            'stale_deferred_expired',
+            null,
+            `expired ${staleDeferred.expired} stale/exhausted DEFERRED job(s)`,
+          );
+        }
+      }
       const claimed = await this.jobs.claimNext(new Date());
       if (claimed === null) {
         await this.heartbeat();
@@ -149,6 +184,89 @@ export class EngineWorker {
     } finally {
       this.inflight = false;
     }
+  }
+
+  /**
+   * Bounded drain of due QUEUED/APPROVED/DEFERRED jobs plus stale/exhausted
+   * DEFERRED cleanup. Used by POST /api/v1/jobs/drain and serverless cron so
+   * deferred jobs (e.g. RATE_LIMITED) either execute once due or expire safely
+   * instead of remaining orphaned forever when no daemon loop is running.
+   */
+  async drainDueJobs(options: DrainJobsOptions = {}): Promise<DrainJobsResult> {
+    const now = options.now ?? new Date();
+    const boundedLimit = Math.min(Math.max(Math.trunc(options.limit ?? 10), 1), 25);
+    const ttlMs = options.staleDeferredMs ?? this.staleDeferredAfterMs();
+    if (this.inflight) {
+      const counts = await this.remainingQueueCounts();
+      return {
+        processed: 0,
+        expired_deferred: 0,
+        expired_job_ids: [],
+        stale_sending_recovered: 0,
+        remaining_deferred: counts.deferred,
+        remaining_pending: counts.pending,
+        skipped_inflight: true,
+      };
+    }
+    this.inflight = true;
+    try {
+      await this.registry.rollDailyCountersIfNeeded(now);
+      const staleSendingRecovered = await this.jobs.recoverStaleSending(this.options.staleSendingRecoveryMs);
+      if (staleSendingRecovered > 0) {
+        this.logger.warn('stale_sending_recovered', { jobs: staleSendingRecovered });
+        await this.events.emit('warn', 'stale_sending_recovered', null, `reset ${staleSendingRecovered} stale SENDING job(s)`);
+      }
+      const staleDeferred =
+        typeof this.jobs.expireStaleDeferred === 'function'
+          ? await this.jobs.expireStaleDeferred(ttlMs, now)
+          : { expired: 0, jobIds: [] };
+      if (staleDeferred.expired > 0) {
+        this.logger.warn('stale_deferred_expired', { jobs: staleDeferred.expired });
+        await this.events.emit(
+          'warn',
+          'stale_deferred_expired',
+          null,
+          `expired ${staleDeferred.expired} stale/exhausted DEFERRED job(s)`,
+        );
+      }
+      let processed = 0;
+      if (options.expireOnly !== true) {
+        while (processed < boundedLimit) {
+          if (options.deadlineMs !== undefined && Date.now() >= options.deadlineMs) {
+            break;
+          }
+          const claimed = await this.jobs.claimNext(now);
+          if (claimed === null) {
+            break;
+          }
+          await this.executeJob(claimed);
+          processed += 1;
+        }
+      }
+      await this.heartbeat();
+      const counts = await this.remainingQueueCounts();
+      return {
+        processed,
+        expired_deferred: staleDeferred.expired,
+        expired_job_ids: staleDeferred.jobIds,
+        stale_sending_recovered: staleSendingRecovered,
+        remaining_deferred: counts.deferred,
+        remaining_pending: counts.pending,
+      };
+    } finally {
+      this.inflight = false;
+    }
+  }
+
+  private async remainingQueueCounts(): Promise<{ deferred: number; pending: number }> {
+    const deferredRow = await this.db.get(`SELECT COUNT(*) AS n FROM jobs WHERE status = 'DEFERRED'`);
+    const pendingRow = await this.db.get(
+      `SELECT COUNT(*) AS n FROM jobs WHERE status IN ('QUEUED','APPROVED','SENDING','DEFERRED')`,
+    );
+    return {
+      deferred: Number(deferredRow?.n ?? 0),
+      pending: Number(pendingRow?.n ?? 0),
+    };
   }
 
   /**

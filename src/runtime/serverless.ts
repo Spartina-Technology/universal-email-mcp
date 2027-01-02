@@ -2,7 +2,7 @@ import type { EmailStore } from '../engine/db.js';
 import { createEngineDatabase } from '../engine/store-factory.js';
 import { AccountRegistry } from '../engine/registry.js';
 import { GrantService } from '../engine/grants.js';
-import { JobQueue } from '../engine/jobs.js';
+import { JobQueue, resolveStaleDeferredMs } from '../engine/jobs.js';
 import { EventService } from '../engine/events.js';
 import { InboxSyncService } from '../engine/sync.js';
 import { EngineWorker } from '../engine/worker.js';
@@ -96,11 +96,12 @@ async function buildRuntime(env: NodeJS.ProcessEnv, logger: Logger): Promise<Ser
   }
   const db = await createEngineDatabase({ url: dbUrl, logger });
 
-  const registry = new AccountRegistry(db, logger);
+  const registry = new AccountRegistry(db, logger, env);
   const grants = new GrantService(db);
   const jobs = new JobQueue(db, grants);
   const events = new EventService(db);
   const policy = SendPolicy.fromEnv(env);
+  const staleDeferredMs = resolveStaleDeferredMs(env);
   // V0.4.4 P1-02: durable SMTP submission budget + authorization expiry
   // (env-configured; unset in normal production operation => unlimited/no expiry).
   const budget = SendBudget.fromEnv(env);
@@ -138,6 +139,7 @@ async function buildRuntime(env: NodeJS.ProcessEnv, logger: Logger): Promise<Ser
       backoffBaseMs: 30_000,
       backoffCapMs: 3_600_000,
       staleSendingRecoveryMs: 300_000, // 5 min — serverless claim windows are short
+      staleDeferredAfterMs: staleDeferredMs,
     },
   });
 
@@ -173,20 +175,23 @@ async function buildRuntime(env: NodeJS.ProcessEnv, logger: Logger): Promise<Ser
 
   const cronDispatch = async (): Promise<CronTaskResult> => {
     const end = deadline();
-    await registry.rollDailyCountersIfNeeded();
-    // tick() itself recovers stale SENDING leases, atomically claims one job
-    // (FOR UPDATE SKIP LOCKED on PostgreSQL) and executes it — never call
-    // claimNext separately or the claimed lease would be left unprocessed.
-    let processed = 0;
-    while (processed < maxDispatchJobs && Date.now() < end) {
-      const n = await worker.tick();
-      if (n === 0) {
-        break;
-      }
-      processed += n;
-    }
+    const drained = await worker.drainDueJobs({
+      limit: maxDispatchJobs,
+      staleDeferredMs,
+      deadlineMs: end,
+    });
     await heartbeat('cron-dispatch');
-    return { task: 'dispatch', ok: true, stats: { processed }, durationMs: 0 };
+    return {
+      task: 'dispatch',
+      ok: true,
+      stats: {
+        processed: drained.processed,
+        expiredDeferred: drained.expired_deferred,
+        remainingDeferred: drained.remaining_deferred,
+        staleSendingRecovered: drained.stale_sending_recovered,
+      },
+      durationMs: 0,
+    };
   };
 
   const cronSync = async (): Promise<CronTaskResult> => {
@@ -271,25 +276,44 @@ async function buildRuntime(env: NodeJS.ProcessEnv, logger: Logger): Promise<Ser
   };
 
   const cronReconcile = async (): Promise<CronTaskResult> => {
-    // UNKNOWN jobs are NEVER retried automatically — reconciliation only
-    // resets stale SENDING leases (crashed invocations) and reports counts.
+    // UNKNOWN jobs are NEVER retried automatically — reconciliation rolls daily
+    // counters, resets stale SENDING leases, expires stale/exhausted DEFERRED
+    // jobs so orphaned counts never linger forever, and reports queue counts.
+    await registry.rollDailyCountersIfNeeded();
     const stale = await jobs.recoverStaleSending(300_000);
+    const staleDeferred = await jobs.expireStaleDeferred(staleDeferredMs);
     const unknown = await db.get(`SELECT COUNT(*) AS n FROM jobs WHERE status = 'UNKNOWN'`);
     const sending = await db.get(`SELECT COUNT(*) AS n FROM jobs WHERE status = 'SENDING'`);
+    const deferred = await db.get(`SELECT COUNT(*) AS n FROM jobs WHERE status = 'DEFERRED'`);
     if (stale > 0) {
       await events.emit('warn', 'lease_recovered', null, `reset ${stale} expired SENDING lease(s)`);
+    }
+    if (staleDeferred.expired > 0) {
+      await events.emit(
+        'warn',
+        'stale_deferred_expired',
+        null,
+        `expired ${staleDeferred.expired} stale/exhausted DEFERRED job(s)`,
+      );
     }
     await heartbeat('cron-reconcile');
     return {
       task: 'reconcile',
       ok: true,
-      stats: { staleLeasesRecovered: stale, unknownJobs: Number(unknown?.n ?? 0), inFlight: Number(sending?.n ?? 0) },
+      stats: {
+        staleLeasesRecovered: stale,
+        expiredDeferred: staleDeferred.expired,
+        deferredJobs: Number(deferred?.n ?? 0),
+        unknownJobs: Number(unknown?.n ?? 0),
+        inFlight: Number(sending?.n ?? 0),
+      },
       durationMs: 0,
     };
   };
 
   const cronHealth = async (): Promise<CronTaskResult> => {
     const end = deadline();
+    await registry.rollDailyCountersIfNeeded();
     const accounts = (await registry.list()).slice(0, MAX_HEALTH_ACCOUNTS);
     const checked: Array<{ account_id: string; imap_status: string; folders?: number; error?: string }> = [];
     for (const account of accounts) {

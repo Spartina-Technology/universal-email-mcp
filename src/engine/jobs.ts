@@ -98,6 +98,26 @@ export interface ClaimedJob {
 }
 
 export const CLAIM_SCAN_LIMIT = 50;
+/** Default TTL past next_attempt_at after which an undrained DEFERRED job expires to FAILED. */
+export const DEFAULT_STALE_DEFERRED_MS = 2 * 60 * 60_000;
+const MIN_STALE_DEFERRED_MS = 60_000;
+
+export function resolveStaleDeferredMs(env: NodeJS.ProcessEnv = process.env): number {
+  const raw = env.EMAIL_STALE_DEFERRED_MS;
+  if (raw === undefined || raw.trim() === '') {
+    return DEFAULT_STALE_DEFERRED_MS;
+  }
+  const parsed = Number.parseInt(raw.trim(), 10);
+  if (!Number.isSafeInteger(parsed) || parsed < MIN_STALE_DEFERRED_MS) {
+    return DEFAULT_STALE_DEFERRED_MS;
+  }
+  return parsed;
+}
+
+export interface ExpireDeferredResult {
+  expired: number;
+  jobIds: string[];
+}
 
 export const RETRYABLE_ERROR_CODES = new Set([
   'CONNECTION_FAILED',
@@ -412,6 +432,59 @@ export class JobQueue {
       );
     }
     return count;
+  }
+
+  /**
+   * Expire stale or attempt-exhausted DEFERRED jobs safely to FAILED so
+   * serverless deployments without a persistent daemon loop never accumulate
+   * orphaned DEFERRED counts forever (and never blindly re-send hours-old
+   * deferred jobs that upstream callers may already have retried).
+   *
+   * NEVER touches UNKNOWN jobs or fresh DEFERRED jobs still within retry TTL.
+   */
+  async expireStaleDeferred(
+    staleAfterMs: number = DEFAULT_STALE_DEFERRED_MS,
+    now: Date = new Date(),
+  ): Promise<ExpireDeferredResult> {
+    const safeTtlMs = Math.max(0, staleAfterMs);
+    const cutoffIso = new Date(now.getTime() - safeTtlMs).toISOString();
+    const nowIsoStr = now.toISOString();
+    const rows = await this.db.all(
+      `SELECT job_id, error_code, attempts, max_attempts, next_attempt_at
+         FROM jobs
+        WHERE status = 'DEFERRED'
+          AND (attempts >= max_attempts OR next_attempt_at IS NULL OR next_attempt_at < ?)
+        ORDER BY created_at ASC`,
+      cutoffIso,
+    );
+    const expiredIds: string[] = [];
+    for (const row of rows) {
+      const jobId = String(row.job_id);
+      const attempts = Number(row.attempts ?? 0);
+      const maxAttempts = Number(row.max_attempts ?? 5);
+      const priorCode = row.error_code === null || row.error_code === undefined ? 'UNKNOWN' : String(row.error_code);
+      const nextAttemptAt = row.next_attempt_at === null || row.next_attempt_at === undefined ? 'null' : String(row.next_attempt_at);
+      const reason =
+        attempts >= maxAttempts
+          ? `expired exhausted DEFERRED job (${attempts}/${maxAttempts}; prior ${priorCode})`
+          : `expired stale DEFERRED job (next_attempt_at=${nextAttemptAt} exceeded retry TTL; prior ${priorCode})`;
+      const res = await this.db.run(
+        `UPDATE jobs
+            SET status = 'FAILED',
+                error_code = 'DEFERRED_EXPIRED',
+                last_error = ?,
+                next_attempt_at = NULL,
+                updated_at = ?
+          WHERE job_id = ? AND status = 'DEFERRED'`,
+        reason.slice(0, 800),
+        nowIsoStr,
+        jobId,
+      );
+      if (res.affected > 0) {
+        expiredIds.push(jobId);
+      }
+    }
+    return { expired: expiredIds.length, jobIds: expiredIds };
   }
 
   private toView(row: Record<string, unknown>): JobView {

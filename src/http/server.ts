@@ -1,6 +1,7 @@
 import { createServer, type IncomingMessage, type Server, type ServerResponse } from 'node:http';
 
 import type { EngineCore } from '../engine/core.js';
+import type { EngineWorker } from '../engine/worker.js';
 import { nowIso } from '../engine/ids.js';
 import type { Logger } from '../core/logger.js';
 import { renderConsolePage } from './console.js';
@@ -33,6 +34,7 @@ export interface HttpServerHandle {
 
 export interface HttpServerOptions {
   core: EngineCore;
+  worker?: EngineWorker;
   host: string;
   port: number;
   apiToken: string | null;
@@ -188,7 +190,19 @@ export function createHttpServer(options: HttpServerOptions): HttpServerHandle {
       const bodyText = method === 'POST' || method === 'PATCH' ? await readBody(request) : '';
       const body: Record<string, unknown> = bodyText.length > 0 ? (JSON.parse(bodyText) as Record<string, unknown>) : {};
 
-      const result = await handleApiRoute(core, path, method, url.searchParams, body);
+      const result = await handleApiRoute(
+        core,
+        path,
+        method,
+        url.searchParams,
+        body,
+        options.worker === undefined
+          ? undefined
+          : {
+              dispatchJob: (jobId) => options.worker!.dispatchJob(jobId),
+              drainJobs: (drainOpts) => options.worker!.drainDueJobs(drainOpts),
+            },
+      );
       sendJson(response, result.status, result.json);
     } catch (error) {
       const mapped = mapHttpError(error);

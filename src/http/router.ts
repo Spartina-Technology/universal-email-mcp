@@ -1,5 +1,6 @@
 import type { EngineCore } from '../engine/core.js';
 import type { GrantListStatus } from '../engine/grants.js';
+import type { DrainJobsOptions, DrainJobsResult } from '../engine/worker.js';
 import { classifyReply } from '../engine/classifier.js';
 import { nowIso } from '../engine/ids.js';
 import { isEmailMcpError } from '../core/errors.js';
@@ -61,6 +62,7 @@ type Query = URLSearchParams;
 
 export interface ApiRouteOptions {
   dispatchJob?: (jobId: string) => Promise<boolean>;
+  drainJobs?: (options?: DrainJobsOptions) => Promise<DrainJobsResult>;
 }
 
 export async function handleApiRoute(
@@ -169,6 +171,43 @@ export async function handleApiRoute(
       created_by: body.created_by === undefined ? undefined : String(body.created_by),
     });
     return { status: 202, json: view };
+  }
+  if (path === '/api/v1/jobs/drain' && method === 'POST') {
+    if (options?.drainJobs === undefined) {
+      return {
+        status: 501,
+        json: { error: { code: 'NOT_IMPLEMENTED', message: 'Queue drain unavailable in this runtime' } },
+      };
+    }
+    let limit: number | undefined;
+    if (body.limit !== undefined) {
+      const parsed = Number(body.limit);
+      if (!Number.isSafeInteger(parsed) || parsed < 1 || parsed > 25) {
+        throw new Error('INVALID_ARGUMENT: limit must be an integer between 1 and 25');
+      }
+      limit = parsed;
+    }
+    let staleDeferredMs: number | undefined;
+    if (body.expire_stale_deferred_ms !== undefined) {
+      const parsed = Number(body.expire_stale_deferred_ms);
+      if (!Number.isSafeInteger(parsed) || parsed < 0) {
+        throw new Error('INVALID_ARGUMENT: expire_stale_deferred_ms must be a non-negative integer');
+      }
+      staleDeferredMs = parsed;
+    }
+    let expireOnly: boolean | undefined;
+    if (body.expire_only !== undefined) {
+      if (typeof body.expire_only !== 'boolean') {
+        throw new Error('INVALID_ARGUMENT: expire_only must be a boolean');
+      }
+      expireOnly = body.expire_only;
+    }
+    const result = await options.drainJobs({
+      ...(limit === undefined ? {} : { limit }),
+      ...(staleDeferredMs === undefined ? {} : { staleDeferredMs }),
+      ...(expireOnly === undefined ? {} : { expireOnly }),
+    });
+    return { status: 200, json: result };
   }
   const jobMatch = /^\/api\/v1\/jobs\/([^/]+)$/.exec(path);
   if (jobMatch !== null && method === 'GET') {

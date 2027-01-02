@@ -48,6 +48,8 @@ export interface SnapshotStats {
     imap_status: string;
     sent_today: number;
     daily_limit: number;
+    daily_reset_timezone: string;
+    next_daily_reset_at: string;
     sent_week: number;
     weekly_limit: number | null;
     weekly_quota_remaining: number | null;
@@ -110,6 +112,8 @@ export async function computeSnapshot(deps: {
       imap_status: account.imap_status,
       sent_today: account.sent_today,
       daily_limit: account.daily_limit,
+      daily_reset_timezone: account.daily_reset_timezone,
+      next_daily_reset_at: account.next_daily_reset_at,
       sent_week: account.sent_week,
       weekly_limit: account.weekly_limit,
       weekly_quota_remaining: account.weekly_quota_remaining,
